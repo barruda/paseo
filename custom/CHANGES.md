@@ -6390,7 +6390,10 @@ src/task-navigation/provider-subagent-rows.test.ts` (in the update script). By h
   consumed ticket in the `localCredential` branch of `resolveSessionAdmission`. App: keep
   `src/embed/`; gate the root chrome, the host route redirect and the agent route navigation on
   `isEmbedMode()`; route both `localCredential` resolvers in host-runtime through
-  `resolveLocalCredentialForConnection`; guard `navigateToAgent`/`navigateToWorkspace`. The embed
+  `resolveLocalCredentialForConnection`, which runs on every connect on every platform, so it reads
+  `window.location` with optional chaining (React Native has `window` but no `location`; the
+  plain read broke every Android connection until 2026-11-29); guard
+  `navigateToAgent`/`navigateToWorkspace`. The embed
   screen must keep calling `prepareAgentTimeline` + `viewedTimelineSync.replaceVisibleAgentIds`
   and provide `SheetPaneHostProvider` + `DiffDocumentWorkspaceCacheProvider`, or the panel spins
   forever or the subagent track throws.

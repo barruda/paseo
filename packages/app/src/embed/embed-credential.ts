@@ -61,12 +61,15 @@ export function resolveLocalCredentialForConnection(
   connection: HostConnection,
   fallback: (connection: HostConnection) => Promise<string | undefined>,
 ): Promise<string | undefined> {
+  // React Native defines `window` but not `window.location`; reading `.host` there threw on every
+  // native connect ("Cannot read property 'host' of undefined").
+  const location = typeof window === "undefined" ? undefined : window.location;
   if (
     shouldUseEmbedCredential({
       embedMode: isEmbedMode(),
       connection,
-      locationHost: typeof window === "undefined" ? "" : window.location.host,
-      locationProtocol: typeof window === "undefined" ? undefined : window.location.protocol,
+      locationHost: location?.host ?? "",
+      locationProtocol: location?.protocol,
     })
   ) {
     return fetchEmbedTicket();

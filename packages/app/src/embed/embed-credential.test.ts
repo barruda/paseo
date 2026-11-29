@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { HostConnection } from "@/types/host-connection";
-import { fetchEmbedTicket, shouldUseEmbedCredential } from "./embed-credential";
+import {
+  fetchEmbedTicket,
+  resolveLocalCredentialForConnection,
+  shouldUseEmbedCredential,
+} from "./embed-credential";
 
 function response(init: { ok: boolean; json: () => Promise<unknown> }): Response {
   return init as unknown as Response;
@@ -116,5 +120,27 @@ describe("shouldUseEmbedCredential", () => {
         locationHost: "localhost:6767",
       }),
     ).toBe(false);
+  });
+});
+
+describe("resolveLocalCredentialForConnection", () => {
+  // React Native has a `window` global without `location`; reading `.host` broke every native
+  // connect with "Cannot read property 'host' of undefined".
+  it("falls back when window has no location, as on React Native", async () => {
+    vi.stubGlobal("window", {});
+    try {
+      const connection: HostConnection = {
+        id: "direct:192.168.0.17:6767",
+        type: "directTcp",
+        endpoint: "192.168.0.17:6767",
+      };
+      const fallback = vi.fn(async () => "local-credential");
+      await expect(resolveLocalCredentialForConnection(connection, fallback)).resolves.toBe(
+        "local-credential",
+      );
+      expect(fallback).toHaveBeenCalledWith(connection);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
