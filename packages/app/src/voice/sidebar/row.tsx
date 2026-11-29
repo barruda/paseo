@@ -24,8 +24,15 @@ import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { useSidebarVoice } from "./provider";
 import { ownsSidebarVoice } from "./session";
 
+// CUSTOM(sidebar-show-more): lets the phone menu keep the voice row visible while a session runs.
+export function useSidebarVoiceActive(): boolean {
+  const { snapshot } = useSidebarVoice();
+  const voice = useVoiceOptional();
+  return voice !== null && ownsSidebarVoice(snapshot.target, voice);
+}
+
 // CUSTOM(sidebar-voice): controls stay outside every workspace and conversation tab.
-export function SidebarVoiceRow() {
+export function SidebarVoiceRow({ onAction }: { onAction?: () => void } = {}) {
   const { session, snapshot } = useSidebarVoice();
   const voice = useVoiceOptional();
   const localServerId = useLocalDaemonServerId();
@@ -52,16 +59,20 @@ export function SidebarVoiceRow() {
     void session.stopAndInterrupt();
   });
   const openConversation = useStableEvent(() => {
+    // CUSTOM(sidebar-show-more): collapse the phone menu after the action.
+    onAction?.();
     if (snapshot.target) navigateToAgent(snapshot.target);
   });
 
   const toggle = useStableEvent(() => {
     if (busy) return;
     if (active) {
+      onAction?.();
       session.exit();
       return;
     }
     if (!serverId || !form.selectedProvider) return;
+    onAction?.();
     void session.start(serverId, {
       provider: form.selectedProvider,
       cwd: "~",

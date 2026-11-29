@@ -38,7 +38,6 @@ import {
   useWorkspaceLayoutStore,
 } from "@/stores/workspace-layout-store";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { SegmentedControl } from "@/components/ui/segmented-control";
 import { activeDeskTab, useDesksStore, type TaskSort } from "./desks-store";
 import { useMiddleClick } from "./use-middle-click";
 import { useSidebarModel } from "@/components/sidebar/sidebar-model";
@@ -219,39 +218,10 @@ export function SidebarNavigationMode({
   );
   if (enabled) return tasks;
   if (!compact) return children;
-  // CUSTOM(task-navigation-compact): the phone has no Tasks switch nor Desks. Its sidebar picks the
-  // Tasks list or the Workspaces list, and a task opens in the ordinary workspace screen.
-  return (
-    <>
-      <CompactSidebarModeSwitch />
-      {compactTasks ? tasks : children}
-    </>
-  );
-}
-
-type CompactSidebarMode = "tasks" | "workspaces";
-const COMPACT_SIDEBAR_MODES = [
-  { value: "tasks", label: "Tasks", testID: "compact-sidebar-mode-tasks" },
-  { value: "workspaces", label: "Workspaces", testID: "compact-sidebar-mode-workspaces" },
-] satisfies { value: CompactSidebarMode; label: string; testID: string }[];
-
-function CompactSidebarModeSwitch() {
-  const compactTasks = useTaskNavigationStore((state) => state.compactTasks);
-  const setCompactTasks = useTaskNavigationStore((state) => state.setCompactTasks);
-  const onValueChange = useCallback(
-    (mode: CompactSidebarMode) => setCompactTasks(mode === "tasks"),
-    [setCompactTasks],
-  );
-  return (
-    <SegmentedControl
-      options={COMPACT_SIDEBAR_MODES}
-      value={compactTasks ? "tasks" : "workspaces"}
-      onValueChange={onValueChange}
-      size="sm"
-      style={styles.compactModeSwitch}
-      testID="compact-sidebar-mode"
-    />
-  );
+  // CUSTOM(task-navigation-compact): the phone has no Tasks switch nor Desks, and no Tasks |
+  // Workspaces switch either. The saved `compactTasks` picks the list (default Tasks), and a task
+  // opens in the ordinary workspace screen.
+  return compactTasks ? tasks : children;
 }
 
 /** The agent focused in the open workspace, for the row highlight when Desks are off. */
@@ -1324,11 +1294,6 @@ function ProviderSubagentItemRow({
 
 const styles = StyleSheet.create((theme) => ({
   container: { flex: 1, minHeight: 0 },
-  compactModeSwitch: {
-    marginHorizontal: theme.spacing[3],
-    marginTop: theme.spacing[2],
-    alignSelf: "stretch",
-  },
   header: {
     flexDirection: "row",
     alignItems: "center",

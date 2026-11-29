@@ -1505,16 +1505,24 @@ Find every patched spot in core code with `rg "CUSTOM\("`.
 - **Added:** 2026-10-16
 - **Commit:** `custom: collapse secondary sidebar navigation`
 - **Why:** Plugin links crowd out the daily controls and workspace/task list.
-- **What:** History, Search, Voice, and desktop Wake dictation stay at the top, in that order.
-  Show more reveals visible Schedules and plugin links; Show less collapses them. Secondary
-  visibility preferences and ordering remain intact. Expansion resets when the sidebar remounts.
-- **Core files touched:** `components/sidebar/sidebar-nav-rows.tsx` owns the disclosure;
-  `components/left-sidebar.tsx` no longer renders a separate Wake dictation control.
-- **Re-apply:** Render the daily controls before the disclosure in the shared navigation group.
-  Keep Voice and Wake dictation mounted while expanding/collapsing; preserve plugin anchor refs
-  and navigation callbacks. New workspace remains in its existing workspace-list location.
-- **Verify:** The existing desktop `e2e/task-navigation.spec.ts` checks visible controls and
-  Schedules expansion/collapse and remains registered in the customization update script.
+- **What:** On desktop, History, Search, Voice, and Wake dictation stay at the top, in that order.
+  Show more reveals visible Schedules and plugin links; Show less collapses them. On the phone
+  (`collapseAll`), the first row is Show more with the close button beside it, and everything else
+  sits behind it: History, Search, Voice, Wake dictation, pinned plugins, then the secondary items.
+  Picking any item collapses the menu again. The exception is an active voice session: its row,
+  with its controls, stays right under the toggle even when collapsed. Secondary visibility
+  preferences and ordering remain intact. Expansion resets when the sidebar remounts.
+- **Core files touched:** `components/sidebar/sidebar-nav-rows.tsx` owns the disclosure and the
+  `collapseAll` mode; `components/left-sidebar.tsx` passes `collapseAll` from the phone call site
+  only; `voice/sidebar/row.tsx` adds `onAction` and `useSidebarVoiceActive()`.
+- **Re-apply:** Keep the desktop render path as it was. In `collapseAll` mode, render the toggle
+  first, wrap `onBeforeNavigate` so it calls `setExpanded(false)` first, and give Search an optional
+  `onBeforeNavigate`. Pass Search and Voice a callback that only collapses: the command center
+  opens over the sidebar, and Voice keeps the sidebar open. When `useSidebarVoiceActive()`
+  is true and the menu is collapsed, render `SidebarVoiceRow` under the toggle (never twice).
+- **Verify:** The "Phone sidebar" case in `e2e/task-navigation.spec.ts` checks that the menu is
+  hidden until Show more is pressed and hides again after a second press. The desktop test at the
+  top of that file checks the desktop controls and Schedules expansion/collapse.
 
 ## task-shortcuts: keyboard navigation and draft selection in Tasks mode
 
@@ -4151,18 +4159,18 @@ waiting` tests in `agent-manager.test.ts`.
 - **Commit:** `custom: phone sidebar shows the Tasks list and opens a task in its workspace`
 - **Why:** The Tasks switch is desktop only (the header has no room on a phone, and Desks are a
   desktop layout), so the phone had no cross-project list to follow running and recent sessions.
-- **What:** On a compact layout with Tasks mode off, the sidebar gets a **Tasks | Workspaces**
-  switch above its list. Tasks (the default) shows the same Tasks & crews list as the desktop;
-  tapping a task opens it as the agent tab of its own workspace, like tapping a workspace row, and
-  the open agent's row is highlighted. Workspaces shows the original list. The choice is saved per
-  installation (`compactTasks` in `custom-task-navigation`). Wide layouts are unchanged, and a
-  compact window with the desktop Tasks switch on keeps Desks as before.
+- **What:** On a compact layout with Tasks mode off, the sidebar shows the same Tasks & crews list
+  as the desktop. Tapping a task opens it as the agent tab of its own workspace, like tapping a
+  workspace row, and the open agent's row is highlighted. The phone has no Tasks | Workspaces
+  switch anymore: the saved `compactTasks` (in `custom-task-navigation`, default Tasks) still
+  decides which list shows. Wide layouts are unchanged, and a compact window with the desktop
+  Tasks switch on keeps Desks as before.
 - **Files:** `packages/app/src/task-navigation/store.ts` (`compactTasks`, optional in the schema so
   older saved state still loads) and `task-navigation/sidebar.tsx` (`SidebarNavigationMode`,
-  `CompactSidebarModeSwitch`, `useWorkspaceFocusedAgentKey`, the non-Desk branch of `openTask`).
+  `useWorkspaceFocusedAgentKey`, the non-Desk branch of `openTask`).
 - **Core files touched:** none.
 - **Re-apply:** In the mode boundary, keep the desktop rule (`enabled` → Tasks sidebar, wide →
-  children) and add the compact branch with the switch. In `openTask`, when `enabled` is off, call
+  children) and add the compact branch that picks Tasks or children from `compactTasks`, with no switch. In `openTask`, when `enabled` is off, call
   `navigateToWorkspace` with the agent target and `pin: true` instead of opening a Desk tab. Without
   Desks, take the highlighted row from the active workspace's focused agent tab.
 - **Verify:** `store.test.ts` and the "Phone sidebar" case in `e2e/task-navigation.spec.ts`

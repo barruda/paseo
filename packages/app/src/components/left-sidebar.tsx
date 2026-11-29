@@ -735,6 +735,7 @@ function MobileSidebar({
       style={styles.mobileNavRowsGroup}
       onBeforeNavigate={closeSidebar}
       firstRowTrailing={closeButton}
+      collapseAll // CUSTOM(sidebar-show-more): the phone puts every row behind Show more.
     />
   );
 

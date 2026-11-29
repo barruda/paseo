@@ -777,8 +777,8 @@ test("New agent flyout starts a draft in the picked project", async ({ page }) =
   }
 });
 
-// CUSTOM(task-navigation-compact): the phone picks Tasks or Workspaces in its own sidebar.
-test("Phone sidebar lists tasks, opens one in its workspace and switches to Workspaces", async ({
+// CUSTOM(task-navigation-compact): the phone lists Tasks and hides the nav menu behind Show more.
+test("Phone sidebar lists tasks, opens one in its workspace and hides the menu behind Show more", async ({
   page,
 }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -801,7 +801,7 @@ test("Phone sidebar lists tasks, opens one in its workspace and switches to Work
     await openAgentRoute(page, first);
     await openPhoneMenu(page);
     const sidebar = page.getByTestId("task-navigation-sidebar");
-    await expect(page.getByTestId("compact-sidebar-mode")).toBeVisible();
+    await expect(page.getByTestId("compact-sidebar-mode")).toHaveCount(0);
     await expect(sidebar).toBeVisible();
     await expect(sidebar.getByTestId(`task-agent-${first.agentId}`)).toBeVisible();
     await expect(sidebar.getByTestId(`task-agent-${second.agentId}`)).toBeVisible();
@@ -816,17 +816,16 @@ test("Phone sidebar lists tasks, opens one in its workspace and switches to Work
       "true",
     );
 
-    await page.getByTestId("compact-sidebar-mode-workspaces").click();
-    await expect(sidebar).toHaveCount(0);
-    await expect(
-      page.getByTestId(`sidebar-workspace-row-${getServerId()}:${first.workspaceId}`).first(),
-    ).toBeVisible();
-    await page.reload();
-    await openPhoneMenu(page);
-    await expect(page.getByTestId("compact-sidebar-mode")).toBeVisible();
-    await expect(page.getByTestId("task-navigation-sidebar")).toHaveCount(0);
-    await page.getByTestId("compact-sidebar-mode-tasks").click();
-    await expect(page.getByTestId("task-navigation-sidebar")).toBeVisible();
+    const showMore = page.getByTestId("sidebar-nav-show-more");
+    await expect(page.getByTestId("sidebar-sessions")).toHaveCount(0);
+    await showMore.click();
+    await expect(page.getByTestId("sidebar-sessions")).toBeVisible();
+    await expect(page.getByTestId("sidebar-search")).toBeVisible();
+    await expect(page.getByTestId("sidebar-voice")).toBeVisible();
+    await showMore.click();
+    await expect(page.getByTestId("sidebar-sessions")).toHaveCount(0);
+    await expect(page.getByTestId("sidebar-search")).toHaveCount(0);
+    await expect(page.getByTestId("sidebar-voice")).toHaveCount(0);
 
     // The arrow beside "Tasks & crews" hides search, sort and filters, and stays hidden on reload.
     await expect(page.getByTestId("task-navigation-search")).toBeVisible();

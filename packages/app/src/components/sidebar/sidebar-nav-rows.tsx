@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { WakeDictationSidebarToggle } from "@/always-listening/sidebar-toggle";
-import { SidebarVoiceRow } from "@/voice/sidebar/row";
+import { SidebarVoiceRow, useSidebarVoiceActive } from "@/voice/sidebar/row";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
 // CUSTOM(sidebar-new-workspace-in-list)
 import { Shortcut } from "@/components/ui/shortcut";
@@ -46,6 +46,8 @@ interface SidebarNavRowsProps extends SidebarNavRowProps {
   style?: StyleProp<ViewStyle>;
   /** Sits to the right of the first row, which shrinks to make room. */
   firstRowTrailing?: ReactNode;
+  /** Phone sidebar: every row sits behind the Show more disclosure, which collapses after a pick. */
+  collapseAll?: boolean;
 }
 
 /** The top-level items the user keeps visible, in display order. */
@@ -55,12 +57,24 @@ export function useVisibleSidebarNavItems() {
 }
 
 // CUSTOM(sidebar-show-more): keep daily controls fixed and disclose secondary navigation on demand.
-// `firstRowTrailing` (the phone's close button) sits beside History, the first row.
-export function SidebarNavRows({ style, onBeforeNavigate, firstRowTrailing }: SidebarNavRowsProps) {
+// `firstRowTrailing` (the phone's close button) sits beside the first row.
+export function SidebarNavRows({
+  style,
+  onBeforeNavigate,
+  firstRowTrailing,
+  collapseAll = false,
+}: SidebarNavRowsProps) {
   const { items } = useSidebarNavItems("header");
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const toggleExpanded = useCallback(() => setExpanded((value) => !value), []);
+  // CUSTOM(sidebar-show-more): phone mode collapses the menu once the user picks an item.
+  const collapseThenNavigate = useCallback(() => {
+    setExpanded(false);
+    onBeforeNavigate?.();
+  }, [onBeforeNavigate]);
+  const collapseOnly = useCallback(() => setExpanded(false), []);
+  const voiceActive = useSidebarVoiceActive();
   // CUSTOM(sidebar-pinned-plugins): these plugins stay visible above the Show more toggle.
   const pinnedItems = useMemo(
     () => items.filter((item) => item.visible && isPinnedPluginItem(item)),
@@ -77,6 +91,71 @@ export function SidebarNavRows({ style, onBeforeNavigate, firstRowTrailing }: Si
     [items],
   );
   const groupRef = useRef<View | null>(null);
+
+  const navigate = collapseAll ? collapseThenNavigate : onBeforeNavigate;
+  const toggleRow = (
+    <SidebarHeaderRow
+      icon={expanded ? ChevronUp : ChevronDown}
+      label={t(
+        expanded ? "sidebar.workspace.actions.showLess" : "sidebar.workspace.actions.showMore",
+      )}
+      onPress={toggleExpanded}
+      variant="compact"
+      testID="sidebar-nav-show-more"
+    />
+  );
+  const secondaryRows = secondaryItems.map((item) => {
+    if (item.kind === "plugin") {
+      return (
+        <PluginSidebarItem
+          key={item.key}
+          group={item.group}
+          section="header"
+          fallbackAnchorRef={groupRef}
+          onBeforeNavigate={navigate}
+        />
+      );
+    }
+    const Row = BUILTIN_ROWS[item.id];
+    return <Row key={item.key} onBeforeNavigate={navigate} />;
+  });
+
+  if (collapseAll) {
+    return (
+      <View ref={groupRef} collapsable={false} style={style}>
+        {firstRowTrailing ? (
+          <View style={styles.firstRow}>
+            <View style={styles.firstRowItem}>{toggleRow}</View>
+            {firstRowTrailing}
+          </View>
+        ) : (
+          toggleRow
+        )}
+        {/* CUSTOM(sidebar-show-more): an active voice session keeps its controls reachable. */}
+        {voiceActive && !expanded ? <SidebarVoiceRow onAction={collapseOnly} /> : null}
+        {expanded ? (
+          <>
+            <SidebarHistoryRow onBeforeNavigate={navigate} />
+            <SidebarSearchRow onBeforeNavigate={collapseOnly} />
+            <SidebarVoiceRow onAction={collapseOnly} />
+            <WakeDictationSidebarToggle />
+            {pinnedItems.map((item) =>
+              item.kind === "plugin" ? (
+                <PluginSidebarItem
+                  key={item.key}
+                  group={item.group}
+                  section="header"
+                  fallbackAnchorRef={groupRef}
+                  onBeforeNavigate={navigate}
+                />
+              ) : null,
+            )}
+            {secondaryRows}
+          </>
+        ) : null}
+      </View>
+    );
+  }
 
   const historyRow = <SidebarHistoryRow onBeforeNavigate={onBeforeNavigate} />;
 
@@ -104,34 +183,8 @@ export function SidebarNavRows({ style, onBeforeNavigate, firstRowTrailing }: Si
           />
         ) : null,
       )}
-      {secondaryItems.length > 0 ? (
-        <SidebarHeaderRow
-          icon={expanded ? ChevronUp : ChevronDown}
-          label={t(
-            expanded ? "sidebar.workspace.actions.showLess" : "sidebar.workspace.actions.showMore",
-          )}
-          onPress={toggleExpanded}
-          variant="compact"
-          testID="sidebar-nav-show-more"
-        />
-      ) : null}
-      {expanded
-        ? secondaryItems.map((item) => {
-            if (item.kind === "plugin") {
-              return (
-                <PluginSidebarItem
-                  key={item.key}
-                  group={item.group}
-                  section="header"
-                  fallbackAnchorRef={groupRef}
-                  onBeforeNavigate={onBeforeNavigate}
-                />
-              );
-            }
-            const Row = BUILTIN_ROWS[item.id];
-            return <Row key={item.key} onBeforeNavigate={onBeforeNavigate} />;
-          })
-        : null}
+      {secondaryItems.length > 0 ? toggleRow : null}
+      {expanded ? secondaryRows : null}
     </View>
   );
 }
@@ -229,13 +282,14 @@ function SidebarHistoryRow({ onBeforeNavigate }: SidebarNavRowProps) {
   );
 }
 
-function SidebarSearchRow() {
+function SidebarSearchRow({ onBeforeNavigate }: SidebarNavRowProps) {
   const { t } = useTranslation();
   const shortcutKeys = useShortcutKeys(builtinSidebarNavShortcutAction("search"));
   const setCommandCenterOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
   const handlePress = useCallback(() => {
+    onBeforeNavigate?.();
     setCommandCenterOpen(true);
-  }, [setCommandCenterOpen]);
+  }, [onBeforeNavigate, setCommandCenterOpen]);
 
   return (
     <SidebarHeaderRow
