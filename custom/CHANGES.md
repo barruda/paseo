@@ -10175,7 +10175,9 @@ src/assistant-sidebar)` (in the update script). Needs an app build; no daemon re
   and end time) stack in a column, one line each, so the hover swap keeps the width. The usage row
   sits in a `flex: 1, minWidth: 0` box after it and wraps. The token-ledger row glues each figure's
   words with no-break spaces (`shared/segments.ts`), so a line breaks after a `·` or after the
-  model's `/`, never between "cache" and its number.
+  model's `/`, never between "cache" and its number. On a compact layout (the phone) the room
+  beside the controls is too narrow, so the usage row takes its own full-width line below them
+  (2026-11-29; before that it wrapped one word per line).
 - **Core files touched** (marked `CUSTOM(turn-footer-wrap)`):
   - `packages/app/src/components/message.tsx`: `assistantTurnFooterStylesheet` (`labelButton`,
     `label`, `hiddenLabel`, `trailing`) and the label markup in `AssistantTurnFooter`.
@@ -10185,7 +10187,8 @@ src/assistant-sidebar)` (in the update script). Needs an app build; no daemon re
 - **Re-apply:** In `AssistantTurnFooter`, keep the timing button at its content width
   (`flexShrink: 0`, no `flex: 1`), render each label with `numberOfLines={1}`, and reserve the
   hidden label's width with `height: 0` instead of overlapping columns. Wrap `trailing` in a view
-  with `flex: 1, minWidth: 0`.
+  with `flex: 1, minWidth: 0`; on compact, give the footer `flexWrap: "wrap"` and that view
+  `flexBasis: "100%"` (`TurnFooterTrailing`).
 - **Verify:** `(cd packages/app && npx vitest run src/agent-stream/turn-footer.browser.test.tsx)`
   (in the update script) and the token-ledger `npm test`. In the app, finish a turn and narrow the
   window or open the PM sidebar: "Worked for" stays on one line next to the copy and fork icons, and

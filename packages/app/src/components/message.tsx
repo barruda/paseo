@@ -659,6 +659,15 @@ const assistantTurnFooterStylesheet = StyleSheet.create((theme) => ({
     minHeight: 24,
     justifyContent: "center",
   },
+  // CUSTOM(turn-footer-wrap): on a phone the usage line is too long for the room beside the
+  // controls and wrapped one word per line; it takes its own full-width line below instead.
+  containerWrapped: {
+    flexWrap: "wrap",
+  },
+  trailingOwnLine: {
+    flexBasis: "100%",
+    flexGrow: 0,
+  },
 }));
 
 const TIMESTAMP_REVEAL_MS = 3000;
@@ -676,6 +685,7 @@ export const AssistantTurnFooter = memo(function AssistantTurnFooter({
   trailing,
 }: AssistantTurnFooterProps) {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor(); // CUSTOM(turn-footer-wrap)
   const [hovered, setHovered] = useState(false);
   const [pressedReveal, setPressedReveal] = useState(false);
   const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -725,7 +735,12 @@ export const AssistantTurnFooter = memo(function AssistantTurnFooter({
   const canFork = Boolean(onFork);
 
   return (
-    <View style={assistantTurnFooterStylesheet.container}>
+    <View
+      style={[
+        assistantTurnFooterStylesheet.container,
+        isCompact && assistantTurnFooterStylesheet.containerWrapped,
+      ]}
+    >
       {getContent || canFork ? (
         <View style={assistantTurnFooterStylesheet.actions}>
           {getContent ? (
@@ -773,10 +788,25 @@ export const AssistantTurnFooter = memo(function AssistantTurnFooter({
           ) : null}
         </Pressable>
       ) : null}
-      {trailing ? <View style={assistantTurnFooterStylesheet.trailing}>{trailing}</View> : null}
+      <TurnFooterTrailing trailing={trailing} ownLine={isCompact} />
     </View>
   );
 });
+
+// CUSTOM(turn-footer-wrap): the usage row; on a phone it takes its own full-width line.
+function TurnFooterTrailing({ trailing, ownLine }: { trailing?: ReactNode; ownLine: boolean }) {
+  if (!trailing) return null;
+  return (
+    <View
+      style={[
+        assistantTurnFooterStylesheet.trailing,
+        ownLine && assistantTurnFooterStylesheet.trailingOwnLine,
+      ]}
+    >
+      {trailing}
+    </View>
+  );
+}
 
 interface LiveElapsedProps {
   startedAt: Date;
