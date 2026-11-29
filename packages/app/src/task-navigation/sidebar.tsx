@@ -28,15 +28,7 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { usePathname } from "expo-router";
-import {
-  navigateToWorkspace,
-  useActiveWorkspaceSelection,
-} from "@/stores/navigation-active-workspace-store";
-import {
-  collectAllTabs,
-  findPaneById,
-  useWorkspaceLayoutStore,
-} from "@/stores/workspace-layout-store";
+import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { activeDeskTab, useDesksStore, type TaskSort } from "./desks-store";
 import { useMiddleClick } from "./use-middle-click";
@@ -46,6 +38,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useHosts } from "@/runtime/host-runtime";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { useTaskNavigationStore } from "./store";
+import { useWorkspaceFocusedAgent } from "./use-workspace-focused-agent"; // CUSTOM(phone-open-tasks)
 // CUSTOM(task-provider-subagents): provider subagents under their agent in the Tasks list.
 import { refreshProviderSubagents, useProviderSubagentStore } from "@/subagents/provider-store";
 import {
@@ -226,15 +219,8 @@ export function SidebarNavigationMode({
 
 /** The agent focused in the open workspace, for the row highlight when Desks are off. */
 function useWorkspaceFocusedAgentKey(enabled: boolean): string | null {
-  const selection = useActiveWorkspaceSelection();
-  return useWorkspaceLayoutStore((state) => {
-    if (!enabled || !selection) return null;
-    const layout = state.layoutByWorkspace[`${selection.serverId}:${selection.workspaceId}`];
-    if (!layout) return null;
-    const pane = findPaneById(layout.root, layout.focusedPaneId);
-    const tab = collectAllTabs(layout.root).find((entry) => entry.tabId === pane?.focusedTabId);
-    return tab?.target.kind === "agent" ? taskKey(selection.serverId, tab.target.agentId) : null;
-  });
+  const focused = useWorkspaceFocusedAgent(enabled); // CUSTOM(phone-open-tasks): shared hook
+  return focused ? taskKey(focused.serverId, focused.agentId) : null;
 }
 
 function rowKey(row: ListRow) {

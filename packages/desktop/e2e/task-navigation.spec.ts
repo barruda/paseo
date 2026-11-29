@@ -884,6 +884,52 @@ test("Phone new agent moves its draft to the picked project", async ({ page }) =
   }
 });
 
+// CUSTOM(phone-open-tasks): the phone tab list shows the tasks you opened, across workspaces.
+test("Phone tab list shows the opened tasks across workspaces and closes them", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installDesktopRuntime(page, {
+    serverId: getServerId(),
+    manageBuiltInDaemon: false,
+    platform: "linux",
+  });
+  const first = await seedMockAgentWorkspace({
+    repoPrefix: "open-tasks-first-",
+    title: "First opened phone task",
+  });
+  const second = await seedMockAgentWorkspace({
+    repoPrefix: "open-tasks-second-",
+    title: "Second opened phone task",
+  });
+  try {
+    await openAgentRoute(page, first);
+    await openPhoneMenu(page);
+    await page
+      .getByTestId("task-navigation-sidebar")
+      .getByTestId(`task-agent-${first.agentId}`)
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/workspace/${first.workspaceId}`));
+    await openPhoneMenu(page);
+    await page
+      .getByTestId("task-navigation-sidebar")
+      .getByTestId(`task-agent-${second.agentId}`)
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/workspace/${second.workspaceId}`));
+
+    await page.getByTestId("workspace-tab-switcher-trigger").filter({ visible: true }).click();
+    await expect(page.getByTestId(`phone-open-task-${first.agentId}`)).toBeVisible();
+    await expect(page.getByTestId(`phone-open-task-${second.agentId}`)).toBeVisible();
+
+    await page.getByTestId(`phone-open-task-close-${first.agentId}`).click();
+    await expect(page.getByTestId(`phone-open-task-${first.agentId}`)).toHaveCount(0);
+    await expect(page.getByTestId(`phone-open-task-${second.agentId}`)).toBeVisible();
+  } finally {
+    await first.cleanup();
+    await second.cleanup();
+  }
+});
+
 async function openPhoneMenu(page: Page) {
   await page.getByTestId("menu-button").filter({ visible: true }).click();
 }

@@ -623,6 +623,7 @@
         "packages/app/src/screens/settings/host-page.tsx",
         "packages/app/src/screens/settings/providers-section.tsx",
         "packages/app/src/screens/workspace/compact-workspace-header/tab-switcher.tsx",
+        "packages/app/src/screens/workspace/compact-workspace-header/open-tasks-list.tsx",
         "packages/app/src/screens/workspace/scripts/workspace-scripts-button.tsx",
         "packages/app/src/screens/workspace/workspace-desktop-tabs-row.tsx",
         "packages/app/src/screens/workspace/workspace-tab-presentation.tsx",

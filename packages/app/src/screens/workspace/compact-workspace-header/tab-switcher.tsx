@@ -20,6 +20,7 @@ import {
   type WorkspaceTabMenuLabels,
 } from "@/screens/workspace/workspace-tab-menu";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
+import { usePhoneOpenTasksSwitcher } from "./open-tasks-list"; // CUSTOM(phone-open-tasks)
 
 // CUSTOM(tab-switcher-close): the muted X beside each row's menu.
 const ThemedCloseIcon = withUnistyles(X);
@@ -369,6 +370,8 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
     [tabFallbackLabels, tabs],
   );
 
+  // CUSTOM(phone-open-tasks): on the phone's Tasks list this lists the opened tasks, not the tabs.
+  const openTasks = usePhoneOpenTasksSwitcher();
   const tabByKey = useMemo(() => new Map(tabs.map((tab) => [tab.key, tab])), [tabs]);
   const triggerStyle = useIconButtonChromeStyle({ size: "large" });
   const [isOpen, setIsOpen] = useState(false);
@@ -493,28 +496,30 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
         ref={anchorRef}
         testID="workspace-tab-switcher-trigger"
         accessibilityRole="button"
-        accessibilityLabel={t("workspace.tabs.switcher.trigger", { count: tabs.length })}
+        accessibilityLabel={t("workspace.tabs.switcher.trigger", {
+          count: openTasks?.count ?? tabs.length,
+        })}
         hitSlop={TAB_SWITCHER_TRIGGER_HIT_SLOP}
         style={triggerStyle}
         onPress={handleOpenSwitcher}
       >
         <View style={styles.tabCountBadge}>
-          <Text style={styles.tabCountText}>{tabs.length}</Text>
+          <Text style={styles.tabCountText}>{openTasks?.count ?? tabs.length}</Text>
         </View>
       </Pressable>
 
       <Combobox
         {...workspaceTabSwitcherPopoverLayout}
-        options={tabSwitcherOptions}
-        value={activeTabKey}
-        onSelect={onSelectSwitcherTab}
+        options={openTasks?.options ?? tabSwitcherOptions}
+        value={openTasks?.value ?? activeTabKey}
+        onSelect={openTasks?.onSelect ?? onSelectSwitcherTab}
         searchable={false}
         title={t("workspace.tabs.switcher.title")}
         searchPlaceholder={t("workspace.tabs.switcher.searchPlaceholder")}
         open={isOpen}
         onOpenChange={setIsOpen}
         anchorRef={anchorRef}
-        renderOption={renderTabOption}
+        renderOption={openTasks?.renderOption ?? renderTabOption}
         footer={footer}
       />
     </>

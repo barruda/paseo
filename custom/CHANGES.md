@@ -11252,3 +11252,31 @@ src/assistant-sidebar/model.test.ts`. By hand, archive the Project Manager chat 
   "Project Manager" in the Desk header: a new chat opens, not the archived one. On the phone, open
   the tab-count list and press the X on a row: the tab closes and the list stays open. Rebuild the
   app; no plugin reload is needed for these two.
+
+## phone-open-tasks: the phone tab list shows the tasks you opened, across workspaces
+
+- **Added:** 2026-11-29
+- **Commit:** `custom: phone tab list shows the tasks you opened, across workspaces`
+- **Why:** The phone has no Desks, so the tab-count list only showed the current workspace's tabs.
+  With the Tasks sidebar, what you want to jump between is the tasks you opened, in any workspace.
+- **What:** On a compact layout with desktop Tasks mode off and the phone sidebar on Tasks, every
+  agent tab that gets focus in the active workspace is recorded in a persisted list (newest first,
+  at most 30, one per server and agent). The tab-count button and its list then show those tasks
+  instead of the workspace's tabs: the title and icon are the agent tab's own, the focused one has
+  the check mark, tapping a row opens it in its workspace (pinned), and the muted X removes it from
+  the list and closes its agent tab. Closing the current one opens the next row. Archived agents and
+  agents a loaded session no longer knows are left out. The "⋯" menu is not shown on these rows. New
+  agent and New terminal stay. Elsewhere the list is unchanged.
+- **Core files touched:** `packages/app/src/screens/workspace/compact-workspace-header/tab-switcher.tsx`
+  (`usePhoneOpenTasksSwitcher` branch), `packages/app/src/task-navigation/sidebar.tsx`
+  (`useWorkspaceFocusedAgentKey` now uses the shared `useWorkspaceFocusedAgent`). New:
+  `task-navigation/phone-open-tasks.ts`, `phone-open-tasks.test.ts`, `phone-open-tasks-store.ts`,
+  `use-workspace-focused-agent.ts`, `compact-workspace-header/open-tasks-list.tsx`.
+- **Re-apply:** Keep the new files. In `MobileWorkspaceTabSwitcher` call
+  `const openTasks = usePhoneOpenTasksSwitcher()` and, when set, use its `count` for the trigger label
+  and badge, and its `options`, `value`, `onSelect` and `renderOption` for the `Combobox`. In
+  `sidebar.tsx` make `useWorkspaceFocusedAgentKey` read `useWorkspaceFocusedAgent(enabled)`.
+- **Verify:** `npx vitest run src/task-navigation/phone-open-tasks.test.ts` in `packages/app`,
+  `npm run typecheck`, and the e2e "Phone tab list shows the opened tasks..." in
+  `packages/desktop/e2e/task-navigation.spec.ts`. By hand, on the phone open two tasks from the Tasks
+  sidebar (also from another workspace): the tab-count list shows both, the X removes one.
