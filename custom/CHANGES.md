@@ -11155,3 +11155,27 @@ src/components/add-project-landing.test.ts src/screens/projects-screen.test.tsx 
   `packages/server/src/server/plugins/custom-pi-models-plugin.e2e.test.ts`. By hand: Settings >
   Providers > Pi shows the FuelIX endpoint and its five models; **Test** on `gpt-6.2-sol` answers
   `ok` on `high`; turning a level off and saving changes the effort picker of a new Pi agent.
+
+## draft-project-move: picking a project in an empty agent tab moves the draft, outside Tasks mode too
+
+- **Added:** 2026-11-29
+- **Commit:** `custom: empty agent tab moves its draft to the picked project in workspace mode`
+- **Why:** On the phone (workspace mode, no Desks), picking another project in a new agent's
+  composer opened the New Workspace screen instead of a new agent, unlike the desktop in Tasks mode.
+- **What:** In workspace mode, picking a project in the empty agent tab's project menu opens the
+  same draft (same draft id, so the typed prompt and the chosen provider, model, mode and effort
+  come along) as an agent tab in that project's root workspace, or its first workspace, and closes
+  the tab in the old workspace. A project with no workspace gets its root workspace first, as in
+  Tasks mode (`composer-project-order`). Picking the current project does nothing. Only a draft
+  with no tab id still opens New Workspace.
+- **Core files touched:** `packages/app/src/model-picker/use-draft-tab-project-source.ts`
+  (`CUSTOM(draft-project-move)`: `select` takes the move path whenever there is a tab id;
+  `moveWorkspaceDraft`), `packages/app/src/composer/draft/workspace-tab.tsx` (passes `draftId`).
+- **Re-apply:** In `useDraftTabProjectSource.select`, run the Tasks-mode branch (find or create the
+  project's workspace) for every draft with a tab id. Outside Tasks mode, the move calls
+  `navigateToWorkspace` with a `draft` target that reuses the draft id (the draft store key has no
+  workspace in it) and the setup with the new `cwd`, then `closeTab` on the old workspace's tab.
+- **Verify:** Needs an app build; no daemon restart. On the phone (or a narrow window with Tasks
+  mode off), open a new agent, type a prompt, pick another project in the composer's project menu:
+  the app opens that project's workspace with the draft and its prompt, no New Workspace screen,
+  and the old workspace no longer has the empty tab.

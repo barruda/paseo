@@ -740,7 +740,13 @@ export function WorkspaceDraftComposer({
       composerState.providerOptions,
     ],
   );
-  const modelPickerProject = useDraftTabProjectSource(serverId, workspaceId, tabId, projectSetup);
+  const modelPickerProject = useDraftTabProjectSource(
+    serverId,
+    workspaceId,
+    tabId,
+    projectSetup,
+    draftId, // CUSTOM(draft-project-move)
+  );
   // CUSTOM(model-picker-focus): ←/↑/↓/→ only drive this draft while its composer has the caret.
   const composerKeyboardTargetId = `draft-tab:${tabId}`;
   // CUSTOM(task-shortcuts): only an untouched prompt yields arrow keys to draft selection.

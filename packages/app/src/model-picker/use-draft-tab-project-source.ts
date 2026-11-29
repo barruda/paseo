@@ -18,19 +18,23 @@ import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
+import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import type { ModelPickerProjectSource } from "./project";
 
 /**
- * The Project row for an empty agent tab. The tab belongs to its workspace, so picking another
- * project opens New Workspace for it in workspace mode. Desks can move a draft reference
- * to an existing workspace while retaining its prompt and model configuration; a project with no
- * workspace yet gets one in its root first (CUSTOM(composer-project-order)).
+ * The Project row for an empty agent tab. Picking another project moves the draft to that
+ * project's workspace, keeping its prompt and model configuration: Desks retarget the Desk tab,
+ * workspace mode opens the same draft in that workspace and closes it here
+ * (CUSTOM(draft-project-move)). A project with no workspace yet gets one in its root first
+ * (CUSTOM(composer-project-order)).
  */
 export function useDraftTabProjectSource(
   serverId: string,
   workspaceId: string | null,
   tabId?: string,
   setup?: Omit<WorkspaceDraftTabSetup, "cwd">,
+  draftId?: string,
 ): ModelPickerProjectSource | null {
   const tasksMode = useTaskNavigationStore((s) => s.enabled);
   const workspaces = useSessionStore((s) => s.sessions[serverId]?.workspaces);
@@ -56,7 +60,9 @@ export function useDraftTabProjectSource(
     (viewKey: string) => {
       const project = choices.find((entry) => entry.viewKey === viewKey);
       if (!project) return;
-      if (tasksMode && tabId) {
+      // CUSTOM(draft-project-move): workspace mode (the phone) also moves the draft to the
+      // project's workspace instead of opening New Workspace, like Tasks mode does.
+      if (tabId) {
         const projectId = getHostProjectId(project, serverId);
         const candidates = [...(workspaces?.values() ?? [])].filter(
           (w) => w.projectId === projectId,
@@ -64,6 +70,17 @@ export function useDraftTabProjectSource(
         const target =
           candidates.find((w) => w.workspaceDirectory === w.projectRootPath) ?? candidates[0];
         const moveDraft = (workspace: WorkspaceDescriptor) => {
+          if (!tasksMode) {
+            moveWorkspaceDraft({
+              serverId,
+              fromWorkspaceId: workspaceId,
+              tabId,
+              draftId: draftId ?? tabId,
+              setup,
+              workspace,
+            });
+            return;
+          }
           const store = useDesksStore.getState();
           const tab = activeDeskTab(store);
           if (tab?.id !== tabId || tab.target.kind !== "draft") return;
@@ -106,7 +123,7 @@ export function useDraftTabProjectSource(
         }),
       );
     },
-    [choices, client, serverId, tasksMode, tabId, toast, workspaces, setup],
+    [choices, client, serverId, tasksMode, tabId, toast, workspaces, setup, workspaceId, draftId],
   );
   return useMemo(
     () =>
@@ -123,4 +140,30 @@ export function useDraftTabProjectSource(
         : null,
     [choices, current, select, tasksMode],
   );
+}
+
+// CUSTOM(draft-project-move): the draft store is keyed by draft id, not workspace, so reopening the
+// same draft id in the target workspace carries the typed prompt over.
+function moveWorkspaceDraft(input: {
+  serverId: string;
+  fromWorkspaceId: string | null;
+  tabId: string;
+  draftId: string;
+  setup: Omit<WorkspaceDraftTabSetup, "cwd"> | undefined;
+  workspace: WorkspaceDescriptor;
+}) {
+  const { serverId, fromWorkspaceId, tabId, draftId, setup, workspace } = input;
+  if (fromWorkspaceId === workspace.id) return;
+  navigateToWorkspace({
+    serverId,
+    workspaceId: workspace.id,
+    target: {
+      kind: "draft",
+      draftId,
+      setup: setup ? { ...setup, cwd: workspace.workspaceDirectory } : undefined,
+    },
+  });
+  if (fromWorkspaceId) {
+    useWorkspaceLayoutStore.getState().closeTab(`${serverId}:${fromWorkspaceId}`, tabId);
+  }
 }
