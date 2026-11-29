@@ -65,6 +65,31 @@ function CacheWarmupTooltipText({
 }
 
 /**
+ * CUSTOM(composer-tools-menu): the switch the chip and the phone Tools menu's row share. `key` is the
+ * agent's (or the draft's) warm-up key.
+ */
+export function useCacheWarmupSwitch(key: string): { enabled: boolean; toggle: () => void } {
+  const enabled = useCacheWarmupStore((state) => !state.disabledAgentKeys.includes(key));
+  const toggle = useCallback(() => {
+    useCacheWarmupStore.getState().setEnabled(key, !enabled);
+  }, [key, enabled]);
+  return { enabled, toggle };
+}
+
+/** The switch for whatever the composer is on, or null where the chip would not render. */
+export function useCacheWarmupTool(input: {
+  provider: string;
+  serverId: string | null;
+  agentId: string | undefined;
+  draftKey?: string;
+}): { enabled: boolean; toggle: () => void } | null {
+  const target = input.agentId ?? input.draftKey;
+  const available = input.provider === CACHE_WARMUP_PROVIDER && Boolean(input.serverId) && target;
+  const state = useCacheWarmupSwitch(cacheWarmupAgentKey(input.serverId ?? "", target ?? ""));
+  return available ? state : null;
+}
+
+/**
  * Renders for a Claude agent, and for a Claude draft that passes `draftKey` (CUSTOM
  * draft-composer-ready: its choice moves to the session when it is created, see `./draft.ts`).
  */
@@ -86,11 +111,9 @@ export function CacheWarmupToggle({
 }
 
 function DraftCacheWarmupToggle({ serverId, draftKey }: { serverId: string; draftKey: string }) {
-  const key = cacheWarmupAgentKey(serverId, draftKey);
-  const enabled = useCacheWarmupStore((state) => !state.disabledAgentKeys.includes(key));
-  const handlePress = useCallback(() => {
-    useCacheWarmupStore.getState().setEnabled(key, !enabled);
-  }, [key, enabled]);
+  const { enabled, toggle: handlePress } = useCacheWarmupSwitch(
+    cacheWarmupAgentKey(serverId, draftKey),
+  );
   return (
     <CacheWarmupTrigger enabled={enabled} onPress={handlePress}>
       <Text style={styles.tooltipText}>
@@ -134,11 +157,9 @@ function CacheWarmupTrigger({
 }
 
 function AgentCacheWarmupToggle({ serverId, agentId }: { serverId: string; agentId: string }) {
-  const agentKey = cacheWarmupAgentKey(serverId, agentId);
-  const enabled = useCacheWarmupStore((state) => !state.disabledAgentKeys.includes(agentKey));
-  const handlePress = useCallback(() => {
-    useCacheWarmupStore.getState().setEnabled(agentKey, !enabled);
-  }, [agentKey, enabled]);
+  const { enabled, toggle: handlePress } = useCacheWarmupSwitch(
+    cacheWarmupAgentKey(serverId, agentId),
+  );
   return (
     <CacheWarmupTrigger enabled={enabled} onPress={handlePress}>
       <CacheWarmupTooltipText serverId={serverId} agentId={agentId} enabled={enabled} />

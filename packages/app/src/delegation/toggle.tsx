@@ -67,8 +67,11 @@ function describeDelegationRule(settings: DelegationSettings): string[] {
   ];
 }
 
-function PluginDelegationToggle({ plugin }: { plugin: InstalledPlugin }) {
-  const [open, setOpen] = useState(false);
+/**
+ * CUSTOM(composer-tools-menu): the delegation settings and their on/off switch, for the chip and the
+ * phone Tools menu's page. `settings` is null until the plugin has answered.
+ */
+export function useDelegationSwitch(plugin: InstalledPlugin) {
   const [error, setError] = useState<string | null>(null);
   const key = pluginSettingsKey(DELEGATION_SETTINGS_ID);
   const query = useFetchQuery(
@@ -104,6 +107,12 @@ function PluginDelegationToggle({ plugin }: { plugin: InstalledPlugin }) {
       void plugin.queryClient.invalidateQueries({ queryKey: key });
     }
   }, [key, plugin, revision, settings]);
+  return { settings, toggle, error };
+}
+
+function PluginDelegationToggle({ plugin }: { plugin: InstalledPlugin }) {
+  const [open, setOpen] = useState(false);
+  const { settings, toggle, error } = useDelegationSwitch(plugin);
   const handlePress = useCallback(() => void toggle(), [toggle]);
   const handleOpenSheet = useCallback(() => setOpen(true), []);
   const handleClose = useCallback(() => setOpen(false), []);

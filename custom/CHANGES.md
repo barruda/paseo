@@ -11280,3 +11280,33 @@ src/assistant-sidebar/model.test.ts`. By hand, archive the Project Manager chat 
   `npm run typecheck`, and the e2e "Phone tab list shows the opened tasks..." in
   `packages/desktop/e2e/task-navigation.spec.ts`. By hand, on the phone open two tasks from the Tasks
   sidebar (also from another workspace): the tab-count list shows both, the X removes one.
+
+## composer-tools-menu: the phone composer folds model, effort, mode and chips into a Tools menu
+
+- **Added:** 2026-11-29
+- **Commit:** `custom: phone composer folds model, effort, mode and chips into a Tools menu`
+- **Why:** The phone composer's bottom row was cramped: "+", the model trigger, up to four chips,
+  then the branch, project, context meter, mic and voice buttons.
+- **What:** On a compact layout the model trigger and the trailing chips are replaced by one "Tools"
+  button with a chevron. It opens a sheet menu with a Model row (current model and effort; opens the
+  existing model sheet with the list, effort, mode, features and plugin items) and one row per chip
+  that Settings > Chat Options shows, in the same order: Keep cache warm (toggles, menu stays open),
+  Critic (opens its settings sheet), Jev router and Delegation (a page with the on/off switch and a
+  Settings row that opens the sheet). Rows read and set the state the chips do, through hooks the
+  chips now use too (`useCacheWarmupSwitch`/`useCacheWarmupTool`, `useCriticEnabled`,
+  `useJevRouterSwitch`, `useDelegationSwitch`). The Jev toggle stays mounted without its icon, so
+  its route chip and the settings it feeds elsewhere keep working. Wide layouts are unchanged.
+- **Core files touched:** `packages/app/src/composer/agent-controls/index.tsx` (compact branch of
+  `ControlledAgentControls`, `SheetAgentControlsContent` props), `agent-controls/model-sheet.tsx`
+  (`CompactModelSheet` takes `open`, `onOpenChange`, `hideTrigger`), `cache-warmup/toggle.tsx`,
+  `critic/toggle.tsx`, `jev-router/toggle.tsx`, `delegation/toggle.tsx` (state hooks extracted).
+  New: `agent-controls/tools-menu.tsx`.
+- **Re-apply:** Keep `tools-menu.tsx`. In the compact branch render `SheetAgentControlsContent` with
+  `sheetOpen`/`onSheetOpenChange` (it passes `open`, `onOpenChange` and `hideTrigger` to
+  `CompactModelSheet`), then `ComposerToolsButton` with `toolKeys` and `model` instead of the trailing
+  chips, plus `<JevRouterToggle showIcon={false} />`. Each chip's component must use the exported
+  hook so the rows and the chip share state.
+- **Verify:** `npm run typecheck`, and the e2e "Phone composer folds the agent controls into a Tools
+  menu" in `packages/desktop/e2e/task-navigation.spec.ts`. By hand on the phone: Tools opens the
+  menu; Model opens the model sheet; Keep cache warm toggles with the menu open; Jev router and
+  Delegation pages toggle and open their sheets; the desktop toolbar is unchanged.

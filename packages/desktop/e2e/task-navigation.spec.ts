@@ -884,6 +884,39 @@ test("Phone new agent moves its draft to the picked project", async ({ page }) =
   }
 });
 
+// CUSTOM(composer-tools-menu): on the phone the model, effort, mode and chips fold behind one Tools
+// button; its Model row opens the model sheet.
+test("Phone composer folds the agent controls into a Tools menu", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installDesktopRuntime(page, {
+    serverId: getServerId(),
+    manageBuiltInDaemon: false,
+    platform: "linux",
+  });
+  const workspace = await seedMockAgentWorkspace({
+    repoPrefix: "composer-tools-",
+    title: "Composer tools phone task",
+  });
+  try {
+    await openAgentRoute(page, workspace);
+    const tools = page.getByTestId("composer-tools-button").filter({ visible: true });
+    await expect(tools).toBeVisible();
+    await expect(page.getByTestId("combined-model-selector").filter({ visible: true })).toHaveCount(
+      0,
+    );
+    await tools.click();
+    // The sheet's testID sits on an inner scroll view; its rows are what is visible.
+    const modelRow = page.getByTestId("composer-tools-model").filter({ visible: true });
+    await expect(modelRow).toBeVisible();
+    await modelRow.click();
+    await expect(
+      page.getByTestId("agent-controls-model-sheet").filter({ visible: true }),
+    ).toBeVisible();
+  } finally {
+    await workspace.cleanup();
+  }
+});
+
 // CUSTOM(phone-open-tasks): the phone tab list shows the tasks you opened, across workspaces.
 test("Phone tab list shows the opened tasks across workspaces and closes them", async ({
   page,

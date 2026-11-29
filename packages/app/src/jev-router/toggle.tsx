@@ -53,18 +53,11 @@ export function JevRouterToggle({
   );
 }
 
-function PluginJevRouterToggle({
-  plugin,
-  serverId,
-  agentId,
-  showIcon,
-}: {
-  plugin: InstalledPlugin;
-  serverId: string;
-  agentId: string | undefined;
-  showIcon: boolean;
-}) {
-  const [open, setOpen] = useState(false);
+/**
+ * CUSTOM(composer-tools-menu): the router's settings and its on/off switch, for the chip and the
+ * phone Tools menu's page. `settings` is null until the plugin has answered.
+ */
+export function useJevRouterSwitch(plugin: InstalledPlugin, serverId: string) {
   const key = pluginSettingsKey(JEV_ROUTER_SETTINGS_ID);
   // Same key and client as the plugin's settings screen; its saves invalidate this too.
   const query = useFetchQuery(
@@ -76,9 +69,6 @@ function PluginJevRouterToggle({
       retry: false,
     },
     plugin.queryClient,
-  );
-  const labels = useSessionStore((state) =>
-    agentId ? state.sessions[serverId]?.agents.get(agentId)?.labels : undefined,
   );
   const ready = query.data?.status === "ready" ? query.data : null;
   const parsed = ready ? JevRouterSettingsSchema.safeParse(ready.values) : null;
@@ -106,7 +96,26 @@ function PluginJevRouterToggle({
       void plugin.queryClient.invalidateQueries({ queryKey: key });
     }
   }, [key, plugin, ready, settings]);
-  const handlePress = useCallback(() => void handleToggle(), [handleToggle]);
+  return { settings, toggle: handleToggle };
+}
+
+function PluginJevRouterToggle({
+  plugin,
+  serverId,
+  agentId,
+  showIcon,
+}: {
+  plugin: InstalledPlugin;
+  serverId: string;
+  agentId: string | undefined;
+  showIcon: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const { settings, toggle } = useJevRouterSwitch(plugin, serverId);
+  const labels = useSessionStore((state) =>
+    agentId ? state.sessions[serverId]?.agents.get(agentId)?.labels : undefined,
+  );
+  const handlePress = useCallback(() => void toggle(), [toggle]);
   const handleOpenSheet = useCallback(() => setOpen(true), []);
   const handleClose = useCallback(() => setOpen(false), []);
 

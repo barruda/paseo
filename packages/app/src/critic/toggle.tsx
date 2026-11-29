@@ -89,6 +89,26 @@ function useLatestCriticStatus(serverId: string, agentId: string): CriticReviewS
   });
 }
 
+/**
+ * CUSTOM(composer-tools-menu): whether the critic is on, for the chip and the phone Tools menu's row.
+ * An agent reads its labels; a draft reads what its sheet saved.
+ */
+export function useCriticEnabled(
+  serverId: string | null,
+  agentId: string | undefined,
+  draftKey: string | undefined,
+): boolean {
+  const agentEnabled = useSessionStore((state) => {
+    if (!serverId || !agentId) return false;
+    const labels = state.sessions[serverId]?.agents.get(agentId)?.labels;
+    return labels ? isCriticEnabledLabels(labels) : false;
+  });
+  const draftEnabled = useCriticStore((state) =>
+    draftKey ? (state.drafts[draftKey]?.config.enabled ?? false) : false,
+  );
+  return agentId ? agentEnabled : draftEnabled;
+}
+
 /** Renders for a running agent, and for a draft that passes `draftKey` (draft-composer-ready). */
 export function CriticToggle({
   serverId,
@@ -109,7 +129,7 @@ export function CriticToggle({
 // draft's create request applies it (`./draft.ts`).
 function DraftCriticToggle({ serverId, draftKey }: { serverId: string; draftKey: string }) {
   const setup = useCriticStore((state) => state.drafts[draftKey]);
-  const enabled = setup?.config.enabled ?? false;
+  const enabled = useCriticEnabled(serverId, undefined, draftKey);
   const [open, setOpen] = useState(false);
   const handlePress = useCallback(() => setOpen(true), []);
   const handleClose = useCallback(() => setOpen(false), []);
@@ -151,10 +171,7 @@ function DraftCriticToggle({ serverId, draftKey }: { serverId: string; draftKey:
 }
 
 function AgentCriticToggle({ serverId, agentId }: { serverId: string; agentId: string }) {
-  const enabled = useSessionStore((state) => {
-    const labels = state.sessions[serverId]?.agents.get(agentId)?.labels;
-    return labels ? isCriticEnabledLabels(labels) : false;
-  });
+  const enabled = useCriticEnabled(serverId, agentId, undefined);
   const status = useLatestCriticStatus(serverId, agentId);
   const model = useCriticStore((state) => state.models[agentId] ?? null);
   const [open, setOpen] = useState(false);

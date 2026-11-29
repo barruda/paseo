@@ -27,6 +27,7 @@ import { CombinedModelSelector } from "@/components/combined-model-selector";
 import {
   buildProviderSelectorProviders,
   buildSelectorProvider,
+  resolveSelectedModelLabel,
   type ProviderSelectorProvider,
 } from "@/provider-selection/provider-selection";
 import { filterSelectableModels } from "@/provider-selection/model-catalog";
@@ -53,6 +54,7 @@ import {
   getAgentControlHintKey,
   resolveAgentModelSelection,
   resolveProviderSnapshotEntry,
+  shortModelLabel,
 } from "@/composer/agent-controls/utils";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import {
@@ -129,6 +131,7 @@ import {
 import { effortFavoriteKey, getEffortFavorites } from "@/composer/effort-favorites-store";
 import type { ModelPickerProjectSource } from "@/model-picker/project";
 import { ModelPickerShortcutChip } from "@/model-picker/shortcut-chip";
+import { ComposerToolsButton, type ComposerToolKey } from "@/composer/agent-controls/tools-menu"; // CUSTOM(composer-tools-menu)
 import { CacheWarmupToggle } from "@/cache-warmup/toggle"; // CUSTOM(cache-warmup)
 import { CriticToggle } from "@/critic/toggle"; // CUSTOM(critic)
 import { JevRouterToggle } from "@/jev-router/toggle"; // CUSTOM(jev-router)
@@ -640,6 +643,7 @@ function ControlledAgentControls({
   const { fontScale } = useWindowDimensions();
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [openSelector, setOpenSelector] = useState<string | null>(null);
+  const [modelSheetOpen, setModelSheetOpen] = useState(false); // CUSTOM(composer-tools-menu)
   // A compact composer always folds its controls into the model sheet; the width budget only
   // decides whether the model keeps its label.
   const minimumDensity: ComposerControlDensity = isCompact ? "compact" : "full";
@@ -876,6 +880,31 @@ function ControlledAgentControls({
   };
   const leftKeys = orderChatOptions(movableChatOptions("left"), chatSettings.chatOptionOrder.left);
   const trailingKeys = leftKeys.filter((key) => key in trailingChips);
+  // CUSTOM(composer-tools-menu): the chips the Tools menu lists, in the same order and filtering.
+  const toolKeys = trailingKeys.filter(
+    (key): key is ComposerToolKey =>
+      (key === "cache-warmup" || key === "critic" || key === "delegation" || key === "jev") &&
+      (key === "jev" ? showJevRouterToggle : trailingChips[key] !== null),
+  );
+  const openModelSheet = () => {
+    Keyboard.dismiss();
+    setModelSheetOpen(true);
+  };
+  // eslint-disable-next-line react-perf/jsx-no-new-object-as-prop -- rebuilt with the model each render
+  const toolsModel = canSelectModel
+    ? {
+        label: shortModelLabel(
+          resolveSelectedModelLabel({
+            providers: effectiveModelSelectorProviders,
+            selectedProvider: provider,
+            selectedModel: selectedModelId ?? "",
+            isLoading: isModelLoading,
+          }),
+        ),
+        thinkingLabel: thinking ? displayThinking : null,
+        onOpen: openModelSheet,
+      }
+    : null;
 
   return (
     <ComposerControlLayoutProvider value={layoutContextValue}>
@@ -948,11 +977,33 @@ function ControlledAgentControls({
             showLabels={presentation.showModelLabel}
             modelSelectorServerId={modelSelectorServerId}
             canSwitchProvider={Boolean(onSelectProviderAndModel)}
+            sheetOpen={modelSheetOpen}
+            onSheetOpenChange={setModelSheetOpen}
           />
         )}
-        {isCompact
-          ? trailingKeys.map((key) => <Fragment key={key}>{trailingChips[key]}</Fragment>)
-          : null}
+        {/* CUSTOM(composer-tools-menu): on a phone the model, effort, mode and chips live behind one
+            Tools button. The Jev toggle stays mounted without its icon: it still feeds the lock and
+            shows the route chip, as it does when the icon is hidden in Settings. */}
+        {isCompact ? (
+          <>
+            <ComposerToolsButton
+              provider={provider}
+              serverId={modelSelectorServerId}
+              agentId={cacheWarmupAgentId}
+              draftKey={draftKey}
+              disabled={disabled}
+              toolKeys={toolKeys}
+              model={toolsModel}
+            />
+            {trailingChips.jev ? (
+              <JevRouterToggle
+                serverId={modelSelectorServerId}
+                agentId={cacheWarmupAgentId}
+                showIcon={false}
+              />
+            ) : null}
+          </>
+        ) : null}
         {!isCompact ? (
           <PluginToolbarSlot
             serverId={modelSelectorServerId}
@@ -1208,6 +1259,9 @@ interface SheetAgentControlsContentProps extends AgentControlsContentProps {
   displayThinking: string | null;
   handleSheetModelSelect: (providerId: string, modelId: string) => void;
   canSwitchProvider: boolean;
+  /** CUSTOM(composer-tools-menu): the Tools menu's Model row opens the sheet. */
+  sheetOpen: boolean;
+  onSheetOpenChange: (open: boolean) => void;
 }
 
 function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
@@ -1240,6 +1294,8 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
     showLabels,
     modelSelectorServerId,
     canSwitchProvider,
+    sheetOpen,
+    onSheetOpenChange,
   } = props;
 
   const sheetControls = (
@@ -1289,6 +1345,9 @@ function SheetAgentControlsContent(props: SheetAgentControlsContentProps) {
       glyphs={glyphs}
       showLabels={showLabels}
       canSwitchProvider={canSwitchProvider}
+      open={sheetOpen}
+      onOpenChange={onSheetOpenChange}
+      hideTrigger
     >
       {sheetControls}
     </CompactModelSheet>

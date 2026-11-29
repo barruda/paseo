@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Keyboard,
@@ -70,6 +70,11 @@ interface CompactModelSheetProps {
   canSwitchProvider: boolean;
   /** Carries the composer's contexts into the sheets, which draw away from it. */
   contextBridge?: ContextBridge | null;
+  // CUSTOM(composer-tools-menu): the Tools menu opens this sheet from its Model row, so the sheet
+  // can be controlled and drawn without its own trigger. Without `open` it keeps its own state.
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
   children: ReactNode;
 }
 
@@ -134,6 +139,22 @@ function useModelTriggerLabels(input: {
   return { labels, measuredKey, onFrameLayout, onFullLayout };
 }
 
+/** CUSTOM(composer-tools-menu): open state that follows `open` when a parent passes it. */
+function useControllableOpen(
+  open: boolean | undefined,
+  onOpenChange: ((open: boolean) => void) | undefined,
+): [boolean, (next: boolean) => void] {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const setOpen = useCallback(
+    (next: boolean) => {
+      setInternalOpen(next);
+      onOpenChange?.(next);
+    },
+    [onOpenChange],
+  );
+  return [open ?? internalOpen, setOpen];
+}
+
 export function CompactModelSheet({
   providers,
   selectedProvider,
@@ -157,6 +178,9 @@ export function CompactModelSheet({
   showLabels,
   canSwitchProvider,
   contextBridge = null,
+  open: openProp,
+  onOpenChange,
+  hideTrigger = false,
   children,
 }: CompactModelSheetProps) {
   const { t } = useTranslation();
@@ -165,7 +189,7 @@ export function CompactModelSheet({
     isNative,
     isCompact: usesBottomSheet,
   });
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useControllableOpen(openProp, onOpenChange); // CUSTOM(composer-tools-menu)
   const [isModelBrowserOpen, setIsModelBrowserOpen] = useState(false);
   const availableProviders = useMemo(() => {
     if (canSwitchProvider) return providers;
@@ -213,7 +237,18 @@ export function CompactModelSheet({
     rootBrowser.showAll();
     setIsOpen(true);
     onOpen?.();
-  }, [onOpen, rootBrowser]);
+  }, [onOpen, rootBrowser, setIsOpen]);
+
+  // CUSTOM(composer-tools-menu): a parent that opens the sheet through `open` skips `open()`, so the
+  // same start-of-session work runs when the prop turns true.
+  const openedByParentRef = useRef({ showAll: rootBrowser.showAll, onOpen });
+  openedByParentRef.current = { showAll: rootBrowser.showAll, onOpen };
+  useEffect(() => {
+    if (!openProp) return;
+    Keyboard.dismiss();
+    openedByParentRef.current.showAll();
+    openedByParentRef.current.onOpen?.();
+  }, [openProp]);
 
   const close = useCallback(() => {
     setIsModelBrowserOpen(false);
@@ -221,7 +256,7 @@ export function CompactModelSheet({
     rootBrowser.reset();
     modelBrowser.reset();
     onClose?.();
-  }, [modelBrowser, onClose, rootBrowser]);
+  }, [modelBrowser, onClose, rootBrowser, setIsOpen]);
 
   const handleSearchSelect = useCallback(
     (provider: string, modelId: string) => {
@@ -316,21 +351,23 @@ export function CompactModelSheet({
 
   return (
     <>
-      <ModelSheetTrigger
-        ModelIcon={hasSelectedProvider ? ModelIcon : null}
-        modelLabel={shortModelLabel(rootBrowser.triggerLabel)}
-        thinkingLabel={thinkingLabel}
-        glyphs={glyphs}
-        iconOnly={!showLabels && hasSelectedProvider}
-        isOpen={isOpen}
-        searchFocused={rootBrowser.isSearchFocused || modelBrowser.isSearchFocused}
-        disabled={disabled}
-        onPress={toggle}
-        accessibilityLabel={t("modelSelector.selectedModel", {
-          model: rootBrowser.selectedModelLabel,
-        })}
-        effortKeys={effortKeys}
-      />
+      {hideTrigger ? null : (
+        <ModelSheetTrigger
+          ModelIcon={hasSelectedProvider ? ModelIcon : null}
+          modelLabel={shortModelLabel(rootBrowser.triggerLabel)}
+          thinkingLabel={thinkingLabel}
+          glyphs={glyphs}
+          iconOnly={!showLabels && hasSelectedProvider}
+          isOpen={isOpen}
+          searchFocused={rootBrowser.isSearchFocused || modelBrowser.isSearchFocused}
+          disabled={disabled}
+          onPress={toggle}
+          accessibilityLabel={t("modelSelector.selectedModel", {
+            model: rootBrowser.selectedModelLabel,
+          })}
+          effortKeys={effortKeys}
+        />
+      )}
 
       <AdaptiveModalSheet
         header={rootHeader}
