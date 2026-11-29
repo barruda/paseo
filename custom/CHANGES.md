@@ -11200,8 +11200,10 @@ src/components/add-project-landing.test.ts src/screens/projects-screen.test.tsx 
     Workspaces list keeps its own long-press); `TaskRowContextMenu` turns it on. A long-press does
     not also open the task, because the row is a `Pressable`.
   - `pm-status-opens-pm`: the Project Manager status item in the status bar, and the sidebar row for
-    hosts without a status bar, open the Project Manager chat. Without the chat agent or navigation
-    they keep opening the newest message, else the compose popover. The green compose item and the
+    hosts without a status bar, open the Project Manager chat: a press calls the plugin's
+    `workboard.assistant.chat.open` (`fresh: false`), which returns the current chat or starts one
+    when there is none or it is archived, then opens it. Without navigation, or when the call
+    fails, they keep opening the newest message, else the compose popover. The green compose item and the
     topic item are unchanged.
 - **Core files touched:** `packages/app/src/components/left-sidebar.tsx`
   (`CUSTOM(phone-footer-trim)`), `packages/app/src/components/sidebar/sidebar-workspace-menu.tsx`,
@@ -11210,10 +11212,43 @@ src/components/add-project-landing.test.ts src/screens/projects-screen.test.tsx 
 - **Re-apply:** In `SidebarFooterRows`, filter out plugin items whose `group.pluginId` is in a
   `token-ledger`/`vitals` set when `useIsCompactFormFactor()`. Add `enabledOnMobile` (default false)
   to `SidebarWorkspaceContextMenu`, pass it to `ContextMenuTrigger`, and set it in
-  `TaskRowContextMenu`. In `QuickStatus.tsx`, call `openAssistantChat(navigation, assistant.id)` from
-  the status item and the sidebar row when both exist, and add the `openProjectManager` string.
+  `TaskRowContextMenu`. In `QuickStatus.tsx`, add `useOpenProjectManager` (`useRpc(assistantChatOpenRpc)`, then
+  `openAssistantChat(navigation, agentId)`, ignoring presses while a call is in flight, falling back
+  to the newest message or the composer) and use it as `onPress` of the status item and the sidebar
+  row. Add the `openProjectManager` string.
 - **Verify:** `npm run typecheck`, and in `custom/plugins/power-workboard` `npm run typecheck` and
   `npx vitest run tests/assistant-quick.test.ts`. By hand, on the phone: the footer shows no
   TokenLedger or vitals; a long-press on a Tasks row opens its menu without opening the task; tapping
-  "Project Manager" in the status bar opens the Project Manager chat. Rebuild the app, and reload the
+  "Project Manager" in the status bar opens the Project Manager chat, also when its chat was archived
+  (a new chat starts). Rebuild the app, and reload the
   plugin for the third item.
+
+## pm-archived-new-chat, tab-switcher-close: the PM starts a chat when its own is archived, close button in the phone tab list
+
+- **Added:** 2026-11-29
+- **Commit:** `custom: PM opens or starts its chat from every entry point, close button in the phone tab list`
+- **Why:** The Desk header's "Project Manager" button showed "This agent is archived" when the
+  remembered chat was archived, and closing a tab on the phone took the "⋯" menu and a sheet.
+- **What:**
+  - `pm-archived-new-chat`: the Desk header's "Project Manager" button resolves the chat it would
+    show. With none, or an archived one, it asks the power-workboard plugin (on the chat's host when
+    there are several) for `workboard.assistant.chat.open` and opens the chat it returns. Otherwise
+    it opens the remembered chat as before. If the plugin is missing or the call fails, it shows the
+    error in a toast and opens the remembered chat.
+  - `tab-switcher-close`: each row of the phone tab list has a small muted X next to the "⋯" that
+    closes the tab. It does not select the tab.
+- **Core files touched:** `packages/app/src/assistant-sidebar/model.ts` (`needsNewAssistantChat`),
+  `packages/app/src/assistant-sidebar/new-chat.ts` (new), `packages/app/src/task-navigation/desk-screen.tsx`
+  (`ProjectManagerButton`), `packages/app/src/screens/workspace/compact-workspace-header/tab-switcher.tsx`
+  (`CUSTOM(tab-switcher-close)`).
+- **Re-apply:** Keep `new-chat.ts` and `needsNewAssistantChat`, and make `ProjectManagerButton` call
+  `openAssistantSidebarOrNewChat({ plugins: usePluginInstallations("power-workboard"), onError })`
+  instead of `openAssistantSidebar({ chat: null })`. In `MobileWorkspaceTabOption`, wrap the trailing
+  accessory in a row with a `Pressable` X (`foregroundMuted`, 14px, `hitSlop` 8, testID
+  `workspace-tab-switcher-close-<tab key>`, label `workspace.tabs.menu.close`) that calls
+  `onCloseTab(tab.tabId)`.
+- **Verify:** `npm run typecheck`, and in `packages/app` `npx vitest run
+src/assistant-sidebar/model.test.ts`. By hand, archive the Project Manager chat and press
+  "Project Manager" in the Desk header: a new chat opens, not the archived one. On the phone, open
+  the tab-count list and press the X on a row: the tab closes and the list stays open. Rebuild the
+  app; no plugin reload is needed for these two.

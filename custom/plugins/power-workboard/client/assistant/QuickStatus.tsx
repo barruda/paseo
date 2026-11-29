@@ -6,6 +6,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ComponentType,
   type ReactNode,
@@ -27,6 +28,7 @@ import { Icon, TextInput } from "@getpaseo/plugin/client/react-native";
 import * as hostUi from "@getpaseo/plugin/client/ui";
 import {
   assistantAskRpc,
+  assistantChatOpenRpc,
   assistantQuickListRpc,
 } from "../../shared/assistant-rpc";
 import type { QuickAck, QuickMessage } from "../../shared/quick";
@@ -132,6 +134,37 @@ function openTarget(navigation: Navigation, item: QuickMessage): boolean {
   return true;
 }
 
+// CUSTOM(pm-status-opens-pm): pressing the status asks the plugin for the current Project
+// Manager chat (it starts one when there is none or it is archived) and opens it. Without
+// navigation, or when the call fails, it falls back to the newest message, else the composer.
+function useOpenProjectManager(
+  navigation: Navigation,
+  fallback: () => void,
+): () => void {
+  const open = useRpc(assistantChatOpenRpc);
+  const busy = useRef(false);
+  return () => {
+    if (busy.current) return;
+    if (!navigation) {
+      fallback();
+      return;
+    }
+    busy.current = true;
+    open({ fresh: false, archivePrevious: false })
+      .then(({ agentId }) => {
+        openAssistantChat(navigation, agentId);
+        return undefined;
+      })
+      .catch((error) => {
+        console.error("Opening the Project Manager failed", error);
+        fallback();
+      })
+      .finally(() => {
+        busy.current = false;
+      });
+  };
+}
+
 function useQuickList() {
   const list = useRpc(assistantQuickListRpc);
   return useQuery({
@@ -161,10 +194,12 @@ function SidebarItem(props: QuickSidebarItemProps) {
   const s = strings[usePaseoLanguage()];
   const items = useQuickList().data ?? [];
   const newest = items[0] ?? null;
-  const assistant = useAssistantChatAgent();
   const visual = quickVisual(newest?.status ?? "pending");
   const color = theme.colors[newest ? visual.color : "foregroundMuted"];
   const compose = () => openPopover(QuickAskPopover);
+  const openPm = useOpenProjectManager(navigation, () => {
+    if (!newest || !openTarget(navigation, newest)) compose();
+  });
   const iconName = newest ? visual.icon : "MessageSquare";
   // A stable component per icon and color: the row re-parses its icon when it changes.
   const RowIcon = useMemo(
@@ -179,14 +214,7 @@ function SidebarItem(props: QuickSidebarItemProps) {
       id="projects-assistant-status"
       icon={RowIcon}
       label={quickLabel(newest, s)}
-      onPress={() => {
-        // CUSTOM(pm-status-opens-pm): the row opens the Project Manager chat itself.
-        if (assistant && navigation) {
-          openAssistantChat(navigation, assistant.id);
-          return;
-        }
-        if (!newest || !openTarget(navigation, newest)) compose();
-      }}
+      onPress={openPm} // CUSTOM(pm-status-opens-pm)
       trailing={
         <Pressable
           accessibilityRole="button"
@@ -292,6 +320,9 @@ function StatusBarEntries(props: QuickSidebarItemProps) {
   const assistant = useAssistantChatAgent();
   const topic = assistantTopic(assistant?.statusSummary);
   const compose = () => openPopover(QuickAskPopover);
+  const openPm = useOpenProjectManager(navigation, () => {
+    if (!newest || !openTarget(navigation, newest)) compose();
+  });
   const label = quickLabel(newest, s);
   return (
     <View style={styles.bar}>
@@ -308,21 +339,14 @@ function StatusBarEntries(props: QuickSidebarItemProps) {
         iconColor={theme.colors[newest ? visual.color : "foregroundMuted"]}
         label={label}
         tooltip={
-          assistant && navigation
+          navigation
             ? s.openProjectManager
             : newest
               ? `${s.openMessage}: ${label}`
               : s.newMessage
         }
         maxLabelWidth={360}
-        onPress={() => {
-          // CUSTOM(pm-status-opens-pm): the status item opens the Project Manager chat itself.
-          if (assistant && navigation) {
-            openAssistantChat(navigation, assistant.id);
-            return;
-          }
-          if (!newest || !openTarget(navigation, newest)) compose();
-        }}
+        onPress={openPm} // CUSTOM(pm-status-opens-pm)
       />
       {topic && assistant ? (
         <StatusBarItem

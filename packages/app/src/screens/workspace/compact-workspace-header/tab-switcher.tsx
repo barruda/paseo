@@ -2,8 +2,9 @@ import { workspaceTabSwitcherPopoverLayout } from "../workspace-tab-layout";
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { Keyboard, Pressable, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
-import { SquarePen, SquareTerminal } from "lucide-react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { SquarePen, SquareTerminal, X } from "lucide-react-native";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import type { Theme } from "@/styles/theme";
 import { Button } from "@/components/ui/button";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import { useIconButtonChromeStyle } from "@/components/ui/icon-button-chrome";
@@ -19,6 +20,11 @@ import {
   type WorkspaceTabMenuLabels,
 } from "@/screens/workspace/workspace-tab-menu";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
+
+// CUSTOM(tab-switcher-close): the muted X beside each row's menu.
+const ThemedCloseIcon = withUnistyles(X);
+const closeIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+const TAB_CLOSE_HIT_SLOP = 8;
 
 // The trigger draws at 32pt beside its island neighbours, so only vertical slop is free.
 const TAB_SWITCHER_TRIGGER_HIT_SLOP = { top: 8, bottom: 8 } as const;
@@ -260,16 +266,34 @@ function MobileWorkspaceTabOption({
     { serverId: normalizedServerId, workspaceId: normalizedWorkspaceId, tabId: tab.tabId },
     menuTestIDBase,
   );
+  // CUSTOM(tab-switcher-close): closes this tab with the menu's own close action; it is a
+  // sibling of the row's Pressable, so pressing it does not select the tab.
+  const tabId = tab.tabId;
+  const tabKey = tab.key;
+  const closeLabel = t("workspace.tabs.menu.close");
+  const handleClose = useCallback(() => void onCloseTab(tabId), [onCloseTab, tabId]);
   const trailingAccessory = useMemo(
     () => (
-      <MobileTabTrailingAccessory
-        menuTestIDBase={menuTestIDBase}
-        presentationLabel={fallbackLabel}
-        menuEntries={menuEntries}
-        openWith={openWith}
-      />
+      <View style={styles.trailingActions}>
+        <Pressable
+          testID={`workspace-tab-switcher-close-${tabKey}`}
+          accessibilityRole="button"
+          accessibilityLabel={closeLabel}
+          hitSlop={TAB_CLOSE_HIT_SLOP}
+          style={styles.closeButton}
+          onPress={handleClose}
+        >
+          <ThemedCloseIcon size={14} uniProps={closeIconMapping} />
+        </Pressable>
+        <MobileTabTrailingAccessory
+          menuTestIDBase={menuTestIDBase}
+          presentationLabel={fallbackLabel}
+          menuEntries={menuEntries}
+          openWith={openWith}
+        />
+      </View>
     ),
-    [menuTestIDBase, fallbackLabel, menuEntries, openWith],
+    [tabKey, closeLabel, handleClose, menuTestIDBase, fallbackLabel, menuEntries, openWith],
   );
 
   const renderPresentation = useCallback(
@@ -498,6 +522,17 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
 });
 
 const styles = StyleSheet.create((theme) => ({
+  trailingActions: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  closeButton: {
+    width: 28,
+    height: 28,
+    borderRadius: theme.borderRadius.md,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   tabSwitcherFooter: {
     flexDirection: "row",
     gap: theme.spacing[3],

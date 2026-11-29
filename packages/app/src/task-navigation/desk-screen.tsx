@@ -133,6 +133,8 @@ import {
 // CUSTOM(pm-sidebar)
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { openAssistantSidebar } from "@/assistant-sidebar/open";
+import { openAssistantSidebarOrNewChat } from "@/assistant-sidebar/new-chat"; // CUSTOM(pm-archived-new-chat)
+import { usePluginInstallations } from "@/plugins/registry"; // CUSTOM(pm-archived-new-chat)
 import { useHasAssistantChat } from "@/assistant-sidebar/use-has-assistant-chat";
 // CUSTOM(header-cycle)
 import { blurAssistantPanel, isAssistantPanelFocused } from "@/assistant-sidebar/focus";
@@ -145,7 +147,7 @@ import {
   useDeskWorkboard,
   useDeskWorkboardStore,
 } from "./desk-workboard";
-import { POWER_WORKBOARD_SURFACE_ID } from "./desk-workboard-model"; // CUSTOM(workboard-chip-status)
+import { POWER_WORKBOARD_PLUGIN_ID, POWER_WORKBOARD_SURFACE_ID } from "./desk-workboard-model"; // CUSTOM(workboard-chip-status)
 // CUSTOM(bottom-panel-expand)
 import { BottomPanelExpandButton } from "@/workspace-tabs/bottom-panel-expand-button";
 
@@ -1365,7 +1367,14 @@ function DeskTabChip({
  * Project Manager Desk ("Open in main area") is the active Desk.
  */
 function ProjectManagerButton({ selected }: { selected: boolean }) {
-  const open = useCallback(() => void openAssistantSidebar({ chat: null }), []);
+  // CUSTOM(pm-archived-new-chat): an archived or missing chat starts a new one.
+  const toast = useToast();
+  const plugins = usePluginInstallations(POWER_WORKBOARD_PLUGIN_ID);
+  const open = useCallback(
+    () =>
+      void openAssistantSidebarOrNewChat({ plugins, onError: (message) => toast.error(message) }),
+    [plugins, toast],
+  );
   const accessibilityState = useMemo(() => ({ selected }), [selected]);
   return (
     <PressHighlight

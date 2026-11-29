@@ -6,6 +6,7 @@ import {
   hasAssistantChat,
   isAssistantChatAgent,
   isLiveAssistantChatAgent,
+  needsNewAssistantChat,
   newerAssistantChat,
   planAssistantDeskRefresh,
   planAssistantSidebarOpen,
@@ -322,5 +323,17 @@ describe("shouldFollowAssistantTab", () => {
     expect(shouldFollowAssistantTab({ ...base, lockedOpen: false })).toBe(false);
     expect(shouldFollowAssistantTab({ ...base, workspaceKey: "s1:a" })).toBe(false);
     expect(shouldFollowAssistantTab({ ...base, previousWorkspaceKey: null })).toBe(false);
+  });
+});
+
+describe("needsNewAssistantChat", () => {
+  const chat = { serverId: "s1", agentId: "a1" };
+  it("needs one when there is no chat or the chat is archived", () => {
+    expect(needsNewAssistantChat(null, undefined)).toBe(true);
+    expect(needsNewAssistantChat(chat, { labels: CHAT, archivedAt: ARCHIVED })).toBe(true);
+  });
+  it("keeps a live chat, and one the session does not list yet", () => {
+    expect(needsNewAssistantChat(chat, { labels: CHAT })).toBe(false);
+    expect(needsNewAssistantChat(chat, undefined)).toBe(false);
   });
 });

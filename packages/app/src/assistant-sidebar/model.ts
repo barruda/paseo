@@ -221,3 +221,16 @@ export function shouldFollowAssistantTab(input: {
     input.previousShowsAssistant,
   );
 }
+
+/**
+ * CUSTOM(pm-archived-new-chat): whether opening the Project Manager must ask the plugin for a
+ * fresh chat: there is no chat, or the one the Desk would show is archived. An agent the session
+ * does not list yet is left alone (it may be a chat created a moment ago).
+ */
+export function needsNewAssistantChat(
+  chat: AssistantChatRef | null,
+  agent: AssistantAgentFacts | undefined | null,
+): boolean {
+  if (!chat) return true;
+  return Boolean(agent?.archivedAt);
+}
