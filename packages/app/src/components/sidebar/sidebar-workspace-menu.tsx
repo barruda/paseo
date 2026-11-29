@@ -437,6 +437,7 @@ export function SidebarWorkspaceContextMenu({
   openInFileManagerPath,
   accessibilityLabel,
   highlightStyle,
+  enabledOnMobile = false, // CUSTOM(task-row-long-press): the Tasks rows opt in to the long-press menu.
   ...triggerProps
 }: PropsWithChildren<
   SidebarWorkspaceMenuItemsProps &
@@ -448,6 +449,7 @@ export function SidebarWorkspaceContextMenu({
       hostBadgeLabel?: string | null;
       serviceSummary?: WorkspaceServiceSummary | null;
       highlightStyle: ComponentProps<typeof ContextMenuTrigger>["highlightStyle"];
+      enabledOnMobile?: boolean;
     }
 >) {
   const {
@@ -485,7 +487,7 @@ export function SidebarWorkspaceContextMenu({
     <ContextMenu open={contextMenuOpen} onOpenChange={onContextMenuOpenChange}>
       <ContextMenuTrigger
         {...triggerProps}
-        enabledOnMobile={false}
+        enabledOnMobile={enabledOnMobile}
         accessibilityLabel={accessibilityLabel ?? rowAccessibilityLabel}
         highlightStyle={highlightStyle}
       >

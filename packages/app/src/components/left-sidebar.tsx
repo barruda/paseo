@@ -632,16 +632,27 @@ function SidebarUsageIcon({ label }: { label: string }) {
   );
 }
 
+const PHONE_HIDDEN_FOOTER_PLUGIN_IDS: ReadonlySet<string> = new Set(["token-ledger", "vitals"]);
+
 /**
  * The footer rows in the user's `sidebarFooterItems` order: the Usage item and plugin rows. The
  * Usage item is left out while it has no summary to show.
  */
 function SidebarFooterRows({ onBeforeNavigate }: { onBeforeNavigate?: () => void }) {
   const { items } = useSidebarNavItems("footer");
+  const isCompact = useIsCompactFormFactor();
   const usageSummary = useUsageSummary();
   const rowsRef = useRef<View | null>(null);
+  // CUSTOM(phone-footer-trim): the phone footer leaves out the TokenLedger and vitals rows.
   const visibleItems = items.filter(
-    (item) => item.visible && (item.kind === "plugin" || usageSummary.length > 0),
+    (item) =>
+      item.visible &&
+      (item.kind === "plugin" || usageSummary.length > 0) &&
+      !(
+        isCompact &&
+        item.kind === "plugin" &&
+        PHONE_HIDDEN_FOOTER_PLUGIN_IDS.has(item.group.pluginId)
+      ),
   );
   if (visibleItems.length === 0) return null;
   return (

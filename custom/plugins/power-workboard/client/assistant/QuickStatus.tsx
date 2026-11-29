@@ -57,6 +57,7 @@ const strings = {
     recent: "Recent",
     none: "No messages yet.",
     openMessage: "Open the conversation at this message",
+    openProjectManager: "Open Project Manager",
   },
   zh: {
     idle: "项目助手",
@@ -68,6 +69,7 @@ const strings = {
     recent: "最近",
     none: "还没有消息。",
     openMessage: "在此消息处打开对话",
+    openProjectManager: "打开项目助手",
   },
 } satisfies Record<Language, Record<string, string>>;
 
@@ -159,6 +161,7 @@ function SidebarItem(props: QuickSidebarItemProps) {
   const s = strings[usePaseoLanguage()];
   const items = useQuickList().data ?? [];
   const newest = items[0] ?? null;
+  const assistant = useAssistantChatAgent();
   const visual = quickVisual(newest?.status ?? "pending");
   const color = theme.colors[newest ? visual.color : "foregroundMuted"];
   const compose = () => openPopover(QuickAskPopover);
@@ -177,6 +180,11 @@ function SidebarItem(props: QuickSidebarItemProps) {
       icon={RowIcon}
       label={quickLabel(newest, s)}
       onPress={() => {
+        // CUSTOM(pm-status-opens-pm): the row opens the Project Manager chat itself.
+        if (assistant && navigation) {
+          openAssistantChat(navigation, assistant.id);
+          return;
+        }
         if (!newest || !openTarget(navigation, newest)) compose();
       }}
       trailing={
@@ -299,9 +307,20 @@ function StatusBarEntries(props: QuickSidebarItemProps) {
         icon={newest ? visual.icon : "MessageSquare"}
         iconColor={theme.colors[newest ? visual.color : "foregroundMuted"]}
         label={label}
-        tooltip={newest ? `${s.openMessage}: ${label}` : s.newMessage}
+        tooltip={
+          assistant && navigation
+            ? s.openProjectManager
+            : newest
+              ? `${s.openMessage}: ${label}`
+              : s.newMessage
+        }
         maxLabelWidth={360}
         onPress={() => {
+          // CUSTOM(pm-status-opens-pm): the status item opens the Project Manager chat itself.
+          if (assistant && navigation) {
+            openAssistantChat(navigation, assistant.id);
+            return;
+          }
           if (!newest || !openTarget(navigation, newest)) compose();
         }}
       />

@@ -132,6 +132,7 @@ export function TaskRowContextMenu({
   return (
     <SidebarWorkspaceContextMenu
       {...triggerProps}
+      enabledOnMobile // CUSTOM(task-row-long-press): long-press opens the same menu as desktop right-click.
       contextMenuOpen={open}
       onContextMenuOpenChange={setOpen}
       workspace={entry}

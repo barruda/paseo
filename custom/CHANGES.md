@@ -11183,3 +11183,37 @@ src/components/add-project-landing.test.ts src/screens/projects-screen.test.tsx 
   on the phone (or a narrow window with Tasks mode off), open a new agent, type a prompt, pick another project in the composer's project menu:
   the app opens that project's workspace with the draft and its prompt, no New Workspace screen,
   and the old workspace no longer has the empty tab.
+
+## phone-footer-trim, task-row-long-press, pm-status-opens-pm: three small phone and status changes
+
+- **Added:** 2026-11-29
+- **Commit:** `custom: phone sidebar trims the footer, long-press task menu, PM status opens the PM`
+- **Why:** The phone sidebar footer was crowded by the TokenLedger and vitals meters, a Tasks row had
+  no way to open its menu without a right-click, and the Project Manager status entry opened the
+  newest message instead of the Project Manager.
+- **What:**
+  - `phone-footer-trim`: on a compact layout the sidebar footer leaves out plugin rows from
+    `token-ledger` and `vitals`. The desktop footer is unchanged, and the footer and its separator
+    disappear when nothing is left.
+  - `task-row-long-press`: a long-press on a Tasks row opens the same menu as a desktop right-click.
+    `SidebarWorkspaceContextMenu` takes an optional `enabledOnMobile` (default false, so the
+    Workspaces list keeps its own long-press); `TaskRowContextMenu` turns it on. A long-press does
+    not also open the task, because the row is a `Pressable`.
+  - `pm-status-opens-pm`: the Project Manager status item in the status bar, and the sidebar row for
+    hosts without a status bar, open the Project Manager chat. Without the chat agent or navigation
+    they keep opening the newest message, else the compose popover. The green compose item and the
+    topic item are unchanged.
+- **Core files touched:** `packages/app/src/components/left-sidebar.tsx`
+  (`CUSTOM(phone-footer-trim)`), `packages/app/src/components/sidebar/sidebar-workspace-menu.tsx`,
+  `packages/app/src/task-navigation/task-row-menu.tsx` (`CUSTOM(task-row-long-press)`),
+  `custom/plugins/power-workboard/client/assistant/QuickStatus.tsx` (`CUSTOM(pm-status-opens-pm)`).
+- **Re-apply:** In `SidebarFooterRows`, filter out plugin items whose `group.pluginId` is in a
+  `token-ledger`/`vitals` set when `useIsCompactFormFactor()`. Add `enabledOnMobile` (default false)
+  to `SidebarWorkspaceContextMenu`, pass it to `ContextMenuTrigger`, and set it in
+  `TaskRowContextMenu`. In `QuickStatus.tsx`, call `openAssistantChat(navigation, assistant.id)` from
+  the status item and the sidebar row when both exist, and add the `openProjectManager` string.
+- **Verify:** `npm run typecheck`, and in `custom/plugins/power-workboard` `npm run typecheck` and
+  `npx vitest run tests/assistant-quick.test.ts`. By hand, on the phone: the footer shows no
+  TokenLedger or vitals; a long-press on a Tasks row opens its menu without opening the task; tapping
+  "Project Manager" in the status bar opens the Project Manager chat. Rebuild the app, and reload the
+  plugin for the third item.
