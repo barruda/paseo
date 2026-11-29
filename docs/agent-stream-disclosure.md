@@ -155,7 +155,10 @@ mid-drag needs it. They key on the drag, not the touch, so a tap or long press w
 keeps following.
 
 Following resumes only for a gesture that ends within 1 px of the end, either when the finger lifts
-or when momentum stops. A release past the end counts: iOS bounces back to the end, and lines that
+or when momentum stops, and only if the gesture started while the list was idle. A touch or drag
+that starts while output is streaming (content grew in the last 1.5 s) leaves the list detached,
+even a finger held still or a drag that ends at the end. Only the scroll-to-bottom pill or a sent
+message brings following back (`stream-touch-detach.ts`). A release past the end counts: iOS bounces back to the end, and lines that
 land during the bounce must keep scrolling in. A release short of the end stays detached with the scroll-to-bottom pill unless you submitted
 another prompt during that gesture. That submit requests the end after the gesture finishes;
 a new drag after submitting takes ownership again. Rewind and tail-fetch completions do not

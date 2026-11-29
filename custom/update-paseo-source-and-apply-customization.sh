@@ -437,6 +437,7 @@ if $VERIFY; then
   (cd packages/app && npx vitest run src/task-navigation/pinned-task-labels.test.ts --bail=1)
   # Phone tab list of opened tasks (its browser check is in e2e/task-navigation.spec.ts).
   (cd packages/app && npx vitest run src/task-navigation/phone-open-tasks.test.ts --bail=1)
+  (cd packages/app && npx vitest run src/agent-stream/stream-touch-detach.test.ts src/agent-stream/bottom-anchor-controller.test.ts --bail=1)
   # Search in files (Ctrl+Shift+F); its browser check is in e2e/task-navigation.spec.ts.
   (cd packages/server && npx vitest run src/utils/workspace-content-search.test.ts --bail=1)
   (cd packages/app && npx vitest run src/keyboard/route-shortcut.test.ts src/keyboard/keyboard-shortcuts.test.ts --bail=1)

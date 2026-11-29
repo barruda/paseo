@@ -36,6 +36,8 @@ import { useIsMobilePanelActive } from "@/mobile-panels/provider";
 import { shouldAnimateNativeScrollToBottom } from "./native-scroll-animation";
 import { useRevisedHistoryRows } from "./history-row-revision";
 import { useBottomAnchorController } from "./bottom-anchor-controller";
+// CUSTOM(stream-touch-detach): touch or drag while streaming stops following.
+import { isStreamingRecently } from "./stream-touch-detach";
 import { useScrollKeyboardDismiss } from "./scroll-keyboard-dismiss/use-scroll-keyboard-dismiss";
 import {
   createNativeDisclosureHold,
@@ -200,6 +202,10 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
   const scrollKeyboardDismiss = useScrollKeyboardDismiss();
   const userScrollEndFrameIdRef = useRef<number | null>(null);
   const isReleasedAtEndRef = useRef(false);
+  // CUSTOM(stream-touch-detach): a touch or drag that starts while output streams stops following.
+  const lastContentGrowthAtRef = useRef<number | null>(null);
+  const streamTouchDetachedRef = useRef(false);
+  const dragStartedWhileStreamingRef = useRef(false);
   const programmaticScrollEventBudgetRef = useRef(0);
   const historyStartReadyRef = useRef(false);
   const historyStartSettleSchedulerRef = useRef<HistoryStartSettleScheduler | null>(null);
@@ -522,6 +528,25 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     publishNearBottom();
   }, [isFollowingEnd, publishNearBottom]);
 
+  // CUSTOM(stream-touch-detach): following resumed (scroll-to-bottom button or a sent message).
+  useEffect(() => {
+    if (isFollowingEnd) {
+      streamTouchDetachedRef.current = false;
+    }
+  }, [isFollowingEnd]);
+
+  // CUSTOM(stream-touch-detach): touching a streaming list stops following, even without a drag.
+  const handleTouchStart = useStableEvent(() => {
+    if (
+      bottomAnchorController.mode === "sticky-bottom" &&
+      isStreamingRecently({ now: Date.now(), lastGrowthAt: lastContentGrowthAtRef.current })
+    ) {
+      bottomAnchorController.detachByUser();
+      streamTouchDetachedRef.current = true;
+    }
+    publishNearBottom();
+  });
+
   const isScrollEventNearBottom = useStableEvent(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
       const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
@@ -604,6 +629,10 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     // keep the hold's quiet frames from ever passing, and a held row that scrolls away would leave
     // no row LegendList may anchor a history page on. The gesture's end decides following.
     cancelDisclosureHold();
+    // CUSTOM(stream-touch-detach): remember whether the drag began while output streamed.
+    dragStartedWhileStreamingRef.current =
+      isStreamingRecently({ now: Date.now(), lastGrowthAt: lastContentGrowthAtRef.current }) ||
+      streamTouchDetachedRef.current;
     bottomAnchorController.beginUserScroll();
     historyStartPagination.rearm();
     // The reserve follows the gesture. Expanding the buffer here shifted the measured
@@ -628,8 +657,11 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     userScrollEndFrameIdRef.current = requestAnimationFrame(() => {
       userScrollEndFrameIdRef.current = null;
       isUserScrollActiveRef.current = false;
+      // CUSTOM(stream-touch-detach): a drag that began while streaming stays detached.
+      const keepDetached = dragStartedWhileStreamingRef.current;
+      dragStartedWhileStreamingRef.current = false;
       bottomAnchorController.endUserScroll({
-        isAtEnd: isReleasedAtEndRef.current || isAtEnd(),
+        isAtEnd: !keepDetached && (isReleasedAtEndRef.current || isAtEnd()),
       });
       drawDistanceExpansion.resumeAfterScroll();
     });
@@ -648,8 +680,11 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
       }
       clearPendingUserScrollEnd();
       isUserScrollActiveRef.current = false;
+      // CUSTOM(stream-touch-detach): a drag that began while streaming stays detached.
+      const keepDetached = dragStartedWhileStreamingRef.current;
+      dragStartedWhileStreamingRef.current = false;
       bottomAnchorController.endUserScroll({
-        isAtEnd: isReleasedAtEndRef.current || isScrollEventAtEnd(event),
+        isAtEnd: !keepDetached && (isReleasedAtEndRef.current || isScrollEventAtEnd(event)),
       });
       drawDistanceExpansion.resumeAfterScroll();
     },
@@ -678,6 +713,10 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
 
   const handleContentSizeChange = useStableEvent((_width: number, height: number) => {
     const nextContentHeight = Math.max(0, height);
+    // CUSTOM(stream-touch-detach): growth marks the list as streaming.
+    if (nextContentHeight > streamViewportMetricsRef.current.contentHeight) {
+      lastContentGrowthAtRef.current = Date.now();
+    }
     streamViewportMetricsRef.current = {
       ...streamViewportMetricsRef.current,
       containerKey: "native-virtualized",
@@ -798,6 +837,7 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
         style={[listStyle, { opacity: historyStartPaginationState.visible ? 1 : 0 }]}
         onLayout={handleListLayout}
         onScroll={handleScroll}
+        onTouchStart={handleTouchStart} // CUSTOM(stream-touch-detach): detach on touch while streaming
         onScrollBeginDrag={handleScrollBeginDrag}
         onScrollEndDrag={handleScrollEndDrag}
         onMomentumScrollBegin={handleMomentumScrollBegin}

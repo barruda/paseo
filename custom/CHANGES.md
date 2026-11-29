@@ -11310,3 +11310,27 @@ src/assistant-sidebar/model.test.ts`. By hand, archive the Project Manager chat 
   menu" in `packages/desktop/e2e/task-navigation.spec.ts`. By hand on the phone: Tools opens the
   menu; Model opens the model sheet; Keep cache warm toggles with the menu open; Jev router and
   Delegation pages toggle and open their sheets; the desktop toolbar is unchanged.
+
+## stream-touch-detach: touching a streaming chat on the phone stops following the end
+
+- **Added:** 2026-11-29
+- **Commit:** `custom: touching a streaming chat on the phone stops following the end`
+- **Why:** While the agent streamed, a small drag up, or a drag that ended at the end, resumed
+  following, and holding a finger on the list to stop it did nothing.
+- **What:** On native, a touch start while the list is streaming (content grew in the last 1.5 s)
+  detaches the bottom anchor controller. A drag that began while streaming, or after such a touch,
+  ends with `isAtEnd: false`, so the list stays detached. Only the scroll-to-bottom button or a
+  sent message follows again. A gesture started while idle still resumes at the end. Web is
+  unchanged.
+- **Core files touched:** `packages/app/src/agent-stream/strategy-native.tsx` (`handleTouchStart`,
+  `handleScrollBeginDrag`, both `endUserScroll` calls, `handleContentSizeChange`,
+  `onTouchStart` on the list), `docs/agent-stream-disclosure.md`. New:
+  `agent-stream/stream-touch-detach.ts`, `stream-touch-detach.test.ts`.
+- **Re-apply:** Keep the new files. In `strategy-native.tsx` track `lastContentGrowthAtRef` in
+  `handleContentSizeChange`, add `handleTouchStart` (detach when sticky and streaming recently),
+  record `dragStartedWhileStreamingRef` in `handleScrollBeginDrag`, and pass `isAtEnd: false` to
+  both `endUserScroll` calls when it is set.
+- **Verify:** `npx vitest run src/agent-stream/stream-touch-detach.test.ts` in `packages/app`,
+  `npm run typecheck`. By hand on the phone while the agent streams: holding a finger still stops
+  following, a small drag up or a drag ending at the end stays detached with the button showing,
+  the button resumes following; a drag while idle that ends at the end still follows.
