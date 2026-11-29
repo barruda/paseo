@@ -11175,7 +11175,8 @@ src/components/add-project-landing.test.ts src/screens/projects-screen.test.tsx 
   project's workspace) for every draft with a tab id. Outside Tasks mode, the move calls
   `navigateToWorkspace` with a `draft` target that reuses the draft id (the draft store key has no
   workspace in it) and the setup with the new `cwd`, then `closeTab` on the old workspace's tab.
-- **Verify:** Needs an app build; no daemon restart. On the phone (or a narrow window with Tasks
-  mode off), open a new agent, type a prompt, pick another project in the composer's project menu:
+- **Verify:** The "Phone new agent moves its draft" case in `e2e/task-navigation.spec.ts` (already
+  in the update script with the rest of that file). Needs an app build; no daemon restart. By hand,
+  on the phone (or a narrow window with Tasks mode off), open a new agent, type a prompt, pick another project in the composer's project menu:
   the app opens that project's workspace with the draft and its prompt, no New Workspace screen,
   and the old workspace no longer has the empty tab.

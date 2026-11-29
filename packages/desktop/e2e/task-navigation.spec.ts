@@ -846,6 +846,44 @@ test("Phone sidebar lists tasks, opens one in its workspace and hides the menu b
 });
 
 /** The web deck keeps earlier workspaces mounted, each with its own hidden menu button. */
+// CUSTOM(draft-project-move): on the phone, picking another project in a new agent's composer
+// moves the draft there instead of opening New Workspace.
+test("Phone new agent moves its draft to the picked project", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await installDesktopRuntime(page, {
+    serverId: getServerId(),
+    manageBuiltInDaemon: false,
+    platform: "linux",
+  });
+  const first = await seedMockAgentWorkspace({
+    repoPrefix: "draft-move-first-",
+    title: "First phone project",
+  });
+  const second = await seedMockAgentWorkspace({
+    repoPrefix: "draft-move-second-",
+    title: "Second phone project",
+  });
+  try {
+    await openAgentRoute(page, first);
+    await page.getByTestId("workspace-tab-switcher-trigger").filter({ visible: true }).click();
+    await page.getByTestId("workspace-tab-switcher-new-agent").click();
+    const draft = page
+      .getByRole("textbox", { name: "Message agent...", exact: true })
+      .filter({ visible: true });
+    await draft.fill("move me");
+    await page.getByTestId("composer-project-icon").filter({ visible: true }).click();
+    await page
+      .getByTestId("composer-project-menu")
+      .getByText(path.basename(second.cwd), { exact: true })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`/workspace/${second.workspaceId}`));
+    await expect(draft).toHaveValue("move me");
+  } finally {
+    await first.cleanup();
+    await second.cleanup();
+  }
+});
+
 async function openPhoneMenu(page: Page) {
   await page.getByTestId("menu-button").filter({ visible: true }).click();
 }
