@@ -20,6 +20,7 @@ export const zhCN: TranslationResources = {
     connecting: "正在连接 Paseo…",
     hostNotServing: "此 Paseo 主机不是提供本页面的主机。",
     agentNotFound: "找不到此智能体。",
+    pluginScreenUnavailable: "此插件界面不可用。", // CUSTOM(plugin-embed)
   },
   paneFind: {
     connectionFailure: "无法搜索此聊天。请检查主机连接后重试。",

@@ -1,9 +1,17 @@
-# Agent embed mode (custom)
+# Embed mode (custom)
 
-`http://127.0.0.1:6767/h/<serverId>/agent/<agentId>?embed=1` shows one agent's conversation
-(timeline, composer, Stop, permission requests, attachments) with no app navigation, for an iframe
-on another local page. The Assets Board's Power-workspace agent panel is the consumer. The
-per-commit details (files, re-apply, verify) are in `custom/CHANGES.md`, entry `agent-embed`.
+Two URLs render with no app chrome (no sidebar, header, desks or tabs), for an iframe on another
+local page:
+
+- `http://127.0.0.1:6767/h/<serverId>/agent/<agentId>?embed=1` shows one agent's conversation
+  (timeline, composer, Stop, permission requests, attachments). The Assets Board's
+  Power-workspace agent panel is the consumer.
+- `http://127.0.0.1:6767/h/<serverId>/plugin/<pluginId>/surface/<screenId>?embed=1&k=v...` shows
+  one plugin screen (the game pipeline hub embeds the Workboard:
+  `.../plugin/power-workboard/surface/power-workboard?embed=1&scope=dreammmo&tab=board`).
+
+The per-commit details (files, re-apply, verify) are in `custom/CHANGES.md`, entries
+`agent-embed` and `plugin-embed`.
 
 ## Turning it on
 
@@ -55,3 +63,23 @@ What it does not protect:
 - An unknown serverId waits for the initial connection hint instead of redirecting to the welcome
   screen. The page's localStorage (`@paseo:daemon-registry`) belongs to the daemon's origin and is
   shared with any other tab of the daemon web UI.
+
+## Plugin screens
+
+`/surface/<screenId>` is the canonical screen route (`buildPluginSurfaceRoute`); the legacy
+`/sidebar/<id>` form is not an embed URL. Inside the app a screen's params ride in the query as
+`param.<key>`, because Expo Router merges the route segments into the same search params. The embed
+URL is meant to be written by hand, so it uses plain keys: every query param except `embed` is a
+screen param, and the plugin also gets `embed: "1"`.
+
+- The params are read from the URL once, like the embed flag itself. When the screen opens itself
+  again (`openScreen` with the same plugin and screen id) the embed does `router.replace` to the
+  in-app form, and from then on the `param.*` params win. The replaced URL has no `embed=1`; the
+  page stays an embed because the flag is not re-read. Reloading that URL would leave embed mode,
+  so the host page should keep its own iframe `src`.
+- Opening an agent follows the agent rules above; any other screen, settings, workspace or panel
+  shows the "open in the Paseo app" toast.
+- The host bootstrap and the credential ticket are shared with the agent embed: both key on
+  `isEmbedMode()` only. The plugin catalog loads after the connection, so the page shows
+  "Connecting" until the screen resolves, then "unavailable" if the plugin or screen is not
+  installed on that host.

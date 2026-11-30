@@ -20,6 +20,7 @@ export const ja: TranslationResources = {
     connecting: "Paseo に接続しています…",
     hostNotServing: "この Paseo ホストは、このページを配信しているホストではありません。",
     agentNotFound: "このエージェントが見つかりません。",
+    pluginScreenUnavailable: "このプラグイン画面は利用できません。", // CUSTOM(plugin-embed)
   },
   paneFind: {
     connectionFailure:

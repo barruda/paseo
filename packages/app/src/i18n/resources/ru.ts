@@ -20,6 +20,7 @@ export const ru: TranslationResources = {
     connecting: "Подключение к Paseo…",
     hostNotServing: "Этот хост Paseo не обслуживает эту страницу.",
     agentNotFound: "Этот агент не найден.",
+    pluginScreenUnavailable: "Этот экран плагина недоступен.", // CUSTOM(plugin-embed)
   },
   paneFind: {
     connectionFailure:

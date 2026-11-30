@@ -45,7 +45,8 @@ import { resolvePluginPlatform } from "./platform";
 
 const EMPTY_SHORTCUT_KEYS: ShortcutKey[] = [];
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
-const pluginThemeMapping = (theme: Theme) => ({
+// CUSTOM(plugin-embed): the embedded plugin screen renders the same body without the header.
+export const pluginThemeMapping = (theme: Theme) => ({
   theme: toPluginTheme(theme),
 });
 const ThemedX = withUnistyles(X);
@@ -105,7 +106,7 @@ function SurfaceRenderer({
   );
 }
 
-const ThemedSurfaceRenderer = withUnistyles(SurfaceRenderer);
+export const ThemedSurfaceRenderer = withUnistyles(SurfaceRenderer);
 
 function PluginHostFilter({
   serverId,

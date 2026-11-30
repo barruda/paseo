@@ -1,25 +1,53 @@
 // CUSTOM(agent-embed): embed mode renders one agent conversation, no app chrome, in an iframe.
 import { isWeb } from "@/constants/platform";
 
-export interface EmbedTarget {
-  serverId: string;
-  agentId: string;
-}
+// CUSTOM(plugin-embed): the embed also shows one plugin screen, with the query as its params.
+export type EmbedTarget =
+  | { kind: "agent"; serverId: string; agentId: string }
+  | {
+      kind: "plugin-screen";
+      serverId: string;
+      pluginId: string;
+      screenId: string;
+      /** Every query param except `embed`. */
+      params: Record<string, string>;
+    };
 
-/** Parses `/h/<serverId>/agent/<agentId>?embed=1`. Anything else is not an embed URL. */
+/**
+ * Parses `/h/<serverId>/agent/<agentId>?embed=1` and
+ * `/h/<serverId>/plugin/<pluginId>/surface/<screenId>?embed=1&...`. Anything else is not an embed URL.
+ */
 export function parseEmbedLocation(pathname: string, search: string): EmbedTarget | null {
-  const embed = new URLSearchParams(search).get("embed");
-  if (embed !== "1") {
+  const query = new URLSearchParams(search);
+  if (query.get("embed") !== "1") {
     return null;
   }
   const segments = pathname.split("/").filter((segment) => segment.length > 0);
-  if (segments.length !== 4 || segments[0] !== "h" || segments[2] !== "agent") {
+  if (segments[0] !== "h") {
     return null;
   }
   try {
     const serverId = decodeURIComponent(segments[1] ?? "").trim();
-    const agentId = decodeURIComponent(segments[3] ?? "").trim();
-    return serverId && agentId ? { serverId, agentId } : null;
+    if (!serverId) {
+      return null;
+    }
+    if (segments.length === 4 && segments[2] === "agent") {
+      const agentId = decodeURIComponent(segments[3] ?? "").trim();
+      return agentId ? { kind: "agent", serverId, agentId } : null;
+    }
+    if (segments.length === 6 && segments[2] === "plugin" && segments[4] === "surface") {
+      const pluginId = decodeURIComponent(segments[3] ?? "").trim();
+      const screenId = decodeURIComponent(segments[5] ?? "").trim();
+      if (!pluginId || !screenId) {
+        return null;
+      }
+      const params: Record<string, string> = {};
+      for (const [key, value] of query) {
+        if (key !== "embed") params[key] = value;
+      }
+      return { kind: "plugin-screen", serverId, pluginId, screenId, params };
+    }
+    return null;
   } catch {
     return null;
   }

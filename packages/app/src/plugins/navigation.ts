@@ -3,6 +3,8 @@ import { router } from "expo-router";
 import type { PluginPanelLocation } from "@getpaseo/plugin/client";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { getEmbedTarget, isEmbedMode } from "@/embed/embed-mode"; // CUSTOM(plugin-embed)
+import { notifyEmbedOpenInApp } from "@/embed/embed-notice"; // CUSTOM(plugin-embed)
 import { buildPluginSurfaceRoute } from "./routes";
 import type { PluginNavigation } from "./actions";
 import {
@@ -24,6 +26,30 @@ export function createPluginNavigation(input: {
     const paneId = useWorkspaceLayoutStore.getState().showExplorerSidebar(workspaceKey);
     if (!paneId) throw new Error("Explorer is unavailable");
     return { mode: "pane" as const, paneId };
+  }
+  // CUSTOM(plugin-embed): an embedded plugin screen stays on itself; anything else is the app's.
+  if (isEmbedMode()) {
+    const open = () => notifyEmbedOpenInApp();
+    return {
+      openSettings: open,
+      openSurface(pluginId, surfaceId, params) {
+        const target = getEmbedTarget();
+        if (
+          target?.kind === "plugin-screen" &&
+          target.serverId === serverId &&
+          target.pluginId === pluginId &&
+          target.screenId === surfaceId
+        ) {
+          router.replace(
+            buildPluginSurfaceRoute(serverId, pluginId, { kind: "surface", id: surfaceId }, params),
+          );
+          return;
+        }
+        open();
+      },
+      openWorkspacePanel: open,
+      openAgentPanel: open,
+    };
   }
   return {
     openSettings(pluginId, screenId) {

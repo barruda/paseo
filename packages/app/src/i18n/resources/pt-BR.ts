@@ -20,6 +20,7 @@ export const ptBR: TranslationResources = {
     connecting: "Conectando ao Paseo…",
     hostNotServing: "Este host do Paseo não é o que serve esta página.",
     agentNotFound: "Não foi possível encontrar este agente.",
+    pluginScreenUnavailable: "Esta tela de plugin não está disponível.", // CUSTOM(plugin-embed)
   },
   paneFind: {
     connectionFailure:

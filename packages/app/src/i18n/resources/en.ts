@@ -20,6 +20,7 @@ export const en = {
     connecting: "Connecting to Paseo…",
     hostNotServing: "This Paseo host is not the one serving this page.",
     agentNotFound: "This agent could not be found.",
+    pluginScreenUnavailable: "This plugin screen is unavailable.", // CUSTOM(plugin-embed)
   },
   paneFind: {
     connectionFailure: "Could not search this chat. Check the host connection and retry.",

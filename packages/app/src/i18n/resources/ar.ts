@@ -20,6 +20,7 @@ export const ar: TranslationResources = {
     connecting: "جارٍ الاتصال بـ Paseo…",
     hostNotServing: "مضيف Paseo هذا ليس الذي يخدم هذه الصفحة.",
     agentNotFound: "تعذّر العثور على هذا الوكيل.",
+    pluginScreenUnavailable: "شاشة الإضافة هذه غير متاحة.", // CUSTOM(plugin-embed)
   },
   paneFind: {
     connectionFailure: "تعذر البحث في هذه المحادثة. تحقق من الاتصال بالمضيف وأعد المحاولة.",

@@ -20,6 +20,7 @@ export const es: TranslationResources = {
     connecting: "Conectando con Paseo…",
     hostNotServing: "Este host de Paseo no es el que sirve esta página.",
     agentNotFound: "No se encontró este agente.",
+    pluginScreenUnavailable: "Esta pantalla de plugin no está disponible.", // CUSTOM(plugin-embed)
   },
   paneFind: {
     connectionFailure:
