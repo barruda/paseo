@@ -219,9 +219,21 @@ out of the sidebar and notifications; the global PM does not carry it.
 The scope rules: a scoped chat sees and acts only on the tasks, packages, orchestrators of its
 projects and on the Decisões cards with its `scope`; the global PM sees everything else and refuses
 a scoped project's task with "Task #N belongs to PM DreamMMO". The Workboard board still shows all
-tasks. Needs you of a scoped project wakes its own chat (`server/assistant/scopes.ts`), never the
-global one, and skips the usage-limit tracking and the board's chat compaction. The chat's id is
-`data.assistant.scopedChats.<id>`. RPCs: `workboard.assistant.chat.open` takes `scope`,
+tasks. Every PM chat, the global one and each scoped one, runs the same wake, usage-limit wait,
+Needs you reminder, user-turn steer and board compaction (`server/workboard.ts`, state per scope).
+A scoped chat's state is `data.assistant.scopedChats.<id>` (`chatAgentId`, `wakeAt`,
+`wakeAgentId`, `wakeTurn`, `compact`, `compactRetryAt`); the global one keeps its fields on
+`assistant`. A compacted scoped chat restarts from the files with its own rules and labels. A PM's
+`board_run_orchestrator` on an all-projects orchestrator starts only that PM's tasks (the Run now
+button and schedules are unrestricted). The usage-limit notice is read for Claude and Codex
+("... try again at Oct 3rd, 2026 2:10 PM").
+
+On a provider that is not Claude (`model: codex/<model>` in the YAML, or the global chat's
+provider), the plugins and `autoMemoryDirectory` do not exist, so the system prompt carries a
+Skills section (every `skills/*/SKILL.md` of `shared` and `home`, with name, description and
+absolute path) and a Memory section (`home/memory`, `MEMORY.md` first). Claude gets neither
+section. `thinking` goes through as the provider's own option id (Codex: its `reasoning_effort`,
+such as `high` or `xhigh`). RPCs: `workboard.assistant.chat.open` takes `scope`,
 `workboard.assistant.pm.cards` takes `scope` (absent: global cards, `*`: all) and
 `workboard.assistant.scopes.list` lists the scopes.
 

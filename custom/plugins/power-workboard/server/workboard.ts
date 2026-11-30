@@ -124,6 +124,8 @@ import {
   type Report,
   FIX_WAIT_LIMIT_MS, // CUSTOM(resource-pools)
   CHAT_HISTORY_TASK_ID, // CUSTOM(assistant-compact)
+  scopedChatSchema, // CUSTOM(scoped-pm)
+  type ScopedChat, // CUSTOM(scoped-pm)
 } from "../shared/assistant";
 import { worktreeBaseName } from "./assistant/task-git";
 import {
@@ -149,15 +151,11 @@ import {
   CHAT_INSTRUCTIONS,
   CHAT_LABEL,
   SCOPED_CHAT_INSTRUCTIONS, // CUSTOM(scoped-pm)
+  SCOPED_CHAT_RULES, // CUSTOM(scoped-pm)
   defaultChatDirectory,
 } from "./assistant/chat";
 // CUSTOM(scoped-pm)
-import {
-  PM_SCOPE_LABEL,
-  ScopeMap,
-  ScopedWake,
-  type ScopeDef,
-} from "./assistant/scopes";
+import { PM_SCOPE_LABEL, ScopeMap, type ScopeDef } from "./assistant/scopes";
 import { scopedAgentProfile } from "./assistant/scoped-profile";
 // CUSTOM(assistant-compact)
 import {
@@ -401,6 +399,28 @@ function defaultRestartSkipFile(): string {
 }
 /** CUSTOM(assistant-wake): how soon to look again while the chat is busy with another turn. */
 const BUSY_WAKE_RETRY_MS = 10_000;
+/** CUSTOM(scoped-pm): a scoped chat with nothing stored yet; read only. */
+const EMPTY_CHAT: ScopedChat = scopedChatSchema.parse({});
+/** CUSTOM(scoped-pm): the in-memory wake and compaction state of one PM chat. */
+interface ChatRuntime {
+  /** Tasks to tell the chat about at the next wake. */
+  wakePending: Set<string>;
+  /** Tasks in the prompt being sent; their `toldAt` is not stored yet. */
+  wakeSending: Set<string>;
+  wakeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When `wakeTimer` fires, for the dashboard countdown. */
+  wakeDueAt: number | null;
+  /** The last time the chat was told a Needs you list. */
+  lastToldAt: number;
+  /** The stored chat agent, kept here so agent stream events don't clone the store. */
+  chatId: string | null;
+  /** The chat's context at the last check; undefined until read. */
+  chatTokens: number | null | undefined;
+  compactTimer: ReturnType<typeof setTimeout> | undefined;
+  compacting: boolean;
+  /** A `checkWakeTurn` is running. */
+  wakeChecking: boolean;
+}
 /** CUSTOM(assistant-wake): a deferred reload looks again this often, this many times, while the chat ends its turn. */
 const RELOAD_RETRY_MS = 1_000;
 const RELOAD_RETRIES = 10;
@@ -875,10 +895,9 @@ export class Workboard {
       // before the first orchestration, so no task starts on the JSON's config.
       await this.assistantOptions.factory?.ready();
       await this.orchestrate();
-      this.chatId = this.store.current.assistant.chatAgentId; // CUSTOM(assistant-compact)
-      this.requeueUntold(); // CUSTOM(assistant-wake)
-      this.scopedWake().refresh(); // CUSTOM(scoped-pm)
-      void this.checkWakeTurn(); // CUSTOM(usage-limit)
+      this.syncChatIds(); // CUSTOM(assistant-compact), CUSTOM(scoped-pm): every PM chat
+      this.requeueAll(); // CUSTOM(assistant-wake)
+      this.checkWakeTurnAll(); // CUSTOM(usage-limit)
       // CUSTOM(projects-assistant): a delivery interrupted by a restart resumes at its step.
       for (const [taskId, delivery] of Object.entries(
         this.store.current.assistant.deliveries,
@@ -1034,9 +1053,8 @@ export class Workboard {
         await this.reconcile(scope);
         await this.scan(scope);
         await this.orchestrate();
-        this.requeueUntold(); // CUSTOM(assistant-wake)
-        this.scopedWake().refresh(); // CUSTOM(scoped-pm)
-        void this.checkWakeTurn(); // CUSTOM(usage-limit)
+        this.requeueAll(); // CUSTOM(assistant-wake), CUSTOM(scoped-pm): every PM chat
+        this.checkWakeTurnAll(); // CUSTOM(usage-limit)
         this.compactOnRefresh(); // CUSTOM(assistant-compact)
         void this.checkPmBreaker(); // CUSTOM(factory)
       } catch (error) {
@@ -1059,7 +1077,9 @@ export class Workboard {
    * size check.
    */
   agentUpdated(id: string): void {
-    if (id === this.chatId) this.chatChanged();
+    // CUSTOM(scoped-pm): any PM chat
+    for (const [scope, state] of this.runtimes)
+      if (state.chatId === id) this.chatChanged(scope);
   }
   agentChanged(id: string): void {
     this.agentUpdated(id); // CUSTOM(assistant-compact)
@@ -1968,6 +1988,7 @@ export class Workboard {
             quota: config.batchSize,
             started: 0,
             runStartedAt: this.stamp(),
+            runScope: input.scope, // CUSTOM(scoped-pm)
           });
           await this.log(
             input.id,
@@ -1994,7 +2015,11 @@ export class Workboard {
           await this.orchestrate();
         } else if (input.action === "orchestrator-stop") {
           this.orchestratorConfig(input.id);
-          await this.setRuntime(input.id, { quota: 0, runStartedAt: null });
+          await this.setRuntime(input.id, {
+            quota: 0,
+            runStartedAt: null,
+            runScope: undefined, // CUSTOM(scoped-pm)
+          });
           await this.log(
             input.id,
             "info",
@@ -2417,7 +2442,8 @@ export class Workboard {
     this.lateIdleSince.delete(task.id);
     this.lateChecked.delete(task.id);
     this.archiveDeferrals.delete(task.id);
-    this.wakePending.delete(task.id);
+    for (const state of this.runtimes.values())
+      state.wakePending.delete(task.id); // CUSTOM(scoped-pm)
     // The store deletes the description file of a task that left the board. Attempts stay: they
     // are the task's record, and the next load prunes old ones of tasks off the board.
     await this.store.update((data) => {
@@ -3163,8 +3189,11 @@ export class Workboard {
       this.store.current.assistant.settings.chat.wakeOnNeedsYou &&
       !this.userGate(taskId) // CUSTOM(factory)
     ) {
-      this.wakePending.add(taskId);
-      this.armWake();
+      // CUSTOM(scoped-pm): told to the chat of the task's own PM
+      const task = this.store.current.tasks.find((item) => item.id === taskId);
+      const scope = task ? this.scopeOfTask(task) : null;
+      this.rt(scope).wakePending.add(taskId);
+      this.armWake(scope);
     }
   }
   /**
@@ -3258,36 +3287,95 @@ export class Workboard {
       });
   }
   // CUSTOM(assistant-wake): tasks that need the user are told to the chat agent in one batch.
-  private wakePending = new Set<string>();
-  /** Tasks in the prompt being sent; their `toldAt` is not stored yet. */
-  private wakeSending = new Set<string>();
-  private wakeTimer: ReturnType<typeof setTimeout> | undefined;
-  /** CUSTOM(assistant-wake): when `wakeTimer` fires, for the dashboard countdown. */
-  private wakeDueAt: number | null = null;
-  /** CUSTOM(assistant-wake): the last time the chat was told a Needs you list. */
-  private lastToldAt = 0;
+  // CUSTOM(scoped-pm): once per chat, keyed by scope (null is the global Project Manager). The
+  // global chat's state lives in `rt(null)`; `wakePending` stays as its alias for the tests.
+  private runtimes = new Map<string | null, ChatRuntime>();
+  private rt(scope: string | null): ChatRuntime {
+    let state = this.runtimes.get(scope);
+    if (!state) {
+      state = {
+        wakePending: new Set(),
+        wakeSending: new Set(),
+        wakeTimer: undefined,
+        wakeDueAt: null,
+        lastToldAt: 0,
+        chatId: null,
+        chatTokens: undefined,
+        compactTimer: undefined,
+        compacting: false,
+        wakeChecking: false,
+      };
+      this.runtimes.set(scope, state);
+    }
+    return state;
+  }
+  private get wakePending(): Set<string> {
+    return this.rt(null).wakePending;
+  }
+  /** A chat's stored state: the assistant's own fields for the global PM, `scopedChats[id]` else. */
+  private slot(scope: string | null): ScopedChat {
+    return scope
+      ? (this.store.current.assistant.scopedChats[scope] ?? EMPTY_CHAT)
+      : this.store.current.assistant;
+  }
+  /** The same, for writing inside a store update. */
+  private slotIn(data: Data, scope: string | null): ScopedChat {
+    return scope
+      ? (data.assistant.scopedChats[scope] ??= scopedChatSchema.parse({}))
+      : data.assistant;
+  }
+  /** The global PM and every active scoped one: each runs the wake and compaction below. */
+  private chatScopes(): (string | null)[] {
+    return [
+      null,
+      ...this.scopeMap()
+        .active()
+        .map((def) => def.id),
+    ];
+  }
+  /** The scope a task's PM chat serves: its project's scoped PM, else null (the global one). */
+  private scopeOfTask(task: Task): string | null {
+    return this.taskScope(task)?.id ?? null;
+  }
+  /** The scope whose chat this agent is; undefined when it is no PM chat. */
+  private scopeOfChat(agentId: string): string | null | undefined {
+    for (const scope of this.chatScopes())
+      if (this.slot(scope).chatAgentId === agentId) return scope;
+    return undefined;
+  }
+  private syncChatIds(): void {
+    for (const scope of this.chatScopes())
+      this.rt(scope).chatId = this.slot(scope).chatAgentId;
+  }
+  private requeueAll(): void {
+    for (const scope of this.chatScopes()) this.requeueUntold(scope);
+  }
+  private checkWakeTurnAll(): void {
+    for (const scope of this.chatScopes()) void this.checkWakeTurn(scope);
+  }
   /**
    * The queue lives in memory, so a new Workboard (plugin reload, daemon restart) starts
    * empty. Put back every needs-you task the chat was not told about yet, and remind it once
    * about one that has waited NEEDS_YOU_REMIND_MS with no board_report or action.
    */
-  private requeueUntold(): void {
-    const { settings, chatAgentId, deliveries } = this.store.current.assistant;
-    if (!settings.chat.wakeOnNeedsYou || !chatAgentId) return;
+  private requeueUntold(scope: string | null = null): void {
+    const { settings, deliveries } = this.store.current.assistant;
+    if (!settings.chat.wakeOnNeedsYou || !this.slot(scope).chatAgentId) return;
+    const rt = this.rt(scope); // CUSTOM(scoped-pm): one queue per chat
     let added = false;
     for (const [taskId, delivery] of Object.entries(deliveries)) {
+      const task = this.store.current.tasks.find((t) => t.id === taskId);
       if (
         delivery.stage !== "needs-you" ||
-        this.wakePending.has(taskId) ||
-        this.wakeSending.has(taskId) ||
-        !this.store.current.tasks.some((t) => t.id === taskId) ||
+        rt.wakePending.has(taskId) ||
+        rt.wakeSending.has(taskId) ||
+        !task ||
         this.userGate(taskId) || // CUSTOM(factory)
-        // CUSTOM(scoped-pm): a scoped PM's tasks are told to its own chat
-        this.taskScope(this.store.current.tasks.find((t) => t.id === taskId)!)
+        this.scopeOfTask(task) !== scope // CUSTOM(scoped-pm): told to its own PM's chat
       )
         continue;
       if (!delivery.toldAt) {
-        this.wakePending.add(taskId);
+        rt.wakePending.add(taskId);
         added = true;
         continue;
       }
@@ -3298,11 +3386,11 @@ export class Workboard {
         this.now() - Date.parse(delivery.toldAt) < NEEDS_YOU_REMIND_MS
       )
         continue;
-      this.wakePending.add(taskId);
+      rt.wakePending.add(taskId);
       added = true;
     }
     // A timer already armed takes the new tasks with it; re-arming would push it back.
-    if (added && !this.wakeTimer) this.armWake();
+    if (added && !rt.wakeTimer) this.armWake(scope);
   }
   /** CUSTOM(assistant-wake): the assistant recorded an action after it first heard of the wait. */
   private reportedSince(delivery: Delivery): boolean {
@@ -3319,12 +3407,16 @@ export class Workboard {
       ? seconds * 1000
       : DEFAULT_WAKE_DELAY_SECONDS * 1000;
   }
-  private armWake(delayMs = this.wakeDelay()): void {
+  private armWake(
+    scope: string | null = null,
+    delayMs = this.wakeDelay(),
+  ): void {
     if (this.stopped) return;
-    clearTimeout(this.wakeTimer);
-    const delay = Math.max(delayMs, this.wakeWait()); // CUSTOM(usage-limit)
-    this.wakeDueAt = this.now() + delay;
-    this.wakeTimer = setTimeout(() => void this.wakeAssistant(), delay);
+    const rt = this.rt(scope);
+    clearTimeout(rt.wakeTimer);
+    const delay = Math.max(delayMs, this.wakeWait(scope)); // CUSTOM(usage-limit)
+    rt.wakeDueAt = this.now() + delay;
+    rt.wakeTimer = setTimeout(() => void this.wakeAssistant(scope), delay);
   }
   /**
    * CUSTOM(assistant-wake): every task still on Needs you, oldest wait first, with its reason and
@@ -3410,17 +3502,21 @@ export class Workboard {
     };
   }
   /** CUSTOM(assistant-wake): the chat was told these tasks; a reminder is still possible. */
-  async markAssistantTold(ids: string[]): Promise<void> {
+  async markAssistantTold(
+    ids: string[],
+    scope: string | null = null,
+  ): Promise<void> {
     if (!ids.length) return;
+    const rt = this.rt(scope);
     // A reminder already queued is satisfied by this message; don't send it again.
     const reminded = ids.filter(
       (id) =>
-        this.wakePending.has(id) &&
+        rt.wakePending.has(id) &&
         !!this.store.current.assistant.deliveries[id]?.toldAt,
     );
-    for (const id of ids) this.wakePending.delete(id);
+    for (const id of ids) rt.wakePending.delete(id);
     // Set before the store write so a turn that starts right after does not get it twice.
-    this.lastToldAt = this.now();
+    rt.lastToldAt = this.now();
     const at = this.stamp();
     await this.store.update((data) => {
       for (const id of ids) {
@@ -3437,54 +3533,12 @@ export class Workboard {
    * may start before the send resolves; `chatTurnStarted` must not repeat the same list. Returns
    * the release to call once the message landed and `markAssistantTold` ran.
    */
-  markAssistantSending(ids: string[]): () => void {
-    for (const id of ids) this.wakeSending.add(id);
+  markAssistantSending(ids: string[], scope: string | null = null): () => void {
+    const rt = this.rt(scope);
+    for (const id of ids) rt.wakeSending.add(id);
     return () => {
-      for (const id of ids) this.wakeSending.delete(id);
+      for (const id of ids) rt.wakeSending.delete(id);
     };
-  }
-  /**
-   * CUSTOM(scoped-pm): the wake of the scoped chats, apart from the global one. It skips the usage
-   * limit's `wakeTurn` tracking and the board's chat compaction: a scoped chat is Claude Code's own
-   * session and compacts itself.
-   */
-  private scopedWakeLoop?: ScopedWake;
-  private scopedWake(): ScopedWake {
-    return (this.scopedWakeLoop ??= new ScopedWake({
-      scopes: () => this.scopeMap().all(),
-      chatId: (id) =>
-        this.store.current.assistant.scopedChats[id]?.chatAgentId ?? null,
-      enabled: () => this.store.current.assistant.settings.chat.wakeOnNeedsYou,
-      entries: (id) => this.needsYouEntries(id),
-      due: ({ delivery }) =>
-        !delivery.toldAt ||
-        (!delivery.remindedAt &&
-          !this.reportedSince(delivery) &&
-          this.now() - Date.parse(delivery.toldAt) >= NEEDS_YOU_REMIND_MS),
-      line: (entry) => `- ${this.needsYouLine(entry)}`,
-      instructions: WAKE_INSTRUCTIONS,
-      activity: (agentId) => this.host.agentActivity(agentId),
-      send: (agentId, text) => this.host.sendAgent(agentId, text),
-      markTold: async (ids, reminded) => {
-        const at = this.stamp();
-        await this.store.update((data) => {
-          for (const id of ids) {
-            const delivery = data.assistant.deliveries[id];
-            if (delivery?.stage !== "needs-you") continue;
-            delivery.toldAt = at;
-            delivery.firstToldAt ??= at;
-            if (reminded.has(id)) delivery.remindedAt = at;
-          }
-        });
-      },
-      delayMs: () => this.wakeDelay(),
-      busyRetryMs: Math.min(
-        this.assistantOptions.wakeDelayMs ?? BUSY_WAKE_RETRY_MS,
-        BUSY_WAKE_RETRY_MS,
-      ),
-      onError: (error) =>
-        console.error("Could not tell a scoped PM:", message(error)),
-    }));
   }
   /** CUSTOM(assistant-wake): board_report counts as handling the task for the reminder. */
   async noteAssistantReported(taskId: string): Promise<void> {
@@ -3504,22 +3558,24 @@ export class Workboard {
   chatTurnStarted(agentId: string): void {
     this.tellReloadFailure(agentId);
     const assistant = this.store.current.assistant;
+    const scope = this.scopeOfChat(agentId); // CUSTOM(scoped-pm): any PM chat, not only the global one
+    if (scope === undefined) return;
+    const rt = this.rt(scope);
     if (
       !assistant.settings.chat.wakeOnNeedsYou ||
-      assistant.chatAgentId !== agentId ||
-      this.wakeSending.size > 0 ||
+      rt.wakeSending.size > 0 ||
       // A board wake or a quick message just told it; its turn is starting now.
-      this.now() - this.lastToldAt < CHAT_TURN_REMIND_MS
+      this.now() - rt.lastToldAt < CHAT_TURN_REMIND_MS
     )
       return;
-    const entries = this.needsYouEntries().filter(({ delivery }) => {
+    const entries = this.needsYouEntries(scope).filter(({ delivery }) => {
       if (!delivery.toldAt) return true;
       return this.now() - Date.parse(delivery.toldAt) >= CHAT_TURN_REMIND_MS;
     });
     if (!entries.length) return;
     const lines = entries.map((entry) => `- ${this.needsYouLine(entry)}`);
-    const previous = this.lastToldAt;
-    this.lastToldAt = this.now();
+    const previous = rt.lastToldAt;
+    rt.lastToldAt = this.now();
     void this.host
       .steerAgent(
         agentId,
@@ -3528,10 +3584,15 @@ export class Workboard {
           ...lines,
         ].join("\n"),
       )
-      .then(() => this.markAssistantTold(entries.map((entry) => entry.id)))
+      .then(() =>
+        this.markAssistantTold(
+          entries.map((entry) => entry.id),
+          scope,
+        ),
+      )
       .catch((error) => {
         // Nothing was delivered: let the next turn try again.
-        this.lastToldAt = previous;
+        rt.lastToldAt = previous;
         console.error(
           "Could not tell the assistant about Needs you:",
           message(error),
@@ -3621,8 +3682,8 @@ export class Workboard {
       });
   }
   /** CUSTOM(usage-limit): how long the chat still waits for its usage limit to reset; 0 when it doesn't. */
-  private wakeWait(): number {
-    const assistant = this.store.current.assistant;
+  private wakeWait(scope: string | null = null): number {
+    const assistant = this.slot(scope); // CUSTOM(scoped-pm)
     // Scoped per agent: a wait stored for a chat the user replaced does not hold the new one.
     if (
       assistant.wakeAgentId &&
@@ -3632,8 +3693,6 @@ export class Workboard {
     const at = Date.parse(assistant.wakeAt ?? "");
     return Number.isFinite(at) ? Math.max(0, at - this.now()) : 0;
   }
-  /** CUSTOM(usage-limit): a `checkWakeTurn` is running. */
-  private wakeChecking = false;
   /**
    * CUSTOM(usage-limit): once the turn of the last wake has ended, see whether it ended on the
    * plan's usage limit. Then the chat never read it: its tasks lose `toldAt` and the next wake
@@ -3641,18 +3700,22 @@ export class Workboard {
    * turn is open; the turn is stored, so a restart in between still checks it. `ended`: the
    * caller saw the chat idle, so the turn is over however recent the wake.
    */
-  private async checkWakeTurn(ended = false): Promise<void> {
-    const turn = this.store.current.assistant.wakeTurn;
-    if (!turn || this.wakeChecking || this.stopped) return;
+  private async checkWakeTurn(
+    scope: string | null = null, // CUSTOM(scoped-pm): one wake turn per chat
+    ended = false,
+  ): Promise<void> {
+    const turn = this.slot(scope).wakeTurn;
+    const rt = this.rt(scope);
+    if (!turn || rt.wakeChecking || this.stopped) return;
     // A turn of a chat the user replaced belongs to that chat: it is not read, and its reset
     // must not hold the current chat.
-    if (this.store.current.assistant.chatAgentId !== turn.agentId) {
+    if (this.slot(scope).chatAgentId !== turn.agentId) {
       const at = turn.toldAt;
       await this.store.update((data) => {
-        if (data.assistant.wakeTurn?.toldAt !== at) return;
-        data.assistant.wakeTurn = null;
-        data.assistant.wakeAt = null;
-        data.assistant.wakeAgentId = null;
+        if (this.slotIn(data, scope).wakeTurn?.toldAt !== at) return;
+        this.slotIn(data, scope).wakeTurn = null;
+        this.slotIn(data, scope).wakeAt = null;
+        this.slotIn(data, scope).wakeAgentId = null;
         // The replaced chat may never have read it; the current chat is told instead.
         for (const id of turn.taskIds) {
           const delivery = data.assistant.deliveries[id];
@@ -3662,14 +3725,14 @@ export class Workboard {
           }
         }
       });
-      this.requeueUntold();
-      if (this.wakePending.size) this.armWake();
+      this.requeueUntold(scope);
+      if (rt.wakePending.size) this.armWake(scope);
       return;
     }
     // Give the turn time to start, so the reply read is the answer to the wake.
     if (!ended && this.now() - Date.parse(turn.toldAt) < WAKE_TURN_START_MS)
       return;
-    this.wakeChecking = true;
+    rt.wakeChecking = true;
     try {
       const activity = await this.host.agentActivity(turn.agentId);
       if (activity === "running" || activity === "waiting") return;
@@ -3683,15 +3746,15 @@ export class Workboard {
       );
       let requeued = false;
       await this.store.update((data) => {
-        if (data.assistant.wakeTurn?.toldAt !== turn.toldAt) return;
-        data.assistant.wakeTurn = null;
+        if (this.slotIn(data, scope).wakeTurn?.toldAt !== turn.toldAt) return;
+        this.slotIn(data, scope).wakeTurn = null;
         if (!wakeAt) {
-          data.assistant.wakeAt = null;
-          data.assistant.wakeAgentId = null;
+          this.slotIn(data, scope).wakeAt = null;
+          this.slotIn(data, scope).wakeAgentId = null;
           return;
         }
-        data.assistant.wakeAt = wakeAt;
-        data.assistant.wakeAgentId = turn.agentId;
+        this.slotIn(data, scope).wakeAt = wakeAt;
+        this.slotIn(data, scope).wakeAgentId = turn.agentId;
         for (const id of turn.taskIds) {
           const delivery = data.assistant.deliveries[id];
           if (
@@ -3711,38 +3774,40 @@ export class Workboard {
         `The assistant hit the usage limit; it will be told again at ${wakeAt}`,
         { agentId: turn.agentId, detail: reply },
       );
-      this.requeueUntold();
+      this.requeueUntold(scope);
     } catch (error) {
       console.error(
         "Could not check the assistant's wake turn:",
         message(error),
       );
     } finally {
-      this.wakeChecking = false;
+      rt.wakeChecking = false;
     }
   }
-  private async wakeAssistant(): Promise<void> {
-    this.wakeTimer = undefined;
-    this.wakeDueAt = null;
+  private async wakeAssistant(scope: string | null = null): Promise<void> {
+    const rt = this.rt(scope); // CUSTOM(scoped-pm): the same wake for every PM chat
+    rt.wakeTimer = undefined;
+    rt.wakeDueAt = null;
     if (this.stopped) return;
     let sending: string[] = [];
     let previousToldAt = 0;
     let advancedToldAt = false;
     try {
       const assistant = this.store.current.assistant;
-      const agentId = assistant.chatAgentId;
+      const agentId = this.slot(scope).chatAgentId;
       // No chat, or it was turned off: the dashboard still shows the tasks.
       const activity =
         assistant.settings.chat.wakeOnNeedsYou && agentId
           ? await this.host.agentActivity(agentId)
           : null;
       if (!agentId || activity === null) {
-        this.wakePending.clear();
+        rt.wakePending.clear();
         return;
       }
       // Never interrupt it: look again soon, so the batch lands on the first idle moment.
       if (activity === "running" || activity === "waiting") {
         this.armWake(
+          scope,
           Math.min(
             this.assistantOptions.wakeDelayMs ?? BUSY_WAKE_RETRY_MS,
             BUSY_WAKE_RETRY_MS,
@@ -3752,20 +3817,20 @@ export class Workboard {
       }
       // CUSTOM(usage-limit): read the last wake's turn first, so this wake does not replace it
       // unread; then, if the chat is still on its usage limit, the tasks wait for the reset.
-      if (this.wakeChecking) {
-        this.armWake();
+      if (rt.wakeChecking) {
+        this.armWake(scope);
         return;
       }
-      await this.checkWakeTurn(true);
-      if (this.wakeWait() > 0) {
-        this.armWake();
+      await this.checkWakeTurn(scope, true);
+      if (this.wakeWait(scope) > 0) {
+        this.armWake(scope);
         return;
       }
       // CUSTOM(assistant-wake): the prompt lists every task still waiting, not only the new ones.
-      const pending = new Set(this.wakePending);
-      this.wakePending.clear();
+      const pending = new Set(rt.wakePending);
+      rt.wakePending.clear();
       if (!pending.size) return;
-      const tasks = this.needsYouEntries();
+      const tasks = this.needsYouEntries(scope);
       // Nothing left that triggered this wake (the task was handled or dismissed).
       if (!tasks.some((entry) => pending.has(entry.id))) return;
       const reminded = new Set(
@@ -3774,16 +3839,18 @@ export class Workboard {
           .map((entry) => entry.id),
       );
       sending = tasks.map((entry) => entry.id);
-      for (const id of sending) this.wakeSending.add(id);
+      for (const id of sending) rt.wakeSending.add(id);
       const lines = tasks.map((entry) => this.needsYouLine(entry));
       // Before the send: the turn starts while it is in flight.
-      previousToldAt = this.lastToldAt;
+      previousToldAt = rt.lastToldAt;
       advancedToldAt = true;
-      this.lastToldAt = this.now();
+      rt.lastToldAt = this.now();
       await this.host.sendAgent(
         agentId,
         [
-          "[Board] These tasks finished or stopped and wait for you, the Project Manager, first:",
+          scope
+            ? `[Board] These tasks of ${this.scopeMap().get(scope)?.name ?? scope} finished or stopped and wait for you, its Project Manager, first:`
+            : "[Board] These tasks finished or stopped and wait for you, the Project Manager, first:",
           "This list is every task still on Needs you, including ones you were told about before and left waiting.",
           ...lines,
           WAKE_INSTRUCTIONS, // CUSTOM(factory)
@@ -3800,9 +3867,10 @@ export class Workboard {
           }
         }
         // CUSTOM(usage-limit): watch this turn in case it ends on the usage limit.
-        data.assistant.wakeAt = null;
-        data.assistant.wakeAgentId = null;
-        data.assistant.wakeTurn = {
+        const slot = this.slotIn(data, scope);
+        slot.wakeAt = null;
+        slot.wakeAgentId = null;
+        slot.wakeTurn = {
           agentId,
           toldAt,
           taskIds: tasks.map((entry) => entry.id),
@@ -3819,11 +3887,11 @@ export class Workboard {
       );
     } catch (error) {
       // Nothing reached the chat: let the next user turn steer the list in.
-      if (advancedToldAt) this.lastToldAt = previousToldAt;
+      if (advancedToldAt) rt.lastToldAt = previousToldAt;
       // A task whose `toldAt` was not stored goes back on the next refresh.
       console.error("Could not tell the assistant:", message(error));
     } finally {
-      for (const id of sending) this.wakeSending.delete(id);
+      for (const id of sending) rt.wakeSending.delete(id);
     }
   }
   private async createDelivery(
@@ -6030,7 +6098,9 @@ export class Workboard {
       agents: this.inventory.agents,
       now: new Date(),
       // CUSTOM(assistant-wake): the dashboard counts down to this wake.
-      notifyAt: this.wakeDueAt ? new Date(this.wakeDueAt).toISOString() : null,
+      notifyAt: this.rt(null).wakeDueAt
+        ? new Date(this.rt(null).wakeDueAt!).toISOString()
+        : null,
       description: (taskId) => this.store.description(taskId), // CUSTOM(task-description-files)
     };
   }
@@ -6811,7 +6881,7 @@ export class Workboard {
       });
       if (!due.length) return;
       const agentId = this.store.current.assistant.chatAgentId;
-      if (!agentId || this.wakeWait() > 0) return;
+      if (!agentId || this.wakeWait(null) > 0) return;
       const activity = await this.host.agentActivity(agentId);
       if (activity === null || activity === "running" || activity === "waiting")
         return;
@@ -7064,33 +7134,51 @@ export class Workboard {
       if (!fresh && current && (await this.host.agentAlive(current)))
         return { agentId: current, created: false };
       const agentId = await this.createChat(CHAT_INSTRUCTIONS);
-      await this.store.update((data) => {
-        data.assistant.chatAgentId = agentId;
-        data.assistant.compactRetryAt = null; // CUSTOM(assistant-compact): a new chat starts clean
-        // CUSTOM(usage-limit): the replaced chat's wait and unread turn are not the new chat's.
-        // Its tasks go back to the queue instead of staying silently told to an abandoned chat.
-        data.assistant.wakeAt = null;
-        data.assistant.wakeAgentId = null;
-        data.assistant.wakeTurn = null;
-        // CUSTOM(assistant-wake): a new chat has read nothing, so every waiting task is told
-        // again, including the ones a quick message or a user-turn steer had marked told.
-        for (const delivery of Object.values(data.assistant.deliveries))
-          if (delivery.stage === "needs-you") {
-            delivery.toldAt = null;
-            delivery.firstToldAt = null;
-          }
-      });
-      this.chatId = agentId; // CUSTOM(assistant-compact)
+      await this.chatStarted(null, agentId);
       this.reloadAfterTurn = false; // CUSTOM(assistant-wake): a deferred reload belonged to the old chat
-      // CUSTOM(usage-limit): tasks still untold hear from the new chat now, not at the reset the
-      // replaced chat was waiting for.
-      this.requeueUntold();
-      if (this.wakePending.size) this.armWake();
       // CUSTOM(assistant-restart-pill): the replaced chat is archived only once the new one exists.
       if (fresh && archivePrevious && current && current !== agentId)
         await this.host.archiveAgent(current).catch(() => undefined);
       return { agentId, created: true };
     });
+  }
+  /**
+   * CUSTOM(scoped-pm): a new chat (opened, restarted or compacted) for a PM: it becomes the stored
+   * one and starts clean, whichever PM it is.
+   */
+  private async chatStarted(
+    scope: string | null,
+    agentId: string,
+    extra?: (slot: ScopedChat) => void,
+  ): Promise<void> {
+    await this.store.update((data) => {
+      const slot = this.slotIn(data, scope);
+      slot.chatAgentId = agentId;
+      slot.compactRetryAt = null; // CUSTOM(assistant-compact): a new chat starts clean
+      // CUSTOM(usage-limit): the replaced chat's wait and unread turn are not the new chat's.
+      // Its tasks go back to the queue instead of staying silently told to an abandoned chat.
+      slot.wakeAt = null;
+      slot.wakeAgentId = null;
+      slot.wakeTurn = null;
+      extra?.(slot);
+      // CUSTOM(assistant-wake): a new chat has read nothing, so every waiting task is told
+      // again, including the ones a quick message or a user-turn steer had marked told.
+      for (const [taskId, delivery] of Object.entries(
+        data.assistant.deliveries,
+      )) {
+        if (delivery.stage !== "needs-you") continue;
+        const task = data.tasks.find((item) => item.id === taskId);
+        if ((task ? this.scopeOfTask(task) : null) !== scope) continue;
+        delivery.toldAt = null;
+        delivery.firstToldAt = null;
+      }
+    });
+    const rt = this.rt(scope);
+    rt.chatId = agentId; // CUSTOM(assistant-compact)
+    // CUSTOM(usage-limit): tasks still untold hear from the new chat now, not at the reset the
+    // replaced chat was waiting for.
+    this.requeueUntold(scope);
+    if (rt.wakePending.size) this.armWake(scope);
   }
   /**
    * CUSTOM(scoped-pm): a scoped PM's chat: the stored one while it is alive, else a new one built
@@ -7104,7 +7192,9 @@ export class Workboard {
     return this.serial(async () => {
       const scope = this.scopeMap().get(scopeId);
       if (!scope)
-        throw new Error(`No scoped Project Manager "${scopeId}" in the factory`);
+        throw new Error(
+          `No scoped Project Manager "${scopeId}" in the factory`,
+        );
       if (!scope.active)
         throw new Error(
           `Scoped Project Manager "${scopeId}" is not active${scope.problems.length ? `: ${scope.problems.join("; ")}` : ""}`,
@@ -7114,30 +7204,17 @@ export class Workboard {
       if (!fresh && current && (await this.host.agentAlive(current)))
         return { agentId: current, created: false };
       const agentId = await this.createScopedChat(scope);
-      await this.store.update((data) => {
-        data.assistant.scopedChats[scopeId] = { chatAgentId: agentId };
-        // A new chat has read nothing: its tasks are told again.
-        for (const [taskId, delivery] of Object.entries(
-          data.assistant.deliveries,
-        )) {
-          const task = data.tasks.find((item) => item.id === taskId);
-          if (
-            delivery.stage === "needs-you" &&
-            task &&
-            this.taskScope(task)?.id === scopeId
-          ) {
-            delivery.toldAt = null;
-            delivery.firstToldAt = null;
-          }
-        }
-      });
-      this.scopedWake().refresh();
+      await this.chatStarted(scopeId, agentId);
       if (fresh && archivePrevious && current && current !== agentId)
         await this.host.archiveAgent(current).catch(() => undefined);
       return { agentId, created: true };
     });
   }
-  private async createScopedChat(scope: ScopeDef): Promise<string> {
+  private async createScopedChat(
+    scope: ScopeDef,
+    prompt = SCOPED_CHAT_INSTRUCTIONS,
+    replaces?: string,
+  ): Promise<string> {
     const chat = this.store.current.assistant.settings.chat;
     const provider = scope.model ?? chat.provider;
     const profile = await scopedAgentProfile({
@@ -7156,12 +7233,13 @@ export class Workboard {
       thinkingOptionId:
         scope.thinking !== undefined ? scope.thinking : chat.thinkingOptionId,
       title: scope.name,
-      prompt: SCOPED_CHAT_INSTRUCTIONS,
+      prompt,
       // The board-agent label keeps it out of the user's sidebar and notifications.
       labels: {
         [CHAT_LABEL]: "true",
         [PM_SCOPE_LABEL]: scope.id,
         [BOARD_AGENT_LABEL]: "true",
+        ...(replaces ? { [AGENT_REPLACES_LABEL]: replaces } : {}), // CUSTOM(assistant-compact-follow)
       },
       unattended: runsUnattended({ ...chat, provider }),
     });
@@ -7217,86 +7295,91 @@ export class Workboard {
   }
   // CUSTOM(assistant-compact): once a turn leaves the chat at its token limit, the board restarts
   // it with a short summary of the recent conversation, the way "Restart chat" does.
-  /** The stored chat agent, kept here so agent stream events don't clone the store. */
-  private chatId: string | null = null;
-  private compactTimer: ReturnType<typeof setTimeout> | undefined;
-  private compacting = false;
-  /** The chat's context at the last check; undefined until read. */
-  private chatTokens: number | null | undefined;
-  private chatChanged(): void {
+  // CUSTOM(scoped-pm): the chat agent, timer, flag and token count are in `rt(scope)`, so the
+  // global chat and every scoped chat compact with this same code.
+  private chatChanged(scope: string | null = null): void {
     if (this.stopped) return;
-    clearTimeout(this.compactTimer);
-    this.compactTimer = setTimeout(() => {
-      this.compactTimer = undefined;
-      void this.compactChat();
+    const rt = this.rt(scope);
+    clearTimeout(rt.compactTimer);
+    rt.compactTimer = setTimeout(() => {
+      rt.compactTimer = undefined;
+      void this.compactChat(scope);
     }, this.assistantOptions.compactSettleMs ?? COMPACT_SETTLE_MS);
   }
   /** The periodic pass checks again only a chat that may be full, in case no update came. */
   private compactOnRefresh(): void {
-    const assistant = this.store.current.assistant;
-    this.chatId = assistant.chatAgentId;
-    const limit = assistant.settings.chat.compactAtTokens;
-    if (
-      !this.chatId ||
-      limit <= 0 ||
-      this.compactTimer ||
-      this.compacting ||
-      this.compactWaiting()
-    )
-      return;
-    if (this.chatTokens === undefined || (this.chatTokens ?? 0) >= limit)
-      this.chatChanged();
+    for (const scope of this.chatScopes()) {
+      const rt = this.rt(scope);
+      rt.chatId = this.slot(scope).chatAgentId;
+      const limit = this.store.current.assistant.settings.chat.compactAtTokens;
+      if (
+        !rt.chatId ||
+        limit <= 0 ||
+        rt.compactTimer ||
+        rt.compacting ||
+        this.compactWaiting(scope)
+      )
+        continue;
+      if (rt.chatTokens === undefined || (rt.chatTokens ?? 0) >= limit)
+        this.chatChanged(scope);
+    }
   }
   /** Nothing waits to reach the chat: no turn, permission, queued message or board wake. */
   private chatQuiet(
+    scope: string | null,
     agentId: string,
     context: NonNullable<Awaited<ReturnType<Host["agentContext"]>>>,
   ): boolean {
     return (
       (context.activity === "idle" || context.activity === "attention") &&
       !context.queued &&
-      this.wakePending.size === 0 &&
-      this.wakeSending.size === 0 &&
-      !this.wakeTimer &&
-      !this.wakeChecking &&
+      this.rt(scope).wakePending.size === 0 &&
+      this.rt(scope).wakeSending.size === 0 &&
+      !this.rt(scope).wakeTimer &&
+      !this.rt(scope).wakeChecking &&
       !this.assistantOptions.chatQueued?.(agentId)
     );
   }
   /** A failed compaction waits until `compactRetryAt`. */
-  private compactWaiting(): boolean {
-    const at = Date.parse(this.store.current.assistant.compactRetryAt ?? "");
+  private compactWaiting(scope: string | null = null): boolean {
+    const at = Date.parse(this.slot(scope).compactRetryAt ?? "");
     return Number.isFinite(at) && this.now() < at;
   }
   /** The chat is still quiet and got no user message since `before` was read. */
   private async chatStillQuiet(
+    scope: string | null,
     agentId: string,
     before: NonNullable<Awaited<ReturnType<Host["agentContext"]>>>,
   ): Promise<boolean> {
     const now = await this.host.agentContext(agentId);
     return (
       !!now &&
-      this.chatQuiet(agentId, now) &&
+      this.chatQuiet(scope, agentId, now) &&
       now.lastUserMessageAt === before.lastUserMessageAt
     );
   }
-  private async compactChat(): Promise<void> {
-    if (this.stopped || this.compacting || this.compactWaiting()) return;
-    const assistant = this.store.current.assistant;
+  private async compactChat(scope: string | null = null): Promise<void> {
+    const rt = this.rt(scope);
+    if (this.stopped || rt.compacting || this.compactWaiting(scope)) return;
+    const assistant = this.slot(scope);
     const agentId = assistant.chatAgentId;
-    const limit = assistant.settings.chat.compactAtTokens;
+    const limit = this.store.current.assistant.settings.chat.compactAtTokens;
     if (!agentId || limit <= 0) return;
-    this.compacting = true;
+    // CUSTOM(scoped-pm): a scoped chat is rebuilt from its files, so its scope must still be active.
+    const def = scope ? this.scopeMap().get(scope) : undefined;
+    if (scope && !def?.active) return;
+    rt.compacting = true;
     let stage = "check";
     try {
       const before = await this.host.agentContext(agentId);
-      this.chatTokens = before?.usedTokens ?? null;
-      if (!before || !this.chatQuiet(agentId, before)) return;
+      rt.chatTokens = before?.usedTokens ?? null;
+      if (!before || !this.chatQuiet(scope, agentId, before)) return;
       // A wake's turn is read before the chat that answered it goes away.
       if (assistant.wakeTurn) {
-        await this.checkWakeTurn(true);
-        if (this.store.current.assistant.wakeTurn) return;
+        await this.checkWakeTurn(scope, true);
+        if (this.slot(scope).wakeTurn) return;
       }
-      if (this.wakeWait() > 0) return;
+      if (this.wakeWait(scope) > 0) return;
       const used = before.usedTokens;
       if (used === null) return;
       // A chat this compaction started is measured after its first turn. It is compacted again
@@ -7307,8 +7390,9 @@ export class Workboard {
         const born = compact.bornTokens ?? used;
         if (compact.bornTokens === null)
           await this.store.update((data) => {
-            if (data.assistant.compact?.agentId === agentId)
-              data.assistant.compact.bornTokens = used;
+            const slot = this.slotIn(data, scope);
+            if (slot.compact?.agentId === agentId)
+              slot.compact.bornTokens = used;
           });
         if (born >= limit || used - born < limit * COMPACT_MIN_GROWTH) return;
       }
@@ -7331,43 +7415,37 @@ export class Workboard {
       const outcome = await this.serial(async () => {
         // Checked right before and right after the new chat starts: a message that reached the
         // old chat meanwhile keeps it, and the round waits for the next idle.
-        const current = this.store.current.assistant;
+        const current = this.slot(scope);
         if (current.chatAgentId !== agentId || current.wakeTurn) return null;
-        if (!(await this.chatStillQuiet(agentId, before))) return null;
+        if (!(await this.chatStillQuiet(scope, agentId, before))) return null;
         // CUSTOM(assistant-compact-follow): the label lets the app move the old chat's open tabs
         // and composer draft to this one once the old chat is archived below.
-        const id = await this.createChat(compactPrompt(summary, used), agentId);
-        if (!(await this.chatStillQuiet(agentId, before))) {
+        // CUSTOM(scoped-pm): a scoped chat restarts with its own instructions and files.
+        const id = def
+          ? await this.createScopedChat(
+              def,
+              compactPrompt(summary, used, SCOPED_CHAT_RULES),
+              agentId,
+            )
+          : await this.createChat(compactPrompt(summary, used), agentId);
+        if (!(await this.chatStillQuiet(scope, agentId, before))) {
           // The new chat only answered "ok"; the old one carries on.
           await this.host.archiveAgent(id).catch(() => undefined);
           return null;
         }
-        await this.store.update((data) => {
-          data.assistant.chatAgentId = id;
-          data.assistant.compactRetryAt = null;
-          data.assistant.compact = {
+        // As in `openChat`, the new chat only has the summary, so it has read nothing: every
+        // waiting task is told again and no deferred reload carries over.
+        await this.chatStarted(scope, id, (slot) => {
+          slot.compact = {
             agentId: id,
             fromAgentId: agentId,
             fromTokens: used,
             at: this.stamp(),
             bornTokens: null,
           };
-          // CUSTOM(assistant-wake): the new chat only has the summary, so it has read nothing.
-          // As in `openChat`, every waiting task is told again and no deferred reload carries over.
-          data.assistant.wakeAt = null;
-          data.assistant.wakeAgentId = null;
-          data.assistant.wakeTurn = null;
-          for (const delivery of Object.values(data.assistant.deliveries))
-            if (delivery.stage === "needs-you") {
-              delivery.toldAt = null;
-              delivery.firstToldAt = null;
-            }
         });
-        this.chatId = id;
-        this.chatTokens = undefined;
-        this.reloadAfterTurn = false;
-        this.requeueUntold();
-        if (this.wakePending.size) this.armWake();
+        rt.chatTokens = undefined;
+        if (!scope) this.reloadAfterTurn = false;
         // As "Restart chat" does: the old chat is archived only once the new one exists.
         let archiveError: string | null = null;
         await this.host.archiveAgent(agentId).catch((error: unknown) => {
@@ -7382,15 +7460,21 @@ export class Workboard {
         { agentId: outcome.id, detail: summary },
       );
       if (outcome.archiveError)
-        await this.compactFailed(agentId, "archive", outcome.archiveError);
+        await this.compactFailed(
+          scope,
+          agentId,
+          "archive",
+          outcome.archiveError,
+        );
     } catch (error) {
-      await this.compactFailed(agentId, stage, message(error));
+      await this.compactFailed(scope, agentId, stage, message(error));
     } finally {
-      this.compacting = false;
+      rt.compacting = false;
     }
   }
   /** Records the failure and holds the next compaction COMPACT_RETRY_MS. */
   private async compactFailed(
+    scope: string | null,
     agentId: string,
     stage: string,
     error: string,
@@ -7399,7 +7483,7 @@ export class Workboard {
     const retryAt = new Date(this.now() + COMPACT_RETRY_MS).toISOString();
     await this.store
       .update((data) => {
-        data.assistant.compactRetryAt = retryAt;
+        this.slotIn(data, scope).compactRetryAt = retryAt;
       })
       .catch(() => undefined);
     await this.recordChat(
@@ -7974,6 +8058,7 @@ export class Workboard {
           started: 0,
           runStartedAt: this.stamp(),
           lastTriggerAt: new Date(due).toISOString(),
+          runScope: undefined, // CUSTOM(scoped-pm)
         });
         await this.log(
           config.id,
@@ -7988,7 +8073,12 @@ export class Workboard {
       if (quota <= 0 && !open && nightStart === null && !resumesDue) continue;
       if (
         quota > 0 &&
-        !candidates.some(({ card, night }) => !night && this.owns(config, card))
+        !candidates.some(
+          ({ card, night }) =>
+            !night &&
+            this.owns(config, card) &&
+            this.inRunScope(this.runtime(config.id), card), // CUSTOM(scoped-pm)
+        )
       )
         await this.endRun(config.id, "nothing left in Ready to start");
       // CUSTOM(usage-limit): while one of its tasks waits for the usage limit to reset, a new task
@@ -8037,6 +8127,10 @@ export class Workboard {
         if (!resume && taker.limitHeld) continue; // CUSTOM(usage-limit)
         const runtime = this.runtime(config.id);
         if (!night && !resume && !taker.open && runtime.quota <= 0) continue;
+        // CUSTOM(scoped-pm): a run a PM started takes only that PM's tasks. An open window or a
+        // schedule is the worker's own work and is not restricted.
+        if (!night && !resume && !taker.open && !this.inRunScope(runtime, card))
+          continue;
         // CUSTOM(resource-pools): the pool must have a free slot and enough free RAM too.
         taker.hold = pool && this.poolHold(pool, poolUsed.get(pool.id) ?? 0);
         if (taker.hold) continue;
@@ -8717,9 +8811,23 @@ export class Workboard {
       data.orchestratorRuntime[id] = { ...this.runtime(id, data), ...change };
     });
   }
+  /** CUSTOM(scoped-pm): whether a run started by a PM may take this task. */
+  private inRunScope(
+    runtime: OrchestratorRuntime,
+    card: { projectId: string | null },
+  ): boolean {
+    return (
+      runtime.runScope === undefined ||
+      (this.scopeMap().ownerOf(card.projectId)?.id ?? null) === runtime.runScope
+    );
+  }
   private async endRun(id: string, why: string): Promise<void> {
     const runtime = this.runtime(id);
-    await this.setRuntime(id, { quota: 0, runStartedAt: null });
+    await this.setRuntime(id, {
+      quota: 0,
+      runStartedAt: null,
+      runScope: undefined, // CUSTOM(scoped-pm)
+    });
     await this.log(
       id,
       "info",
@@ -9577,11 +9685,13 @@ export class Workboard {
     clearInterval(this.timer);
     clearTimeout(this.debounce);
     clearTimeout(this.settleTimer);
-    clearTimeout(this.wakeTimer); // CUSTOM(assistant-wake)
-    this.scopedWakeLoop?.dispose(); // CUSTOM(scoped-pm)
+    // CUSTOM(scoped-pm): every PM chat's timers
+    for (const state of this.runtimes.values()) {
+      clearTimeout(state.wakeTimer); // CUSTOM(assistant-wake)
+      state.wakeDueAt = null; // CUSTOM(assistant-wake)
+      clearTimeout(state.compactTimer); // CUSTOM(assistant-compact)
+    }
     clearTimeout(this.reloadTimer); // CUSTOM(assistant-wake)
-    this.wakeDueAt = null; // CUSTOM(assistant-wake)
-    clearTimeout(this.compactTimer); // CUSTOM(assistant-compact)
     for (const timer of this.dirtyTimers.values()) clearTimeout(timer); // CUSTOM(assistant-autonomy)
     this.dirtyTimers.clear();
     for (const timer of this.folderTimers.values()) clearTimeout(timer); // CUSTOM(orchestrator-in-place)

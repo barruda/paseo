@@ -1310,6 +1310,8 @@ export function chatTools(
           {
             action: "orchestrator-run",
             id: orchestratorId,
+            // CUSTOM(scoped-pm): the run takes only this PM's tasks, even from an all-projects worker.
+            scope: scopeId,
           },
           "assistant",
         ); // CUSTOM(assistant-cards): the history's `by`

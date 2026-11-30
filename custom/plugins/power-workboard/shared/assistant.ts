@@ -395,6 +395,39 @@ export type TaskProgress = z.infer<typeof taskProgressSchema>;
 /** Checkpoints in a row with no new done item before the task goes to the user. */
 export const STALL_LIMIT = 2;
 
+/** CUSTOM(usage-limit): the last wake sent, until its turn ends (see `assistantDataSchema.wakeTurn`). */
+export const wakeTurnSchema = z
+  .object({
+    agentId: z.string(),
+    toldAt: z.string(),
+    taskIds: z.array(z.string()),
+  })
+  .nullable();
+/** CUSTOM(assistant-compact): the chat the last automatic compaction started. */
+export const compactStateSchema = z
+  .object({
+    agentId: z.string(),
+    fromAgentId: z.string(),
+    fromTokens: z.number(),
+    at: z.string(),
+    bornTokens: z.number().nullable().default(null),
+  })
+  .nullable();
+/**
+ * CUSTOM(scoped-pm): one scoped PM's chat and the per-chat state the global chat keeps on
+ * `assistant` itself: its wake, usage-limit wait and compaction. Every field has a default, so data
+ * saved before a field existed loads.
+ */
+export const scopedChatSchema = z.object({
+  chatAgentId: z.string().nullable().default(null),
+  wakeAt: z.string().nullable().default(null),
+  wakeAgentId: z.string().nullable().default(null),
+  wakeTurn: wakeTurnSchema.default(null),
+  compact: compactStateSchema.default(null),
+  compactRetryAt: z.string().nullable().default(null),
+});
+export type ScopedChat = z.infer<typeof scopedChatSchema>;
+
 /** Stored inside the board's data (`dataSchema.assistant`). */
 export const assistantDataSchema = z.object({
   settings: assistantSettingsSchema.default(() =>
@@ -408,11 +441,9 @@ export const assistantDataSchema = z.object({
   chatAgentId: z.string().nullable().default(null),
   /**
    * CUSTOM(scoped-pm): the chat of each scoped Project Manager (factory pms/<id>.yaml), by scope
-   * id. The global chat stays in `chatAgentId`.
+   * id, with the same wake, usage-limit and compaction state the global chat keeps above.
    */
-  scopedChats: z
-    .record(z.string(), z.object({ chatAgentId: z.string().nullable().default(null) }))
-    .default({}),
+  scopedChats: z.record(z.string(), scopedChatSchema).default({}),
   /** CUSTOM(task-checkpoints): keyed by task id. */
   progress: z.record(z.string(), taskProgressSchema).default({}),
   /**
@@ -432,29 +463,13 @@ export const assistantDataSchema = z.object({
    * limit, its tasks lose `toldAt` and are told again at `wakeAt`. Its `agentId` scopes it: a turn
    * of a chat the user replaced is not read as the current chat's.
    */
-  wakeTurn: z
-    .object({
-      agentId: z.string(),
-      toldAt: z.string(),
-      taskIds: z.array(z.string()),
-    })
-    .nullable()
-    .default(null),
+  wakeTurn: wakeTurnSchema.default(null),
   /**
    * CUSTOM(assistant-compact): the chat the last automatic compaction started. `bornTokens` is
    * its context after its first turn (null until measured); a chat born at or above the limit is
    * never compacted again, so a summary too big for the limit cannot loop.
    */
-  compact: z
-    .object({
-      agentId: z.string(),
-      fromAgentId: z.string(),
-      fromTokens: z.number(),
-      at: z.string(),
-      bornTokens: z.number().nullable().default(null),
-    })
-    .nullable()
-    .default(null),
+  compact: compactStateSchema.default(null),
   /**
    * CUSTOM(assistant-compact): a compaction failed; the next one waits until this time. Cleared
    * by a compaction that works and by any new chat the user opens.

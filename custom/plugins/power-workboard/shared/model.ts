@@ -786,6 +786,12 @@ export const orchestratorRuntimeSchema = z.object({
   started: z.number().int().min(0).default(0),
   runStartedAt: z.string().nullable().default(null),
   lastTriggerAt: z.string().nullable().default(null),
+  /**
+   * CUSTOM(scoped-pm): a run a Project Manager started takes only the Ready tasks of that PM:
+   * null is the global PM's (projects no scoped PM owns), an id is that scoped PM's. Absent: no
+   * restriction (the Run now button, a schedule).
+   */
+  runScope: z.string().nullable().optional(),
 });
 export type OrchestratorRuntime = z.infer<typeof orchestratorRuntimeSchema>;
 export const ORCHESTRATOR_LOG_LIMIT = 100;

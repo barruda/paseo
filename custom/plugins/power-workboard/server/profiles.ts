@@ -191,6 +191,11 @@ async function ensureFactoryProfile(
   return { directory, pluginName };
 }
 
+/** CUSTOM(scoped-pm): only Claude takes plugins, skills and a memory folder as provider options. */
+export function isClaudeProvider(provider: string): boolean {
+  return provider === "claude" || provider.startsWith("claude/");
+}
+
 export interface AgentProfile {
   systemPrompt?: string;
   providerOptions?: Record<string, unknown>;
@@ -214,8 +219,7 @@ export function buildAgentProfile(input: {
   const result: AgentProfile = {};
   const prompt = profile.systemPrompt.trim();
   if (prompt) result.systemPrompt = prompt;
-  if (input.provider !== "claude" && !input.provider.startsWith("claude/"))
-    return result;
+  if (!isClaudeProvider(input.provider)) return result;
   const options: Record<string, unknown> = {
     plugins: (input.plugins ?? [profile.directory]).map((directory) => ({
       type: "local",

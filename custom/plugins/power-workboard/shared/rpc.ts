@@ -242,7 +242,12 @@ export const mutationSchema = z.discriminatedUnion("action", [
     taskId: z.string(),
     step: z.enum(FINISH_STEPS),
   }),
-  z.object({ action: z.literal("orchestrator-run"), id: z.string() }),
+  z.object({
+    action: z.literal("orchestrator-run"),
+    id: z.string(),
+    /** CUSTOM(scoped-pm): a PM's run takes only that PM's tasks; null is the global PM. */
+    scope: z.string().nullable().optional(),
+  }),
   z.object({ action: z.literal("orchestrator-stop"), id: z.string() }),
   z.object({
     action: z.literal("orchestrator-enable"),

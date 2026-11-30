@@ -25,7 +25,12 @@ import {
 import { decidePmCardOnBoard } from "../server/assistant/pm-board";
 import { Workboard } from "../server/workboard";
 import { compileFactory } from "../shared/factory/compile";
-import { deliverySchema } from "../shared/assistant";
+import { assistantDataSchema, deliverySchema } from "../shared/assistant";
+import { AGENT_REPLACES_LABEL } from "../shared/reply-protocol";
+import { orchestratorConfigSchema } from "../shared/model";
+import { usageLimitResumeAt } from "../shared/usage-limit";
+import { COMPACT_QUESTION } from "../server/assistant/compact";
+import { SCOPED_CHAT_RULES } from "../server/assistant/chat";
 import { BOARD_AGENT_LABEL } from "../shared/model";
 import { pmCardsOfScope } from "../shared/pm-board";
 import { MINIMAL_FACTORY, writeFactory } from "./factory-fixtures";
@@ -49,8 +54,7 @@ describe("pms/ in the factory", () => {
     const root = await writeFactory(files);
     return { root, home, dream, other, load: () => loadFactory(root) };
   }
-  const pm = (extra = "") =>
-    `projects: [dreammmo]\nhome: {{HOME}}\n${extra}`;
+  const pm = (extra = "") => `projects: [dreammmo]\nhome: {{HOME}}\n${extra}`;
 
   it("accepts a valid pms file and resolves its folders", async () => {
     const s = await setup({
@@ -117,7 +121,10 @@ describe("pms/ in the factory", () => {
   });
 
   it("compiles each PM to the Paseo projects its factory projects resolved to", async () => {
-    const s = await setup({ dreammmo: pm(), ghost: "projects: [other]\nhome: {{HOME}}\n" });
+    const s = await setup({
+      dreammmo: pm(),
+      ghost: "projects: [other]\nhome: {{HOME}}\n",
+    });
     const loaded = await s.load();
     const compiled = compileFactory(loaded.factory!, {
       projectIdForPath: (real) => (real === s.dream ? "prj_dream" : null),
@@ -161,18 +168,36 @@ function scopeDef(home: string, overrides: Partial<ScopeDef> = {}): ScopeDef {
 }
 
 async function board(
-  options: { scopes?: ScopeDef[]; wakeDelayMs?: number } = {},
+  options: {
+    scopes?: ScopeDef[];
+    wakeDelayMs?: number;
+    chatSettings?: Record<string, unknown>;
+  } = {},
 ) {
-  const setup = fixture({ defaultOrchestratorSeeded: true });
+  const setup = fixture({
+    defaultOrchestratorSeeded: true,
+    ...(options.chatSettings
+      ? {
+          assistant: assistantDataSchema.parse({
+            settings: { chat: options.chatSettings },
+          }),
+        }
+      : {}),
+  });
   setup.inventory.projects.push(...PROJECTS);
   const scopes = options.scopes ?? [];
-  const wb = new Workboard(setup.host, setup.store, setup.now, 60000, {
+  let clock = setup.now();
+  const advance = (ms: number) => (clock += ms);
+  const wb = new Workboard(setup.host, setup.store, () => clock, 60000, {
     chatDirectory: path.join(tmp(), "chat"),
     scopes: () => scopes,
     wakeDelayMs: options.wakeDelayMs ?? 5,
+    compactSettleMs: 5,
   });
   await wb.start();
-  const history = { list: vi.fn(async () => ({ events: [], nextCursor: null })) };
+  const history = {
+    list: vi.fn(async () => ({ events: [], nextCursor: null })),
+  };
   const make = (scope: string | null) => {
     const tools = chatTools(() => wb, history as any, scope);
     return {
@@ -200,6 +225,7 @@ async function board(
   };
   return {
     ...setup,
+    advance,
     wb,
     scopes,
     make,
@@ -490,7 +516,10 @@ describe("chat.open with a scope", () => {
       expect(existsSync(path.join(home, "memory"))).toBe(true);
       expect(
         JSON.parse(
-          readFileSync(path.join(home, ".claude-plugin", "plugin.json"), "utf8"),
+          readFileSync(
+            path.join(home, ".claude-plugin", "plugin.json"),
+            "utf8",
+          ),
         ),
       ).toEqual({ name: "pm-dreammmo" });
       expect(
@@ -508,8 +537,10 @@ describe("chat.open with a scope", () => {
       expect(start.systemPrompt).toContain("DreamMMO house rules.");
       expect(start.systemPrompt).not.toContain("name: ignored");
       expect(start.systemPrompt).not.toContain("board_reload_plugin");
-      expect(b.store.current.assistant.scopedChats.dreammmo).toEqual({
+      expect(b.store.current.assistant.scopedChats.dreammmo).toMatchObject({
         chatAgentId: first.agentId,
+        wakeTurn: null,
+        compactRetryAt: null,
       });
       // The global chat is untouched.
       expect(b.store.current.assistant.chatAgentId).toBeNull();
@@ -623,7 +654,9 @@ describe("wake on Needs you", () => {
       expect(globalText).not.toContain(mine.id);
 
       await vi.waitFor(() =>
-        expect(b.store.current.assistant.deliveries[mine.id]?.toldAt).toBeTruthy(),
+        expect(
+          b.store.current.assistant.deliveries[mine.id]?.toldAt,
+        ).toBeTruthy(),
       );
       // Told once: another pass sends nothing more.
       b.inventory.agents.find((a) => a.id === scopedChat)!.activity = "idle";
@@ -683,7 +716,9 @@ describe("prompts", () => {
   it("the global role is unchanged and the scoped one drops the Paseo-only parts", async () => {
     expect(ASSISTANT_ROLE).toContain("board_reload_plugin");
     expect(ASSISTANT_ROLE).toContain("board_set_default_action");
-    expect(ASSISTANT_ROLE).toContain("Ship what you merge in the paseo project");
+    expect(ASSISTANT_ROLE).toContain(
+      "Ship what you merge in the paseo project",
+    );
     expect(CHAT_INSTRUCTIONS).toContain("board_reload_plugin");
     for (const text of [SCOPED_ROLE_BODY, SCOPED_CHAT_INSTRUCTIONS]) {
       expect(text).not.toContain("board_reload_plugin");
@@ -697,5 +732,343 @@ describe("prompts", () => {
     const prompt = await scopedSystemPrompt(scopeDef(tmp()), ["DreamMMO"]);
     expect(prompt).toContain("```pwb");
     expect(prompt).toContain("pm_card_decide");
+  });
+});
+
+// ---- one engine for every PM chat -------------------------------------------------------------
+
+const LIMIT =
+  "You've hit your 5-hour limit · resets 11:30pm (America/Sao_Paulo)";
+
+/** A scoped chat with a task that needs the user, told by the wake. */
+async function toldScopedChat(b: Awaited<ReturnType<typeof board>>) {
+  const { agentId } = await b.wb.openChat(false, false, "dreammmo");
+  b.inventory.agents.find((a) => a.id === agentId)!.activity = "idle";
+  const mine = await b.task("Dream quest", "d");
+  await b.needsYou(mine.id);
+  await b.wb.refresh();
+  await vi.waitFor(() =>
+    expect(
+      b.store.current.assistant.scopedChats.dreammmo?.wakeTurn,
+    ).toBeTruthy(),
+  );
+  return { agentId, mine };
+}
+
+describe("usage limit on a scoped chat", () => {
+  it("a wake answered with the limit is told again after the reset, and the global chat is untouched", async () => {
+    const b = await board({ scopes: [scopeDef(tmp())] });
+    try {
+      const { agentId, mine } = await toldScopedChat(b);
+      expect(
+        b.store.current.assistant.scopedChats.dreammmo!.wakeTurn,
+      ).toMatchObject({ agentId, taskIds: [mine.id] });
+      b.inventory.agents.find((a) => a.id === agentId)!.activity = "idle";
+      (b.host.lastReply as any).mockResolvedValue(LIMIT);
+      b.advance(30_000);
+      await b.wb.refresh();
+      await vi.waitFor(() =>
+        expect(
+          b.store.current.assistant.deliveries[mine.id]?.toldAt,
+        ).toBeNull(),
+      );
+      const slot = b.store.current.assistant.scopedChats.dreammmo!;
+      expect(slot.wakeTurn).toBeNull();
+      expect(slot.wakeAgentId).toBe(agentId);
+      expect(Date.parse(slot.wakeAt!)).toBeGreaterThan(b.now());
+      expect(b.store.current.assistant.wakeAt).toBeNull();
+      // Held until the reset: nothing more reaches the chat.
+      const sent = () =>
+        (b.host.sendAgent as any).mock.calls.filter(
+          ([id]: [string]) => id === agentId,
+        ).length;
+      const before = sent();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(sent()).toBe(before);
+    } finally {
+      b.wb.dispose();
+    }
+  });
+
+  it("reads Codex's notice: its reset time is the one it names", () => {
+    const now = Date.parse("2026-09-23T00:00:00Z");
+    const notice =
+      "You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Sep 23rd, 2026 2:10 PM.";
+    const local = new Date(2026, 8, 23, 14, 10).getTime() + 2 * 60_000;
+    expect(usageLimitResumeAt(notice, now)).toBe(new Date(local).toISOString());
+    const morning = notice.replace("2:10 PM", "11:03");
+    expect(usageLimitResumeAt(morning, now)).toBe(
+      new Date(
+        new Date(2026, 8, 23, 11, 3).getTime() + 2 * 60_000,
+      ).toISOString(),
+    );
+    expect(
+      usageLimitResumeAt(
+        "You've hit your usage limit. Try again in 2 hours 5 minutes.".replace(
+          "Try",
+          "try",
+        ),
+        now,
+      ),
+    ).toBe(new Date(now + (125 + 2) * 60_000).toISOString());
+    // A reply that only quotes a notice is not one.
+    expect(usageLimitResumeAt(`Task failed: ${notice}`, now)).toBeNull();
+  });
+});
+
+describe("compaction of a scoped chat", () => {
+  it("restarts it from the scope's files with its own rules, labels and stored id", async () => {
+    const home = tmp();
+    const cwd = tmp();
+    const b = await board({ scopes: [scopeDef(home, { cwd })] });
+    try {
+      const { agentId: oldChat } = await b.wb.openChat(
+        false,
+        false,
+        "dreammmo",
+      );
+      const chat = b.inventory.agents.find((a) => a.id === oldChat) as any;
+      chat.activity = "idle";
+      (b.host.askAgent as any).mockResolvedValue("- Open: ship Y");
+      chat.contextUsedTokens = 190_000;
+      b.wb.agentUpdated(oldChat);
+      await vi.waitFor(() =>
+        expect(
+          b.store.current.assistant.scopedChats.dreammmo!.chatAgentId,
+        ).not.toBe(oldChat),
+      );
+      const slot = b.store.current.assistant.scopedChats.dreammmo!;
+      const [startCwd, start] = (b.host.startAgentIn as any).mock.calls.at(-1);
+      expect(b.host.askAgent).toHaveBeenCalledWith(oldChat, COMPACT_QUESTION);
+      expect(startCwd).toBe(cwd);
+      expect(start.prompt.startsWith(SCOPED_CHAT_RULES)).toBe(true);
+      expect(start.prompt).toContain("<inherited-context>\n- Open: ship Y");
+      expect(start.prompt).not.toContain("board_reload_plugin");
+      expect(start.labels).toEqual({
+        [CHAT_LABEL]: "true",
+        [PM_SCOPE_LABEL]: "dreammmo",
+        [BOARD_AGENT_LABEL]: "true",
+        [AGENT_REPLACES_LABEL]: oldChat,
+      });
+      expect(start.systemPrompt).toContain("You are PM DreamMMO");
+      expect(slot.compact).toMatchObject({
+        fromAgentId: oldChat,
+        fromTokens: 190_000,
+        bornTokens: null,
+      });
+      expect(slot.compact!.agentId).toBe(slot.chatAgentId);
+      expect(b.host.archiveAgent).toHaveBeenCalledWith(oldChat);
+      // The global chat is not touched.
+      expect(b.store.current.assistant.chatAgentId).toBeNull();
+      expect(b.store.current.assistant.compact).toBeNull();
+    } finally {
+      b.wb.dispose();
+    }
+  });
+
+  it("a failed round holds that scope's next try, not the global one's", async () => {
+    const b = await board({ scopes: [scopeDef(tmp())] });
+    try {
+      const { agentId } = await b.wb.openChat(false, false, "dreammmo");
+      const chat = b.inventory.agents.find((a) => a.id === agentId) as any;
+      chat.activity = "idle";
+      chat.contextUsedTokens = 190_000;
+      (b.host.askAgent as any).mockResolvedValue("- Open");
+      vi.mocked(b.host.startAgentIn).mockRejectedValueOnce(
+        new Error("spawn failed"),
+      );
+      b.wb.agentUpdated(agentId);
+      await vi.waitFor(() =>
+        expect(
+          b.store.current.assistant.scopedChats.dreammmo!.compactRetryAt,
+        ).toBeTruthy(),
+      );
+      expect(b.store.current.assistant.compactRetryAt).toBeNull();
+      expect(b.store.current.assistant.scopedChats.dreammmo!.chatAgentId).toBe(
+        agentId,
+      );
+    } finally {
+      b.wb.dispose();
+    }
+  });
+});
+
+describe("a user turn in a scoped chat", () => {
+  it("steers that scope's Needs you list into the turn", async () => {
+    const b = await board({ scopes: [scopeDef(tmp())], wakeDelayMs: 60_000 });
+    try {
+      const { agentId } = await b.wb.openChat(false, false, "dreammmo");
+      const mine = await b.task("Dream quest", "d");
+      const theirs = await b.task("Paseo fix", "p");
+      await b.needsYou(mine.id);
+      await b.needsYou(theirs.id);
+      b.wb.chatTurnStarted(agentId);
+      await vi.waitFor(() =>
+        expect(b.host.steerAgent).toHaveBeenCalledTimes(1),
+      );
+      const [id, text] = (b.host.steerAgent as any).mock.calls[0];
+      expect(id).toBe(agentId);
+      expect(text).toContain("[Needs you]");
+      expect(text).toContain(mine.id);
+      expect(text).not.toContain(theirs.id);
+      await vi.waitFor(() =>
+        expect(
+          b.store.current.assistant.deliveries[mine.id]?.toldAt,
+        ).toBeTruthy(),
+      );
+      expect(
+        b.store.current.assistant.deliveries[theirs.id]?.toldAt,
+      ).toBeFalsy();
+    } finally {
+      b.wb.dispose();
+    }
+  });
+});
+
+describe("all-projects orchestrators", () => {
+  async function ready() {
+    const b = await board({ scopes: [scopeDef(tmp())] });
+    await b.wb.mutate({
+      action: "orchestrator-save",
+      orchestrator: orchestratorConfigSchema.omit({ id: true }).parse({
+        name: "Anyone",
+        schedule: { kind: "manual" },
+        batchSize: 5,
+        maxConcurrent: 5,
+      }),
+    });
+    const mine = await b.task("Dream quest", "d");
+    const theirs = await b.task("Paseo fix", "p");
+    for (const card of [mine, theirs])
+      await b.wb.mutate({
+        action: "stage",
+        taskId: card.id,
+        stage: "ready",
+        expectedLabels: [],
+      });
+    const orchestrator = b.wb
+      .snapshot()
+      .orchestrators.find((o) => o.name === "Anyone")!;
+    const started = () =>
+      b.wb
+        .snapshot()
+        .cards.filter((c) => c.workspaceId)
+        .map((c) => c.id)
+        .sort();
+    return { b, mine, theirs, orchestrator, started };
+  }
+
+  it("a scoped chat's run starts only its project's tasks", async () => {
+    const { b, mine, theirs, orchestrator, started } = await ready();
+    try {
+      expect(started()).toEqual([]);
+      const result = await b.scoped.run("board_run_orchestrator", {
+        orchestratorId: orchestrator.id,
+      });
+      expect(result.isError).toBeUndefined();
+      await vi.waitFor(() => expect(started()).toEqual([mine.id]));
+      expect(started()).not.toContain(theirs.id);
+    } finally {
+      b.wb.dispose();
+    }
+  });
+
+  it("the global chat's run leaves a scoped project's task alone", async () => {
+    const { b, mine, theirs, orchestrator, started } = await ready();
+    try {
+      await b.global.run("board_run_orchestrator", {
+        orchestratorId: orchestrator.id,
+      });
+      await vi.waitFor(() => expect(started()).toEqual([theirs.id]));
+      expect(started()).not.toContain(mine.id);
+    } finally {
+      b.wb.dispose();
+    }
+  });
+
+  it("the Run now button is unrestricted", async () => {
+    const { b, mine, theirs, orchestrator, started } = await ready();
+    try {
+      await b.wb.mutate({ action: "orchestrator-run", id: orchestrator.id });
+      await vi.waitFor(() =>
+        expect(started()).toEqual([mine.id, theirs.id].sort()),
+      );
+    } finally {
+      b.wb.dispose();
+    }
+  });
+});
+
+describe("scoped chats on other providers", () => {
+  const writeSkill = (root: string, name: string, description: string) => {
+    mkdirSync(path.join(root, "skills", name), { recursive: true });
+    writeFileSync(
+      path.join(root, "skills", name, "SKILL.md"),
+      `---\nname: ${name}\ndescription: ${description}\n---\nBody.\n`,
+    );
+  };
+
+  it("Codex gets Skills and Memory sections, no plugins, and its own provider and thinking", async () => {
+    const home = tmp();
+    const shared = tmp();
+    writeSkill(shared, "qa-rules", "How QA signs a build off.");
+    writeSkill(home, "dream-art", "Dream art direction.");
+    const b = await board({
+      scopes: [
+        scopeDef(home, { shared, model: "codex/gpt-5.5", thinking: "xhigh" }),
+      ],
+    });
+    try {
+      await b.wb.openChat(false, false, "dreammmo");
+      const [, start] = (b.host.startAgentIn as any).mock.calls[0];
+      expect(start.provider).toBe("codex/gpt-5.5");
+      expect(start.thinkingOptionId).toBe("xhigh");
+      expect(start).not.toHaveProperty("providerOptions");
+      const prompt = start.systemPrompt as string;
+      expect(prompt).toContain("## Skills");
+      expect(prompt).toContain(
+        `- qa-rules: How QA signs a build off. (${path.join(shared, "skills", "qa-rules", "SKILL.md")})`,
+      );
+      expect(prompt).toContain(
+        `- dream-art: Dream art direction. (${path.join(home, "skills", "dream-art", "SKILL.md")})`,
+      );
+      expect(prompt).toContain("## Memory");
+      expect(prompt).toContain(path.join(home, "memory", "MEMORY.md"));
+      expect(prompt).toContain("one file per fact");
+      expect(existsSync(path.join(home, "memory"))).toBe(true);
+    } finally {
+      b.wb.dispose();
+    }
+  });
+
+  it("Claude keeps plugins and memory as options, with no duplicate sections", async () => {
+    const home = tmp();
+    writeSkill(home, "dream-art", "Dream art direction.");
+    const b = await board({ scopes: [scopeDef(home)] });
+    try {
+      await b.wb.openChat(false, false, "dreammmo");
+      const [, start] = (b.host.startAgentIn as any).mock.calls[0];
+      expect(start.providerOptions.plugins).toHaveLength(1);
+      expect(start.systemPrompt).not.toContain("## Skills");
+      expect(start.systemPrompt).not.toContain("## Memory");
+    } finally {
+      b.wb.dispose();
+    }
+  });
+
+  it("without a model of its own a scope uses the global chat's provider and thinking", async () => {
+    const b = await board({
+      scopes: [scopeDef(tmp())],
+      chatSettings: { provider: "codex/gpt-5.5", thinkingOptionId: "medium" },
+    });
+    try {
+      await b.wb.openChat(false, false, "dreammmo");
+      const [, start] = (b.host.startAgentIn as any).mock.calls[0];
+      expect(start.provider).toBe("codex/gpt-5.5");
+      expect(start.thinkingOptionId).toBe("medium");
+      expect(start.systemPrompt).toContain("## Memory");
+    } finally {
+      b.wb.dispose();
+    }
   });
 });

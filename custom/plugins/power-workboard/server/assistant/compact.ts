@@ -26,9 +26,13 @@ export function clampSummary(text: string): string {
  * The new chat's first message: its usual rules, then the summary as background. It replies
  * only "ok", so the user does not get a message just because the chat was restarted.
  */
-export function compactPrompt(summary: string, fromTokens: number): string {
+export function compactPrompt(
+  summary: string,
+  fromTokens: number,
+  rules: string = CHAT_RULES, // CUSTOM(scoped-pm): a scoped chat's own rules
+): string {
   return [
-    CHAT_RULES,
+    rules,
     "",
     `[Inherited context] The board restarted this chat because the previous one reached ${fromTokens} tokens of context. The summary below is what was going on there. It is background, not a new request: do not act on it now and do not tell the user about the restart. Reply with only \`ok\`, no tools and no pwb block. When the user or the board writes next, carry on from it.`,
     "<inherited-context>",

@@ -4,7 +4,12 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { splitFrontmatter } from "../../shared/factory/frontmatter";
-import { buildAgentProfile, type AgentProfile } from "../profiles";
+import {
+  buildAgentProfile,
+  isClaudeProvider,
+  type AgentProfile,
+} from "../profiles";
+import { scanSkills } from "../profile-skills";
 import {
   SCOPED_MEMORY_NOTE,
   SCOPED_REPLY_PROTOCOL_RULE,
@@ -32,9 +37,46 @@ export function scopeParagraph(name: string, projectNames: string[]): string {
   return `You are ${name}, the Project Manager of ${list} only. You never see or act on other projects' tasks; the global Project Manager owns them.`;
 }
 
+/**
+ * CUSTOM(scoped-pm): what Claude gets as plugins and `autoMemoryDirectory`, spelled out in the
+ * prompt for a provider that has neither (Codex, OpenCode...): the skills with their paths, and
+ * the memory folder.
+ */
+export async function nonClaudeSections(scope: ScopeDef): Promise<string> {
+  const lines: string[] = [];
+  for (const root of [scope.shared, scope.home]) {
+    if (!root) continue;
+    for (const skill of await scanSkills(path.join(root, "skills")))
+      lines.push(
+        `- ${skill.declared || skill.folder}: ${skill.description || "(no description)"} (${path.resolve(skill.file)})`,
+      );
+  }
+  const sections: string[] = [];
+  if (lines.length)
+    sections.push(
+      [
+        "## Skills",
+        "These skills are yours. When the task matches one, read its SKILL.md first and follow it:",
+        ...lines,
+      ].join("\n"),
+    );
+  if (scope.home) {
+    const memory = path.join(path.resolve(scope.home), "memory");
+    sections.push(
+      [
+        "## Memory",
+        `Your memory folder is ${memory}. At the start of every conversation read ${path.join(memory, "MEMORY.md")} (it may not exist yet) and the files it points to.`,
+        "Save what is worth keeping across conversations (decisions, the user's preferences, facts about the project) as one file per fact in that folder, and add one index line per file to MEMORY.md: `- [title](file.md): one line on what it holds`. Update or delete a file when its fact changes.",
+      ].join("\n"),
+    );
+  }
+  return sections.join("\n\n");
+}
+
 export async function scopedSystemPrompt(
   scope: ScopeDef,
   projectNames: string[],
+  provider = "claude",
 ): Promise<string> {
   const shared = scope.shared
     ? markdownBody(await readOptional(path.join(scope.shared, "pm-role.md")))
@@ -47,6 +89,7 @@ export async function scopedSystemPrompt(
     scopeParagraph(scope.name, projectNames),
     shared,
     own,
+    isClaudeProvider(provider) ? "" : await nonClaudeSections(scope),
     SCOPED_MEMORY_NOTE,
     SCOPED_REPLY_PROTOCOL_RULE,
   ]
@@ -93,7 +136,11 @@ export async function scopedAgentProfile(input: {
     profile: {
       directory: scope.home,
       pluginName: `pm-${scope.id}`,
-      systemPrompt: await scopedSystemPrompt(scope, input.projectNames),
+      systemPrompt: await scopedSystemPrompt(
+        scope,
+        input.projectNames,
+        input.provider,
+      ),
       ownSkills: [],
     },
     skills: { mode: "all", names: [] },

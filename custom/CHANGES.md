@@ -11378,8 +11378,13 @@ src/assistant-sidebar/model.test.ts`. By hand, archive the Project Manager chat 
   plugins and `home/memory` as auto-memory. Its tools (`server/assistant/chat.ts`, `chatTools(…,
 scope)`) list, read and act only on its projects' tasks, packages, orchestrators and its own
   Decisões cards (`PmCard.scope`); the global PM does the inverse and refuses a scoped task with
-  "Task #N belongs to <PM>". Needs you of a scoped project wakes its own chat (`ScopedWake`), not
-  the global one. New RPC `workboard.assistant.scopes.list`; `pm.cards` takes `scope`. Client:
+  "Task #N belongs to <PM>". Needs you of a scoped project wakes its own chat, not the global one:
+  every PM chat (global and scoped) runs one engine for the wake, usage-limit wait, reminder,
+  user-turn steer and board compaction, with per-scope state (`scopedChats[id]` holds `wakeAt`,
+  `wakeAgentId`, `wakeTurn`, `compact`, `compactRetryAt`). A PM's `board_run_orchestrator` on an
+  all-projects orchestrator starts only its own tasks (`runtime.runScope`). On a non-Claude
+  provider (Codex...) the prompt lists the skills (with paths) and the memory folder instead of
+  plugins and `autoMemoryDirectory`. `usage-limit.ts` also reads Codex's "try again at ...". New RPC `workboard.assistant.scopes.list`; `pm.cards` takes `scope`. Client:
   `params.scope` (the embed URL's) locks the Workboard to that PM: Board filtered to its projects
   and packages with no "all"/"none", only the Board and Decisões tabs, scope name in the header, no
   redeploy, settings or factory line, a message for an unknown scope; Decisões reads that scope's
@@ -11394,7 +11399,8 @@ scope)`) list, read and act only on its projects' tasks, packages, orchestrators
   card scope), `server/factory/loader.ts`, `shared/factory/{schema,compile}.ts`, `shared/assistant.ts`
   (`scopedChats`), `shared/pm-board.ts`, `shared/assistant-rpc.ts`, `server/profiles.ts`
   (`plugins` option), `server/assistant/pm-board.ts`, `index.server.ts`, `docs/factory.md`,
-  `docs/pm-board.md`. Client: new `client/scope.ts`, `client/scope-strings.ts`,
+  `docs/pm-board.md`, `server/assistant/compact.ts` (`compactPrompt` rules), `shared/usage-limit.ts`,
+  `shared/model.ts` and `shared/rpc.ts` (`runScope`). Client: new `client/scope.ts`, `client/scope-strings.ts`,
   `tests/scoped-pm-client.test.ts`; changed `client/WorkboardScreen.tsx`, `client/Orchestrators.tsx`
   (`WorkboardTabs` `scoped`), `client/assistant/pm-board/PmBoardScreen.tsx` and
   `pm-cards-query.ts`. Nothing under `packages/`.

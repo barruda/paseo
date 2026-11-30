@@ -25,6 +25,14 @@ const RESET_IN =
 // "resets 11:30pm (America/Sao_Paulo)", "resets 3pm", "resets Nov 20 at 10am (UTC)", "resets 23:30".
 const RESET =
   /\bresets?\s+(?:at\s+)?(?:(?<month>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?<day>\d{1,2})(?:st|nd|rd|th)?,?\s+(?:at\s+)?)?(?<hour>\d{1,2})(?::(?<minute>\d{2}))?\s*(?<ampm>[ap]\.?m\.?)?(?:\s*\((?<zone>[^)]+)\))?/i;
+// CUSTOM(scoped-pm): Codex's notice, as its sessions log it: "You've hit your usage limit. Upgrade to
+// Pro (...), visit ... to purchase more credits or try again at Oct 3rd, 2026 2:10 PM." The time is
+// in the daemon's own zone; a notice with a 24-hour time has no AM/PM.
+const TRY_AGAIN_AT =
+  /\btry again at\s+(?<month>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?<day>\d{1,2})(?:st|nd|rd|th)?,?\s+(?:(?<year>\d{4})\s+)?(?:at\s+)?(?<hour>\d{1,2}):(?<minute>\d{2})\s*(?<ampm>[ap]\.?m\.?)?/i;
+// "try again in 2 days 3 hours 5 minutes".
+const TRY_AGAIN_IN =
+  /\btry again in\s+(?=\d)(?:(?<days>\d+)\s*d(?:ays?)?\b)?\s*(?:(?<hours>\d+)\s*h(?:ours?|rs?)?\b)?\s*(?:(?<minutes>\d+)\s*m(?:in(?:ute)?s?)?\b)?/i;
 const MONTHS = [
   "jan",
   "feb",
@@ -87,6 +95,30 @@ export function usageLimitResumeAt(
 
 /** The reset the notice names, read relative to `now`, the time the notice was written. */
 function resetTime(notice: string, now: number): number | null {
+  const codexIn = TRY_AGAIN_IN.exec(notice)?.groups;
+  if (codexIn && (codexIn.days || codexIn.hours || codexIn.minutes))
+    return (
+      now +
+      Number(codexIn.days ?? 0) * 24 * 60 * 60_000 +
+      Number(codexIn.hours ?? 0) * 60 * 60_000 +
+      Number(codexIn.minutes ?? 0) * 60_000
+    );
+  const codexAt = TRY_AGAIN_AT.exec(notice)?.groups;
+  if (codexAt) {
+    let hour = Number(codexAt.hour);
+    const minute = Number(codexAt.minute);
+    if (minute > 59) return null;
+    if (codexAt.ampm) {
+      if (hour < 1 || hour > 12) return null;
+      hour =
+        (hour % 12) + (codexAt.ampm.toLowerCase().startsWith("p") ? 12 : 0);
+    } else if (hour > 23) return null;
+    const month = MONTHS.indexOf(codexAt.month.slice(0, 3).toLowerCase());
+    const year = codexAt.year
+      ? Number(codexAt.year)
+      : zonedParts(now, undefined).year;
+    return wallToUtc(year, month, Number(codexAt.day), hour, minute, undefined);
+  }
   const after = RESET_IN.exec(notice)?.groups;
   if (after && (after.hours || after.minutes))
     return (
