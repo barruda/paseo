@@ -62,6 +62,31 @@ export type CompiledProject = {
   autonomy: AutonomyPresetId;
 };
 
+/**
+ * CUSTOM(scoped-pm): a scoped Project Manager (pms/<id>.yaml). `active` is false when the file is
+ * disabled or any of its folders or projects did not resolve; an inactive PM owns no project.
+ */
+export type CompiledPm = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  active: boolean;
+  /** Why it is inactive, for the scopes list. */
+  problems: string[];
+  /** `id` is the factory's projects/<id>.yaml; `projectId` the Paseo project, null when unresolved. */
+  projects: Array<{
+    id: string;
+    projectId: string | null;
+    path: string | null;
+  }>;
+  home: string | null;
+  shared: string | null;
+  cwd: string | null;
+  model: string | null;
+  /** undefined: the global chat's thinking. */
+  thinking?: string | null;
+};
+
 export type CompiledStage = {
   id: string;
   role: StageRole;
@@ -114,6 +139,8 @@ export type CompiledFactory = {
   /** The preset of a project with no file: `defaults.pipeline`'s, pm/worker.md's, else `standard`. */
   autonomy: AutonomyPresetId;
   projects: CompiledProject[];
+  /** CUSTOM(scoped-pm): empty without a pms/ folder. */
+  pms: CompiledPm[];
   pipelines: CompiledPipeline[];
   /** Names of skills/*, for every worker. */
   sharedSkills: string[];
@@ -456,6 +483,7 @@ export function compileFactory(
       },
       autonomy: boardAutonomy,
       projects,
+      pms: compilePms(factory, activeProjects), // CUSTOM(scoped-pm)
       pipelines: factory.pipelines.map(({ id, pipeline, prompts }) => ({
         id,
         description: pipeline.description ?? "",
@@ -471,6 +499,40 @@ export function compileFactory(
     errors,
     warnings,
   };
+}
+
+/** CUSTOM(scoped-pm): resolves each PM's projects to the Paseo projects the factory compiled. */
+function compilePms(
+  factory: LoadedFactory,
+  active: ReadonlyMap<string, CompiledProject>,
+): CompiledPm[] {
+  return (factory.pms ?? []).map((pm) => {
+    const projects = pm.settings.projects.map((id) => ({
+      id,
+      projectId: active.get(id)?.projectId ?? null,
+      path: active.get(id)?.realPath ?? null,
+    }));
+    const problems = [...pm.problems];
+    for (const project of projects)
+      if (!project.projectId && !problems.some((p) => p.includes(project.id)))
+        problems.push(`projects: ${project.id} has no Paseo project`);
+    const enabled = pm.settings.enabled ?? true;
+    return {
+      id: pm.id,
+      name: pm.settings.name ?? `PM ${pm.id}`,
+      enabled,
+      active: enabled && problems.length === 0,
+      problems,
+      projects,
+      home: pm.home,
+      shared: pm.shared,
+      cwd: pm.cwd,
+      model: pm.settings.model ?? null,
+      ...(pm.settings.thinking !== undefined
+        ? { thinking: pm.settings.thinking }
+        : {}),
+    };
+  });
 }
 
 function compileStage(

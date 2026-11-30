@@ -102,6 +102,11 @@ export const pmCardSchema = z.object({
    * either way the breaker leaves the card alone from then on (#165).
    */
   breakerAt: z.string().nullable().default(null),
+  /**
+   * CUSTOM(scoped-pm): the scoped Project Manager that owns the card (factory pms/<id>.yaml).
+   * Absent: the global Project Manager's.
+   */
+  scope: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
@@ -194,6 +199,8 @@ export interface PmCardCreateInput {
   decidedBy?: PmDecider | null;
   links?: PmCardLinks;
   userOnlyReason?: UserOnlyReason | null;
+  /** CUSTOM(scoped-pm): the scoped PM that owns the card; absent: the global one. */
+  scope?: string;
 }
 
 export interface PmCardUpdateInput {
@@ -254,9 +261,22 @@ export function newPmCard(
     links: input.links ?? { taskIds: [], reportIds: [], packageIds: [] },
     userOnlyReason: input.userOnlyReason ?? null,
     breakerAt: null,
+    ...(input.scope ? { scope: input.scope } : {}), // CUSTOM(scoped-pm)
     createdAt: now,
     updatedAt: now,
   };
+}
+
+/**
+ * CUSTOM(scoped-pm): the cards a scope sees. `undefined` is the global PM (cards with no scope),
+ * an id is that scoped PM's, `"*"` is every card.
+ */
+export function pmCardsOfScope(
+  cards: readonly PmCard[],
+  scope: string | null | undefined,
+): PmCard[] {
+  if (scope === "*") return [...cards];
+  return cards.filter((card) => (card.scope ?? null) === (scope ?? null));
 }
 
 /**

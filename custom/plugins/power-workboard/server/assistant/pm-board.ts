@@ -21,8 +21,14 @@ export interface PmBoardPort {
   pmCardReopen(id: string): Promise<PmCard>;
 }
 
-/** Sends a message to the PM chat; null when it could not be sent. */
-export type SendPmMessage = (text: string) => Promise<string | null>;
+/**
+ * Sends a message to the PM chat; null when it could not be sent. CUSTOM(scoped-pm): `scope` is the
+ * card's scoped PM, absent for the global one.
+ */
+export type SendPmMessage = (
+  text: string,
+  scope?: string,
+) => Promise<string | null>;
 
 export interface PmCardActionResult {
   card: PmCard;
@@ -47,6 +53,7 @@ export async function decidePmCardOnBoard(
   const option = pmAnswerOption(card, card.answerOptionId);
   const messageId = await send(
     pmAnswerText(card, option, input.answer ?? null),
+    card.scope, // CUSTOM(scoped-pm)
   );
   return { card, messageId };
 }
@@ -58,6 +65,6 @@ export async function reopenPmCardOnBoard(
   cardId: string,
 ): Promise<PmCardActionResult> {
   const card = await board.pmCardReopen(cardId);
-  const messageId = await send(pmReopenText(card));
+  const messageId = await send(pmReopenText(card), card.scope); // CUSTOM(scoped-pm)
   return { card, messageId };
 }

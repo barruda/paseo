@@ -21,6 +21,22 @@ proposal in Esperando você; a decided card records `decidedBy` (`user` or `pm`)
 only when the update moves it into Decidido, or when its kind is `decision`. A `notice` starts
 Decidido without a decider, and updating it never makes it read "decided by the Project Manager".
 
+A card may carry a `scope`: the id of a scoped Project Manager (factory `pms/<id>.yaml`, see
+`docs/factory.md`). No `scope` is the global PM's card. A scoped chat's `pm_card_*` tools read and
+write only its own cards; a card the board makes for the tasks or packages of one scoped project
+(a gate, an escalation) takes that scope, and one that mixes owners stays global. A decision or a
+reopen messages the chat of the card's scope. `workboard.assistant.pm.cards` takes `scope`: absent
+returns the global cards, an id that scope's, `*` all of them.
+
+The screen follows the scope. Opened with `params.scope` (the app's embed URL passes
+`embed=1&scope=<id>&tab=...`), the Workboard shows that PM only: the Board is locked to its
+projects (no "all" or "none"; packages too), the tabs are Board and Decisões, the header reads
+"<PM name> · Workboard", and Decisões and its badge read that scope's cards. An unknown or inactive
+scope shows a message. Without a scope the Board is unchanged, and Decisões gets a PM filter
+(Project Manager, one chip per scope, All) when `workboard.assistant.scopes.list` returns a scope;
+a card of a scope shows its name under All. The filter is remembered per host in the browser. Tabs
+are local state, so the scope in the params is never lost on a tab switch.
+
 The board holds 500 cards as a soft limit. Creating a card past it drops only the oldest
 **Archived** cards; an active card is never deleted. When nothing is archived the board passes the
 limit and the daemon log says so, so an investigation or a proposal is not lost to a new notice.

@@ -267,6 +267,29 @@ export const projectFileSchema = z.strictObject({
 });
 export type ProjectFile = z.infer<typeof projectFileSchema>;
 
+/**
+ * CUSTOM(scoped-pm): pms/<id>.yaml, one scoped Project Manager per game project (docs/factory.md,
+ * "Scoped Project Managers"). `home` holds pm.md, skills/ and memory/ outside Paseo; `shared`
+ * holds pm-role.md and skills/ every scoped PM may use. Paths take `~/`; a relative path starts at
+ * the factory root.
+ */
+export const scopedPmFileSchema = z.strictObject({
+  /** Shown as the chat's title; defaults to `PM <id>`. */
+  name: z.string().trim().min(1).max(80).optional(),
+  /** Default true: false keeps the file and its chat but starts nothing. */
+  enabled: z.boolean().optional(),
+  /** Ids of projects/*.yaml this PM owns; a project belongs to at most one scoped PM. */
+  projects: z.array(factoryIdSchema).min(1),
+  home: z.string().trim().min(1),
+  shared: z.string().trim().min(1).optional(),
+  /** Where the chat runs; defaults to `home`. */
+  cwd: z.string().trim().min(1).optional(),
+  /** Overrides of the global Project Manager chat's settings. */
+  model: providerModel.optional(),
+  thinking: z.string().trim().min(1).nullable().optional(),
+});
+export type ScopedPmFile = z.infer<typeof scopedPmFileSchema>;
+
 /** SKILL.md frontmatter is Claude's format: only `name` and `description` are checked. */
 export const skillFrontmatterSchema = z.looseObject({
   name: z.string().trim().min(1),
@@ -359,6 +382,7 @@ export const FACTORY_JSON_SCHEMAS = {
   "worker.json": workerFrontmatterSchema,
   "pm.json": pmFrontmatterSchema,
   "pipeline.json": pipelineFileSchema,
+  "scoped-pm.json": scopedPmFileSchema, // CUSTOM(scoped-pm)
 } as const;
 
 /** A skill folder with a valid SKILL.md. */
@@ -396,6 +420,21 @@ export type LoadedFactory = {
     pipeline: PipelineFile;
     /** Each stage's procedure: its `prompt`, its `file`'s text, else roles/<role>.md. */
     prompts: Record<string, string>;
+  }>;
+  /**
+   * CUSTOM(scoped-pm): pms/*.yaml. A PM with a problem (unknown project, a project another PM
+   * already owns, a missing folder) is listed with `problems` and stays inactive.
+   */
+  pms: Array<{
+    id: string;
+    file: string;
+    settings: ScopedPmFile;
+    /** Real paths; null when the folder does not exist. */
+    home: string | null;
+    shared: string | null;
+    cwd: string | null;
+    /** Why the PM is inactive; empty when it can start. */
+    problems: string[];
   }>;
   /** roles/<role>.md, trimmed. */
   roles: Partial<Record<StageRole, string>>;

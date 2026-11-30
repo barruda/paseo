@@ -45,6 +45,7 @@ import {
   assistantPmDecideRpc,
   assistantPmReopenRpc,
   assistantTaskStatesRpc, // CUSTOM(pm-chat-task-sync)
+  assistantScopesListRpc, // CUSTOM(scoped-pm)
 } from "./shared/assistant-rpc";
 import {
   decidePmCardOnBoard,
@@ -383,8 +384,10 @@ export default function contribute(server: PluginServerContext) {
     return { ok: true as const };
   });
   server.handle(assistantChatOpenRpc, (input) =>
-    ready().openChat(input.fresh, input.archivePrevious),
+    ready().openChat(input.fresh, input.archivePrevious, input.scope),
   );
+  // CUSTOM(scoped-pm): the factory's scoped Project Managers; empty without a pms/ folder.
+  server.handle(assistantScopesListRpc, () => ready().scopesList());
   // CUSTOM(assistant-quick)
   server.handle(assistantAskRpc, (input) => inbox.ask(input));
   server.handle(assistantQuickGetRpc, (input) =>
@@ -416,16 +419,20 @@ export default function contribute(server: PluginServerContext) {
   });
   // CUSTOM(pm-board): the Project Manager's own board. A user's answer and a reopen also reach the
   // PM chat as a message, so it can act on what the user decided.
-  server.handle(assistantPmCardsRpc, () => {
+  server.handle(assistantPmCardsRpc, (input) => {
     const board = ready();
     return {
-      cards: board.pmCards(),
+      cards: board.pmCardsOfScope(input?.scope), // CUSTOM(scoped-pm)
       taskNumbers: board.pmTaskNumbers(),
       packages: board.pmPackages(), // CUSTOM(packages)
       taskPackages: board.pmTaskPackages(),
     };
   });
-  const pmMessage = async (text: string): Promise<string | null> => {
+  const pmMessage = async (
+    text: string,
+    scope?: string, // CUSTOM(scoped-pm)
+  ): Promise<string | null> => {
+    if (scope) return ready().sendToScope(scope, text);
     try {
       const ack = await inbox.ask({ text, source: "pm-board", waitMs: 0 });
       // The inbox reports a failed send as an `error` ack with an id, not a throw.
@@ -454,12 +461,20 @@ export default function contribute(server: PluginServerContext) {
     skills: await ready().profileSkills(input.profile),
   }));
   // The chat agent gets the board tools on every session open (create and resume).
-  const boardTools = [
-    ...chatTools(ready, history),
-    quickAckTool(inbox), // CUSTOM(assistant-quick)
-    boardReportTool(ready, reports, inbox), // CUSTOM(assistant-reports)
-    ...pipelineTools(ready, reports), // CUSTOM(factory): ticket 12
+  // CUSTOM(scoped-pm): one tool set per scope (null: the global PM), built on first use. A scoped
+  // PM has no quick-message ack; the set reads its scope live, so a factory change needs no rebuild.
+  const toolSets = new Map<string | null, ReturnType<typeof buildBoardTools>>();
+  const buildBoardTools = (scope: string | null) => [
+    ...chatTools(ready, history, scope),
+    ...(scope ? [] : [quickAckTool(inbox)]), // CUSTOM(assistant-quick)
+    boardReportTool(ready, reports, inbox, scope), // CUSTOM(assistant-reports)
+    ...pipelineTools(ready, reports, scope), // CUSTOM(factory): ticket 12
   ];
+  const boardTools = (scope: string | null) => {
+    let tools = toolSets.get(scope);
+    if (!tools) toolSets.set(scope, (tools = buildBoardTools(scope)));
+    return tools;
+  };
   const removeChatTools = server.before("agent.session_open", ({ request }) =>
     attachChatTools(request, boardTools),
   );

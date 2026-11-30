@@ -6397,10 +6397,36 @@ src/task-navigation/provider-subagent-rows.test.ts` (in the update script). By h
   screen must keep calling `prepareAgentTimeline` + `viewedTimelineSync.replaceVisibleAgentIds`
   and provide `SheetPaneHostProvider` + `DiffDocumentWorkspaceCacheProvider`, or the panel spins
   forever or the subagent track throws.
+- **Follow-up:** `plugin-embed` (below) extends the same mode to a plugin screen.
 - **Verify:** the server and app test lines in the update script. By hand: needs a daemon restart
   and the config in `docs/custom-agent-embed.md`; then load the embed URL in an iframe on
   `http://127.0.0.1:5178` (conversation shows, Enter sends, reply streams) and on another origin
   (blocked by CSP).
+
+## plugin-embed: a plugin screen in an iframe
+
+- **Added:** 2026-11-30
+- **Commit:** see `git log --grep "plugin-embed"`
+- **Why:** The game pipeline hub (`http://127.0.0.1:5178`) shows the Workboard for one game project
+  inside an iframe, the way the Assets Board shows an agent.
+- **What:** `/h/<serverId>/plugin/<pluginId>/surface/<screenId>?embed=1&k=v` renders only that
+  plugin screen. `EmbedTarget` is now a union (`agent` | `plugin-screen`); the screen's params are
+  every query param except `embed`, plus `embed: "1"`. Same credential ticket, host bootstrap and
+  `frame-ancestors` as `agent-embed` (the daemon sets the header on every web UI response, SPA
+  fallback included). Navigation out: agent deep link, everything else the "open in the Paseo app"
+  toast; the same screen opening itself with new params is a `router.replace` in place. Notes in
+  `docs/custom-agent-embed.md`.
+- **Core files touched** (marked `CUSTOM(plugin-embed)`): `embed/embed-mode.ts` (union, parser),
+  `app/h/[serverId]/plugin/[pluginId]/[contributionKind]/[contributionId].tsx` (embed branch),
+  `plugins/surface-screen.tsx` (exports `ThemedSurfaceRenderer`, `pluginThemeMapping`),
+  `plugins/navigation.ts` (embed navigation), `i18n/resources/*.ts` (`embed.pluginScreenUnavailable`).
+  New: `embed/embedded-plugin-screen.tsx`.
+- **Re-apply:** keep the union in `parseEmbedLocation`; the plugin route renders
+  `EmbeddedPluginScreen` when `getEmbedTarget()?.kind === "plugin-screen"`; `createPluginNavigation`
+  returns the embed variant when `isEmbedMode()`.
+- **Verify:** `cd packages/app && npx vitest run src/embed --bail=1`. By hand: load the URL above
+  in an iframe on an allowed origin; the Workboard shows with no header and `scope`/`tab`/`embed`
+  arrive as screen params.
 
 ## embed-hidden-controls: the embedded agent composer hides Plan, Fast, Ctrl+M and Jev
 
@@ -11337,3 +11363,48 @@ src/assistant-sidebar/model.test.ts`. By hand, archive the Project Manager chat 
   `npm run typecheck`. By hand on the phone while the agent streams: holding a finger still stops
   following, a small drag up or a drag ending at the end stays detached with the button showing,
   the button resumes following; a drag while idle that ends at the end still follows.
+
+## scoped-pm: one Project Manager per game project, from the factory's pms/
+
+- **Added:** 2026-11-30
+- **Commit:** see `git log --grep "scoped-pm"`
+- **Why:** One Project Manager for every project mixes a game's rules, memory and tasks with
+  Paseo's. A game project (first: DreamMMO) gets its own PM chat, prompt, skills and memory that
+  live outside Paseo and see only its project.
+- **What:** Active-mode factories may have `pms/<id>.yaml` (`projects`, `home`, optional `shared`,
+  `cwd`, `model`, `thinking`, `name`, `enabled`). Each active file owns its projects: its chat
+  (`workboard.assistant.chat.open` with `scope`, labels `pwb/assistant-chat`, `pwb/pm-scope`,
+  `paseo.board-agent`) is built from files on every creation, with `shared` and `home` as Claude
+  plugins and `home/memory` as auto-memory. Its tools (`server/assistant/chat.ts`, `chatTools(…,
+scope)`) list, read and act only on its projects' tasks, packages, orchestrators and its own
+  Decisões cards (`PmCard.scope`); the global PM does the inverse and refuses a scoped task with
+  "Task #N belongs to <PM>". Needs you of a scoped project wakes its own chat (`ScopedWake`), not
+  the global one. New RPC `workboard.assistant.scopes.list`; `pm.cards` takes `scope`. Client:
+  `params.scope` (the embed URL's) locks the Workboard to that PM: Board filtered to its projects
+  and packages with no "all"/"none", only the Board and Decisões tabs, scope name in the header, no
+  redeploy, settings or factory line, a message for an unknown scope; Decisões reads that scope's
+  cards. In the global view Decisões gets a PM filter (Project Manager, each scope, All) shown only
+  when scopes exist. Without a
+  `pms/` folder nothing changes, and the global PM's prompt text is byte-identical. telus-sync
+  already skips the whole `power-workboard` settings folder and never reads the factory, so
+  `scopedChats`, scoped cards and `pms/` do not reach Telus; no change there.
+- **Files:** `custom/plugins/power-workboard/`: new `server/assistant/scopes.ts`,
+  `server/assistant/scoped-profile.ts`, `tests/scoped-pm.test.ts`; changed `server/assistant/chat.ts`
+  (role, rules and tools split), `server/workboard.ts` (`scopeMap`, scoped chat, wake filters,
+  card scope), `server/factory/loader.ts`, `shared/factory/{schema,compile}.ts`, `shared/assistant.ts`
+  (`scopedChats`), `shared/pm-board.ts`, `shared/assistant-rpc.ts`, `server/profiles.ts`
+  (`plugins` option), `server/assistant/pm-board.ts`, `index.server.ts`, `docs/factory.md`,
+  `docs/pm-board.md`. Client: new `client/scope.ts`, `client/scope-strings.ts`,
+  `tests/scoped-pm-client.test.ts`; changed `client/WorkboardScreen.tsx`, `client/Orchestrators.tsx`
+  (`WorkboardTabs` `scoped`), `client/assistant/pm-board/PmBoardScreen.tsx` and
+  `pm-cards-query.ts`. Nothing under `packages/`.
+- **Re-apply:** Search `CUSTOM(scoped-pm)`. Keep `ASSISTANT_ROLE`, `CHAT_RULES` and
+  `REPLY_PROTOCOL_RULE` equal to their pre-split text (the scoped variants only drop the Paseo-only
+  paragraph, `board_set_default_action`, `board_reload_plugin`, `board_ack` and the daemon restart
+  rule). `needsYouEntries` and `requeueUntold` must skip tasks a scoped PM owns, and
+  `checkPmBreaker` only global cards.
+- **Verify:** `cd custom/plugins/power-workboard && npx tsc --noEmit && npx vitest run --bail=1`.
+  By hand: add `pms/dreammmo.yaml`, call `workboard.assistant.scopes.list`, open the chat with
+  `workboard.assistant.chat.open {scope: "dreammmo"}` and check it is hidden from the sidebar. Open
+  `/h/<sid>/plugin/power-workboard/surface/power-workboard?embed=1&scope=dreammmo&tab=board`: only
+  DreamMMO's tasks, two tabs, its name in the header.

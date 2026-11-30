@@ -160,7 +160,7 @@ import {
 } from "./Orchestrators";
 import { QuickCreate } from "./QuickCreate";
 import { HintButton, HintProvider } from "./Hint";
-import { usePaseoLanguage } from "./paseo-language";
+import { usePaseoLanguage, usePaseoLocale } from "./paseo-language"; // CUSTOM(scoped-pm): locale
 import { AssistantProfileTab } from "./Profiles"; // CUSTOM(agent-profiles)
 import { optionAnswer } from "../shared/card-answers";
 import { taskNumberLabel } from "../shared/task-reference"; // CUSTOM(delete-task)
@@ -178,6 +178,15 @@ import { ChatLauncher } from "./assistant/ChatLauncher";
 import { ConversationsScreen } from "./assistant/ConversationsScreen";
 import { DashboardScreen } from "./assistant/DashboardScreen";
 import { PmBoardScreen } from "./assistant/pm-board/PmBoardScreen"; // CUSTOM(pm-board)
+// CUSTOM(scoped-pm)
+import {
+  isEmbedded,
+  scopeBoard,
+  scopeParam,
+  tabAllowed,
+  useScopes,
+} from "./scope";
+import { scopeStrings } from "./scope-strings";
 import { ReportsScreen } from "./assistant/ReportsScreen";
 import {
   reportTab,
@@ -262,17 +271,25 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
   // CUSTOM(workboard-inner-pages): the tab the host asks for (the Desk remembers the last one).
   // The pinned plugin types have no `params`, hence the cast.
   const params = (props as { params?: unknown }).params;
-  const requested = requestedTab(params);
+  // CUSTOM(scoped-pm): `params.scope` locks the screen to one scoped PM's projects (Board and
+  // Decisões only); `params.embed` marks a screen inside another page.
+  const scopeId = scopeParam(params);
+  const embedded = isEmbedded(params);
+  const asked = requestedTab(params);
+  const requested = asked && tabAllowed(asked, !!scopeId) ? asked : null;
   const requestKey = tabRequestKey(params);
   // "board", "orchestrators", a Project Manager page, or the id of an orchestrator opened in
   // its own tab.
   const [tab, setTab] = useState(requested ?? "board");
   // CUSTOM(workboard-inner-pages): the assistant chat tab opens the chat and returns here.
   const returnTab = useRef("board");
-  const selectTab = useCallback((next: string) => {
-    setPage("board");
-    setTab(next);
-  }, []);
+  const selectTab = useCallback(
+    (next: string) => {
+      setPage("board");
+      setTab(tabAllowed(next, !!scopeId) ? next : "board"); // CUSTOM(scoped-pm)
+    },
+    [scopeId],
+  );
   // Keyed on the request, so the same tab asked for again (a repeated Command Center open) also
   // switches back to it.
   useEffect(() => {
@@ -288,7 +305,11 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
     [props.navigation, selectTab],
   );
   const [openOrchestrators, setOpenOrchestrators] = useState<string[]>([]);
-  const [filters, setFilters] = useState(() => loadBoardFilters(props.host.id));
+  // CUSTOM(scoped-pm): a scoped view keeps its own saved filters, apart from the global board's.
+  const filterHost = scopeId
+    ? `${props.host.id}:scope:${scopeId}`
+    : props.host.id;
+  const [filters, setFilters] = useState(() => loadBoardFilters(filterHost));
   const [filtersOpen, setFiltersOpen] = useState(false);
   // CUSTOM(packages): the Packages view, multiple selection, the package menu/detail and the undo
   // of an assignment.
@@ -396,20 +417,40 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
   // needs the number waiting for the user.
   const callPmCards = useRpc(assistantPmCardsRpc);
   const pmCardsQuery = useQuery({
-    queryKey: ["power-workboard", "pm-board", props.host.id, "badge"],
-    queryFn: () => callPmCards({}),
+    queryKey: ["power-workboard", "pm-board", props.host.id, "badge", scopeId],
+    queryFn: () => callPmCards(scopeId ? { scope: scopeId } : {}), // CUSTOM(scoped-pm)
     refetchInterval: 15_000,
   });
   const pmWaiting =
     pmCardsQuery.data?.cards.filter((card) => card.status === "waiting")
       .length ?? 0;
-  const serverBoard = boardQuery.data;
+  // CUSTOM(scoped-pm): the scope's projects; the board below only ever sees these.
+  const scopes = useScopes(props.host.id, !!scopeId);
+  const scopeDef = scopeId
+    ? scopes.data?.scopes.find((item) => item.id === scopeId)
+    : undefined;
+  const scopeProjectIds = useMemo(
+    () =>
+      scopeDef?.active
+        ? scopeDef.projects.flatMap((project) =>
+            project.projectId ? [project.projectId] : [],
+          )
+        : [],
+    [scopeDef],
+  );
+  const rawBoard = boardQuery.data;
+  const serverBoard = useMemo(
+    () =>
+      rawBoard && scopeId ? scopeBoard(rawBoard, scopeProjectIds) : rawBoard,
+    [rawBoard, scopeId, scopeProjectIds],
+  );
   // CUSTOM(project-icon-colors): the images the cards and project lists draw.
   const projectIcons = useProjectIcons(
     props.host.id,
     serverBoard?.projects ?? [],
   );
   const language = usePaseoLanguage();
+  const locale = usePaseoLocale(); // CUSTOM(scoped-pm)
   const t = strings(language);
   const mutationPending = useRef(new Set<string>());
   const liveBoard = useRef(serverBoard);
@@ -422,13 +463,13 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
   const persistFilters = useCallback(() => {
     filterDirty.current = false;
     if (
-      !saveBoardFilters(props.host.id, filterValues.current) &&
+      !saveBoardFilters(filterHost, filterValues.current) &&
       !storageWarned.current
     ) {
       storageWarned.current = true;
       toast.show(t.filterSaveFailed, { variant: "warning" });
     }
-  }, [props.host.id, toast, t.filterSaveFailed]);
+  }, [filterHost, toast, t.filterSaveFailed]);
   useEffect(
     () => () => {
       if (filterSave.current) clearTimeout(filterSave.current);
@@ -481,6 +522,16 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
     [persistFilters],
   );
   useEffect(() => {
+    // CUSTOM(scoped-pm): a scoped view never shows "all" or "none": one of its projects.
+    if (scopeId) {
+      if (
+        serverBoard?.connected &&
+        scopeProjectIds.length &&
+        !scopeProjectIds.includes(projectId)
+      )
+        updateFilters({ projectId: scopeProjectIds[0]! });
+      return;
+    }
     if (
       serverBoard?.connected &&
       projectId !== "all" &&
@@ -488,7 +539,14 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
       !serverBoard.projects.some((project) => project.id === projectId)
     )
       updateFilters({ projectId: "all" });
-  }, [projectId, serverBoard?.connected, serverBoard?.projects, updateFilters]);
+  }, [
+    projectId,
+    scopeId,
+    scopeProjectIds,
+    serverBoard?.connected,
+    serverBoard?.projects,
+    updateFilters,
+  ]);
   writeEligible.current = !!serverBoard?.connected && !boardQuery.isError;
   const mutate = useCallback(
     async (
@@ -546,8 +604,16 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
     if (requestedPackageMenu === "1") setPackageMenu({ taskIds: ids });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestKey, requestedSelect, requestedPackageMenu, boardLoaded]);
-  if (boardQuery.isPending)
+  if (boardQuery.isPending || (scopeId && scopes.isPending))
     return <Centered theme={props.theme} text={t.loading} />;
+  // CUSTOM(scoped-pm): an unknown, disabled or unresolved scope shows a message, not the board.
+  if (scopeId && !scopeDef?.active)
+    return (
+      <Centered
+        theme={props.theme}
+        text={scopeStrings(locale).unknown(scopeId)}
+      />
+    );
   if (!serverBoard)
     return (
       <Centered
@@ -890,6 +956,22 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
   );
   const tabs = (
     <>
+      {scopeId && scopeDef && (
+        <Text
+          accessibilityRole="header"
+          style={[
+            styles.controlText,
+            {
+              color: props.theme.colors.foreground,
+              paddingHorizontal: 12,
+              paddingTop: 8,
+              fontWeight: "600",
+            },
+          ]}
+        >
+          {scopeStrings(locale).header(scopeDef.name)}
+        </Text>
+      )}
       {shutdownAt && (
         <ShutdownBanner
           at={shutdownAt}
@@ -900,7 +982,8 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
         />
       )}
       <WorkboardTabs
-        trailing={redeployButton} // CUSTOM(redeploy-button)
+        trailing={scopeId ? undefined : redeployButton} // CUSTOM(redeploy-button), CUSTOM(scoped-pm)
+        scoped={!!scopeId} // CUSTOM(scoped-pm)
         badges={{ "pm-board": pmWaiting }} // CUSTOM(pm-board)
         board={board}
         t={t}
@@ -1021,7 +1104,11 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
           />
         ) : tab === "pm-board" ? (
           // CUSTOM(pm-board): the PM's own board, apart from the code tasks.
-          <PmBoardScreen {...props} navigation={pageNavigation} />
+          <PmBoardScreen
+            {...props}
+            navigation={pageNavigation}
+            scope={scopeId}
+          />
         ) : tab === "dashboard" ? (
           <View style={styles.screen}>
             <DashboardScreen {...props} navigation={pageNavigation} />
@@ -1334,7 +1421,9 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
         void mutate({ action: "archive-task", taskId: card.id })
       }
       onDelete={() => setDeletingTask(card)}
-      onOpenOrchestrators={() => selectTab("orchestrators")}
+      onOpenOrchestrators={
+        scopeId ? undefined : () => selectTab("orchestrators")
+      } // CUSTOM(scoped-pm)
       onCancelBinding={() => setCancelingBinding(card)}
       onDetachDraft={(draftId) => setDetachingDraft({ card, draftId })}
       onOpenPanel={() => setPanel(openPanel(card.id, "ticket", null))}
@@ -1417,6 +1506,7 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
             icons={projectIcons}
             value={projectId}
             setValue={(projectId) => updateFilters({ projectId })}
+            scoped={!!scopeId} // CUSTOM(scoped-pm)
             t={t}
             theme={props.theme}
             compact={props.layout.compact}
@@ -1591,21 +1681,24 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
                 : `${t.archive} (${archived.length})`}
             </Text>
           </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={t.settings}
-            onPress={() => setPage("settings")}
-            style={({ pressed }) => [
-              styles.toolbarButton,
-              pressed && { backgroundColor: props.theme.colors.surface2 },
-            ]}
-          >
-            <Icon
-              name="Settings"
-              size={16}
-              color={props.theme.colors.foregroundMuted}
-            />
-          </Pressable>
+          {/* CUSTOM(scoped-pm): the board's group settings belong to the global app. */}
+          {!scopeId && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t.settings}
+              onPress={() => setPage("settings")}
+              style={({ pressed }) => [
+                styles.toolbarButton,
+                pressed && { backgroundColor: props.theme.colors.surface2 },
+              ]}
+            >
+              <Icon
+                name="Settings"
+                size={16}
+                color={props.theme.colors.foregroundMuted}
+              />
+            </Pressable>
+          )}
         </View>
       </View>
       {/* CUSTOM(packages): the board view toggle, the selection bar and the assignment undo. */}
@@ -1827,7 +1920,7 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
         </Text>
       )}
       <FactoryLine
-        summary={board.factory}
+        summary={scopeId ? null : board.factory} // CUSTOM(scoped-pm)
         t={t.factory}
         theme={props.theme}
         inset
@@ -2147,6 +2240,7 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
         pending={draftPending}
         form={draft}
         board={board}
+        scoped={!!scopeId} // CUSTOM(scoped-pm)
         icons={projectIcons}
         t={t}
         theme={props.theme}
@@ -2474,6 +2568,7 @@ function ProjectPicker({
   icons,
   value,
   setValue,
+  scoped = false,
   t,
   theme,
   compact,
@@ -2482,14 +2577,20 @@ function ProjectPicker({
   icons: ProjectIcons;
   value: string;
   setValue(value: string): void;
+  /** CUSTOM(scoped-pm): only the scope's projects, no "all" and no "none". */
+  scoped?: boolean;
   t: ReturnType<typeof strings>;
   theme: PluginSurfaceProps["theme"];
   compact: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const options = [
-    { id: "all", name: t.allProjects },
-    { id: "none", name: t.unassigned },
+    ...(scoped
+      ? []
+      : [
+          { id: "all", name: t.allProjects },
+          { id: "none", name: t.unassigned },
+        ]),
     ...board.projects,
   ];
   const selectedProject = board.projects.find((item) => item.id === value);
@@ -4369,6 +4470,7 @@ function TaskModal({
   pending,
   form,
   board,
+  scoped = false,
   icons,
   t,
   theme,
@@ -4379,6 +4481,8 @@ function TaskModal({
   pending: boolean;
   form: DraftForm;
   board: Board;
+  /** CUSTOM(scoped-pm): a task of a scoped view always has one of the scope's projects. */
+  scoped?: boolean;
   icons: ProjectIcons;
   t: ReturnType<typeof strings>;
   theme: PluginSurfaceProps["theme"];
@@ -4675,60 +4779,59 @@ function TaskModal({
             {t.taskModal.project}
           </Text>
           <View style={styles.wrapChoices}>
-            {[{ id: null, name: t.unassigned }, ...board.projects].map(
-              (project) => {
-                const selected = projectId === project.id;
-                const color = project.id
-                  ? projectAccentColor(project.accent, project.id, theme)
-                  : theme.colors.foregroundMuted;
-                return (
-                  <Pressable
-                    accessibilityRole="button"
-                    {...toggleButtonState(selected)}
-                    key={project.id ?? "none"}
-                    disabled={disabled || linked}
-                    onPress={() => setProjectId(project.id)}
-                    style={[
-                      styles.chip,
-                      styles.colorChip,
-                      (disabled || linked) && styles.disabledControl,
-                      {
-                        borderColor: selected ? color : theme.colors.border,
-                        backgroundColor: selected
-                          ? `${color}2e`
-                          : "transparent",
-                      },
-                    ]}
+            {[
+              ...(scoped ? [] : [{ id: null, name: t.unassigned }]),
+              ...board.projects,
+            ].map((project) => {
+              const selected = projectId === project.id;
+              const color = project.id
+                ? projectAccentColor(project.accent, project.id, theme)
+                : theme.colors.foregroundMuted;
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  {...toggleButtonState(selected)}
+                  key={project.id ?? "none"}
+                  disabled={disabled || linked}
+                  onPress={() => setProjectId(project.id)}
+                  style={[
+                    styles.chip,
+                    styles.colorChip,
+                    (disabled || linked) && styles.disabledControl,
+                    {
+                      borderColor: selected ? color : theme.colors.border,
+                      backgroundColor: selected ? `${color}2e` : "transparent",
+                    },
+                  ]}
+                >
+                  {project.id ? (
+                    <ProjectIcon
+                      name={project.name}
+                      color={color}
+                      fillColor={projectLetterFill(
+                        project.letterFill,
+                        project.accent,
+                        project.id,
+                      )}
+                      size={14}
+                      icon={projectIconFor(icons, project.id)}
+                    />
+                  ) : (
+                    <View
+                      style={[styles.colorDot, { backgroundColor: color }]}
+                    />
+                  )}
+                  <Text
+                    style={{
+                      color: theme.colors.foreground,
+                      fontWeight: selected ? "600" : "400",
+                    }}
                   >
-                    {project.id ? (
-                      <ProjectIcon
-                        name={project.name}
-                        color={color}
-                        fillColor={projectLetterFill(
-                          project.letterFill,
-                          project.accent,
-                          project.id,
-                        )}
-                        size={14}
-                        icon={projectIconFor(icons, project.id)}
-                      />
-                    ) : (
-                      <View
-                        style={[styles.colorDot, { backgroundColor: color }]}
-                      />
-                    )}
-                    <Text
-                      style={{
-                        color: theme.colors.foreground,
-                        fontWeight: selected ? "600" : "400",
-                      }}
-                    >
-                      {project.name}
-                    </Text>
-                  </Pressable>
-                );
-              },
-            )}
+                    {project.name}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
           {board.orchestrators.length > 0 && (
             <>

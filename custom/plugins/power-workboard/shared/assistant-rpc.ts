@@ -114,6 +114,8 @@ export const assistantChatOpenRpc = defineRpc({
   input: z.object({
     fresh: z.boolean().default(false),
     archivePrevious: z.boolean().default(false),
+    /** CUSTOM(scoped-pm): a scoped Project Manager's id (factory pms/<id>.yaml); absent: the global one. */
+    scope: z.string().min(1).max(80).optional(),
   }),
   output: z.object({ agentId: z.string(), created: z.boolean() }),
 });
@@ -167,7 +169,8 @@ export const assistantReportsTaskRpc = defineRpc({
 // reopens a card; both actions also send a message to the PM chat.
 export const assistantPmCardsRpc = defineRpc({
   name: "workboard.assistant.pm.cards",
-  input: z.object({}),
+  // CUSTOM(scoped-pm): absent: the global PM's cards; an id: that scoped PM's; "*": every card.
+  input: z.object({ scope: z.string().min(1).max(80).optional() }),
   output: z.object({
     cards: z.array(pmCardSchema),
     /** Short task numbers for the links under a card, by task id. */
@@ -184,6 +187,36 @@ export const assistantPmCardsRpc = defineRpc({
       .default([]),
     /** CUSTOM(packages): the package of each ticket, by task id, for the filter. */
     taskPackages: z.record(z.string(), z.string()).default({}),
+  }),
+});
+
+// CUSTOM(scoped-pm): the scoped Project Managers the factory defines. Empty without a pms/ folder.
+export const assistantScopesListRpc = defineRpc({
+  name: "workboard.assistant.scopes.list",
+  input: z.object({}),
+  output: z.object({
+    scopes: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        enabled: z.boolean(),
+        /** Enabled and every folder and project resolved; only an active scope owns projects. */
+        active: z.boolean(),
+        projects: z.array(
+          z.object({
+            id: z.string(),
+            name: z.string(),
+            projectId: z.string().nullable(),
+            path: z.string().nullable(),
+          }),
+        ),
+        chatAgentId: z.string().nullable(),
+        /** Proposal cards in Esperando você. */
+        waitingForYou: z.number().int().min(0),
+        /** Tasks of its projects on Needs you. */
+        needsYou: z.number().int().min(0),
+      }),
+    ),
   }),
 });
 

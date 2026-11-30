@@ -69,6 +69,8 @@ import {
 } from "../shared/model";
 import {
   newPmCard,
+  pmCardsOfScope, // CUSTOM(scoped-pm)
+  type PmCardLinks, // CUSTOM(scoped-pm)
   normalizePmRecommend,
   pmAnswerOption,
   pmBreakerCandidate,
@@ -146,8 +148,17 @@ import {
   ASSISTANT_SEED_PROMPT,
   CHAT_INSTRUCTIONS,
   CHAT_LABEL,
+  SCOPED_CHAT_INSTRUCTIONS, // CUSTOM(scoped-pm)
   defaultChatDirectory,
 } from "./assistant/chat";
+// CUSTOM(scoped-pm)
+import {
+  PM_SCOPE_LABEL,
+  ScopeMap,
+  ScopedWake,
+  type ScopeDef,
+} from "./assistant/scopes";
+import { scopedAgentProfile } from "./assistant/scoped-profile";
 // CUSTOM(assistant-compact)
 import {
   COMPACT_QUESTION,
@@ -301,6 +312,8 @@ export interface AssistantOptions {
   restartStateFile?: string;
   /** CUSTOM(factory): the factory's mode and, in active mode, the config it applies. */
   factory?: FactoryAccess;
+  /** CUSTOM(scoped-pm): the scoped PMs; defaults to the active factory's pms/. Tests inject them. */
+  scopes?: () => readonly ScopeDef[];
 }
 
 /** CUSTOM(factory): what the board reads of the factory (server/factory/shadow.ts). */
@@ -617,6 +630,25 @@ export class Workboard {
     }
     return this.orchestratorProfileRef(this.orchestratorConfig(profile));
   }
+  /**
+   * CUSTOM(scoped-pm): who owns which project. Empty (and nothing is filtered anywhere) unless the
+   * active factory has a pms/ folder.
+   */
+  private scopeCache?: { defs: readonly ScopeDef[]; map: ScopeMap };
+  scopeMap(): ScopeMap {
+    const defs =
+      this.assistantOptions.scopes?.() ??
+      this.factoryApplied()?.compiled.pms ??
+      [];
+    if (!defs.length) return ScopeMap.empty;
+    if (this.scopeCache?.defs !== defs)
+      this.scopeCache = { defs, map: new ScopeMap(defs) };
+    return this.scopeCache.map;
+  }
+  /** CUSTOM(scoped-pm): the scoped PM that owns a task's project, or null for the global PM. */
+  private taskScope(task: Task): ScopeDef | null {
+    return this.scopeMap().ownerOf(this.projectIdOf(task));
+  }
   /** CUSTOM(factory): the factory's mode; "off" when the board runs without one (tests). */
   private factoryMode(): FactoryMode {
     return this.assistantOptions.factory?.mode() ?? "off";
@@ -845,6 +877,7 @@ export class Workboard {
       await this.orchestrate();
       this.chatId = this.store.current.assistant.chatAgentId; // CUSTOM(assistant-compact)
       this.requeueUntold(); // CUSTOM(assistant-wake)
+      this.scopedWake().refresh(); // CUSTOM(scoped-pm)
       void this.checkWakeTurn(); // CUSTOM(usage-limit)
       // CUSTOM(projects-assistant): a delivery interrupted by a restart resumes at its step.
       for (const [taskId, delivery] of Object.entries(
@@ -1002,6 +1035,7 @@ export class Workboard {
         await this.scan(scope);
         await this.orchestrate();
         this.requeueUntold(); // CUSTOM(assistant-wake)
+        this.scopedWake().refresh(); // CUSTOM(scoped-pm)
         void this.checkWakeTurn(); // CUSTOM(usage-limit)
         this.compactOnRefresh(); // CUSTOM(assistant-compact)
         void this.checkPmBreaker(); // CUSTOM(factory)
@@ -3247,7 +3281,9 @@ export class Workboard {
         this.wakePending.has(taskId) ||
         this.wakeSending.has(taskId) ||
         !this.store.current.tasks.some((t) => t.id === taskId) ||
-        this.userGate(taskId) // CUSTOM(factory)
+        this.userGate(taskId) || // CUSTOM(factory)
+        // CUSTOM(scoped-pm): a scoped PM's tasks are told to its own chat
+        this.taskScope(this.store.current.tasks.find((t) => t.id === taskId)!)
       )
         continue;
       if (!delivery.toldAt) {
@@ -3295,7 +3331,9 @@ export class Workboard {
    * since when. A wake carries all of them, not only the new ones, so a task told before and left
    * waiting is never out of the assistant's view.
    */
-  private needsYouEntries(): { id: string; task: Task; delivery: Delivery }[] {
+  private needsYouEntries(
+    scope: string | null = null, // CUSTOM(scoped-pm): null is the global PM, an id that scoped PM
+  ): { id: string; task: Task; delivery: Delivery }[] {
     const entries: { id: string; task: Task; delivery: Delivery }[] = [];
     for (const [id, delivery] of Object.entries(
       this.store.current.assistant.deliveries,
@@ -3306,7 +3344,8 @@ export class Workboard {
         !task ||
         task.archived?.status === "archived" ||
         task.archived?.status === "external" ||
-        this.userGate(id) // CUSTOM(factory)
+        this.userGate(id) || // CUSTOM(factory)
+        (this.taskScope(task)?.id ?? null) !== scope // CUSTOM(scoped-pm)
       )
         continue;
       entries.push({ id, task, delivery });
@@ -3403,6 +3442,49 @@ export class Workboard {
     return () => {
       for (const id of ids) this.wakeSending.delete(id);
     };
+  }
+  /**
+   * CUSTOM(scoped-pm): the wake of the scoped chats, apart from the global one. It skips the usage
+   * limit's `wakeTurn` tracking and the board's chat compaction: a scoped chat is Claude Code's own
+   * session and compacts itself.
+   */
+  private scopedWakeLoop?: ScopedWake;
+  private scopedWake(): ScopedWake {
+    return (this.scopedWakeLoop ??= new ScopedWake({
+      scopes: () => this.scopeMap().all(),
+      chatId: (id) =>
+        this.store.current.assistant.scopedChats[id]?.chatAgentId ?? null,
+      enabled: () => this.store.current.assistant.settings.chat.wakeOnNeedsYou,
+      entries: (id) => this.needsYouEntries(id),
+      due: ({ delivery }) =>
+        !delivery.toldAt ||
+        (!delivery.remindedAt &&
+          !this.reportedSince(delivery) &&
+          this.now() - Date.parse(delivery.toldAt) >= NEEDS_YOU_REMIND_MS),
+      line: (entry) => `- ${this.needsYouLine(entry)}`,
+      instructions: WAKE_INSTRUCTIONS,
+      activity: (agentId) => this.host.agentActivity(agentId),
+      send: (agentId, text) => this.host.sendAgent(agentId, text),
+      markTold: async (ids, reminded) => {
+        const at = this.stamp();
+        await this.store.update((data) => {
+          for (const id of ids) {
+            const delivery = data.assistant.deliveries[id];
+            if (delivery?.stage !== "needs-you") continue;
+            delivery.toldAt = at;
+            delivery.firstToldAt ??= at;
+            if (reminded.has(id)) delivery.remindedAt = at;
+          }
+        });
+      },
+      delayMs: () => this.wakeDelay(),
+      busyRetryMs: Math.min(
+        this.assistantOptions.wakeDelayMs ?? BUSY_WAKE_RETRY_MS,
+        BUSY_WAKE_RETRY_MS,
+      ),
+      onError: (error) =>
+        console.error("Could not tell a scoped PM:", message(error)),
+    }));
   }
   /** CUSTOM(assistant-wake): board_report counts as handling the task for the reminder. */
   async noteAssistantReported(taskId: string): Promise<void> {
@@ -6562,6 +6644,57 @@ export class Workboard {
   pmCards(): PmCard[] {
     return this.store.current.assistant.pmBoard.cards;
   }
+  /** CUSTOM(scoped-pm): absent: the global PM's cards; an id: that scoped PM's; "*": all. */
+  pmCardsOfScope(scope?: string): PmCard[] {
+    return pmCardsOfScope(this.pmCards(), scope);
+  }
+  /**
+   * CUSTOM(scoped-pm): a card the board makes for tasks or packages of one scoped PM's projects
+   * (a gate, an escalation) belongs to that PM; one that mixes owners stays global.
+   */
+  private linkScope(links: PmCardLinks | undefined): string | undefined {
+    if (!links || !this.scopeMap().filtering) return undefined;
+    const owners = new Set<string | null>();
+    for (const id of links.taskIds) {
+      const task = this.store.current.tasks.find((item) => item.id === id);
+      if (task) owners.add(this.taskScope(task)?.id ?? null);
+    }
+    for (const id of links.packageIds) {
+      const pkg = this.store.current.packages.find((item) => item.id === id);
+      if (pkg) owners.add(this.scopeMap().ownerOf(pkg.projectId)?.id ?? null);
+    }
+    return owners.size === 1 ? ([...owners][0] ?? undefined) : undefined;
+  }
+  /** CUSTOM(scoped-pm): the scoped PMs for the app: projects, chat, what waits. */
+  scopesList() {
+    const data = this.store.current;
+    return {
+      scopes: this.scopeMap()
+        .all()
+        .map((def) => ({
+          id: def.id,
+          name: def.name,
+          enabled: def.enabled,
+          active: def.active,
+          projects: def.projects.map((project) => ({
+            id: project.id,
+            name:
+              this.inventory.projects.find((p) => p.id === project.projectId)
+                ?.name ?? project.id,
+            projectId: project.projectId,
+            path: project.path,
+          })),
+          chatAgentId: data.assistant.scopedChats[def.id]?.chatAgentId ?? null,
+          waitingForYou: data.assistant.pmBoard.cards.filter(
+            (card) =>
+              card.scope === def.id &&
+              card.kind === "proposal" &&
+              card.status === "waiting",
+          ).length,
+          needsYou: def.active ? this.needsYouEntries(def.id).length : 0,
+        })),
+    };
+  }
   /** The short number of each board task, by id, for the links under a PM card. */
   pmTaskNumbers(): Record<string, number> {
     return Object.fromEntries(
@@ -6670,6 +6803,8 @@ export class Workboard {
     try {
       const now = this.now();
       const due = this.pmCards().filter((card) => {
+        // CUSTOM(scoped-pm): the breaker wakes the global PM, so only its own cards count.
+        if (card.scope) return false;
         if (!pmBreakerCandidate(card) || this.gateTask(card.id)) return false;
         const ms = this.breakerMs(card);
         return ms !== null && now - Date.parse(card.createdAt) >= ms;
@@ -6723,10 +6858,11 @@ export class Workboard {
   }
   /** Creates a PM card; inside `serial` (CUSTOM(factory): pipeline gates add theirs there). */
   private async addPmCard(input: PmCardCreateInput): Promise<PmCard> {
+    const scope = input.scope ?? this.linkScope(input.links); // CUSTOM(scoped-pm)
     const card = newPmCard(
       `${PM_CARD_ID_PREFIX}${randomUUID().slice(0, 8)}`,
       this.stamp(),
-      input,
+      scope ? { ...input, scope } : input,
     );
     await this.store.update((data) => {
       const cards = trimPmCards([card, ...data.assistant.pmBoard.cards]);
@@ -6919,7 +7055,9 @@ export class Workboard {
   openChat(
     fresh: boolean,
     archivePrevious = false, // CUSTOM(assistant-restart-pill)
+    scope?: string, // CUSTOM(scoped-pm): a scoped PM's chat instead of the global one
   ): Promise<{ agentId: string; created: boolean }> {
+    if (scope) return this.openScopedChat(scope, fresh, archivePrevious);
     return this.serial(async () => {
       const assistant = this.store.current.assistant;
       const current = assistant.chatAgentId;
@@ -6953,6 +7091,90 @@ export class Workboard {
         await this.host.archiveAgent(current).catch(() => undefined);
       return { agentId, created: true };
     });
+  }
+  /**
+   * CUSTOM(scoped-pm): a scoped PM's chat: the stored one while it is alive, else a new one built
+   * from the scope's files. Serialized like `openChat`.
+   */
+  private openScopedChat(
+    scopeId: string,
+    fresh: boolean,
+    archivePrevious: boolean,
+  ): Promise<{ agentId: string; created: boolean }> {
+    return this.serial(async () => {
+      const scope = this.scopeMap().get(scopeId);
+      if (!scope)
+        throw new Error(`No scoped Project Manager "${scopeId}" in the factory`);
+      if (!scope.active)
+        throw new Error(
+          `Scoped Project Manager "${scopeId}" is not active${scope.problems.length ? `: ${scope.problems.join("; ")}` : ""}`,
+        );
+      const current =
+        this.store.current.assistant.scopedChats[scopeId]?.chatAgentId ?? null;
+      if (!fresh && current && (await this.host.agentAlive(current)))
+        return { agentId: current, created: false };
+      const agentId = await this.createScopedChat(scope);
+      await this.store.update((data) => {
+        data.assistant.scopedChats[scopeId] = { chatAgentId: agentId };
+        // A new chat has read nothing: its tasks are told again.
+        for (const [taskId, delivery] of Object.entries(
+          data.assistant.deliveries,
+        )) {
+          const task = data.tasks.find((item) => item.id === taskId);
+          if (
+            delivery.stage === "needs-you" &&
+            task &&
+            this.taskScope(task)?.id === scopeId
+          ) {
+            delivery.toldAt = null;
+            delivery.firstToldAt = null;
+          }
+        }
+      });
+      this.scopedWake().refresh();
+      if (fresh && archivePrevious && current && current !== agentId)
+        await this.host.archiveAgent(current).catch(() => undefined);
+      return { agentId, created: true };
+    });
+  }
+  private async createScopedChat(scope: ScopeDef): Promise<string> {
+    const chat = this.store.current.assistant.settings.chat;
+    const provider = scope.model ?? chat.provider;
+    const profile = await scopedAgentProfile({
+      scope,
+      provider,
+      projectNames: scope.projects.map(
+        (project) =>
+          this.inventory.projects.find((p) => p.id === project.projectId)
+            ?.name ?? project.id,
+      ),
+    });
+    return this.host.startAgentIn(scope.cwd ?? scope.home!, {
+      ...profile,
+      provider,
+      modeId: chat.modeId,
+      thinkingOptionId:
+        scope.thinking !== undefined ? scope.thinking : chat.thinkingOptionId,
+      title: scope.name,
+      prompt: SCOPED_CHAT_INSTRUCTIONS,
+      // The board-agent label keeps it out of the user's sidebar and notifications.
+      labels: {
+        [CHAT_LABEL]: "true",
+        [PM_SCOPE_LABEL]: scope.id,
+        [BOARD_AGENT_LABEL]: "true",
+      },
+      unattended: runsUnattended({ ...chat, provider }),
+    });
+  }
+  /** CUSTOM(scoped-pm): a message to a scoped PM's chat (a card decision); null when it failed. */
+  async sendToScope(scopeId: string, text: string): Promise<string | null> {
+    try {
+      const { agentId } = await this.openScopedChat(scopeId, false, false);
+      await this.host.sendAgent(agentId, text);
+      return `pm-${randomUUID().slice(0, 8)}`;
+    } catch {
+      return null;
+    }
   }
   /**
    * Start a chat agent with the assistant's settings and profile; its id is not stored here.
@@ -9356,6 +9578,7 @@ export class Workboard {
     clearTimeout(this.debounce);
     clearTimeout(this.settleTimer);
     clearTimeout(this.wakeTimer); // CUSTOM(assistant-wake)
+    this.scopedWakeLoop?.dispose(); // CUSTOM(scoped-pm)
     clearTimeout(this.reloadTimer); // CUSTOM(assistant-wake)
     this.wakeDueAt = null; // CUSTOM(assistant-wake)
     clearTimeout(this.compactTimer); // CUSTOM(assistant-compact)

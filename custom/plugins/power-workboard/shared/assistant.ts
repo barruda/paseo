@@ -406,6 +406,13 @@ export const assistantDataSchema = z.object({
   attempts: z.record(z.string(), z.array(attemptSchema)).default({}),
   /** The current Project Manager chat agent; a new conversation replaces it. */
   chatAgentId: z.string().nullable().default(null),
+  /**
+   * CUSTOM(scoped-pm): the chat of each scoped Project Manager (factory pms/<id>.yaml), by scope
+   * id. The global chat stays in `chatAgentId`.
+   */
+  scopedChats: z
+    .record(z.string(), z.object({ chatAgentId: z.string().nullable().default(null) }))
+    .default({}),
   /** CUSTOM(task-checkpoints): keyed by task id. */
   progress: z.record(z.string(), taskProgressSchema).default({}),
   /**

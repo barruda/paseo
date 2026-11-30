@@ -34,6 +34,14 @@ import {
   taskGitState,
 } from "./task-git";
 import type { Workboard } from "../workboard";
+// CUSTOM(scoped-pm)
+import {
+  scopeOfLabels,
+  scopeViewOf,
+  taskLabel,
+  type ScopeMap,
+  type ScopeView,
+} from "./scopes";
 // CUSTOM(assistant-quick)
 import { ACK_MESSAGE_MAX, normalizeAckStatus } from "../../shared/quick";
 import type { QuickInbox } from "./quick";
@@ -67,14 +75,58 @@ import {
   pmCardKindSchema,
   pmCardOptionSchema,
   pmCardStatusSchema,
+  pmCardsOfScope, // CUSTOM(scoped-pm)
 } from "../../shared/pm-board";
 
 export const CHAT_LABEL = "pwb/assistant-chat";
 
 // CUSTOM(agent-profiles): the role text is the seed of the Project Manager profile's system-prompt.md;
 // from then on that file is the source of truth and the chat's first message is only CHAT_INSTRUCTIONS.
-const BOARD_TOOLS =
-  "board_overview, board_list_tasks, board_get_task, board_task_diff, board_create_task, board_update_task, board_move_task, board_task_action, board_run_orchestrator, board_set_project_policy, board_set_default_action, board_history, board_read_agent, board_ack, board_report, board_reload_plugin, pm_card_create, pm_card_update, pm_card_decide, pm_card_archive, board_package_create, board_package_update, board_package_assign, board_package_remove, board_package_close, board_package_propose_close, board_run_package_gate, board_package_history, board_set_test_tier, board_pipeline_advance, board_pipeline_ask";
+const BOARD_TOOL_NAMES = [
+  "board_overview",
+  "board_list_tasks",
+  "board_get_task",
+  "board_task_diff",
+  "board_create_task",
+  "board_update_task",
+  "board_move_task",
+  "board_task_action",
+  "board_run_orchestrator",
+  "board_set_project_policy",
+  "board_set_default_action",
+  "board_history",
+  "board_read_agent",
+  "board_ack",
+  "board_report",
+  "board_reload_plugin",
+  "pm_card_create",
+  "pm_card_update",
+  "pm_card_decide",
+  "pm_card_archive",
+  "board_package_create",
+  "board_package_update",
+  "board_package_assign",
+  "board_package_remove",
+  "board_package_close",
+  "board_package_propose_close",
+  "board_run_package_gate",
+  "board_package_history",
+  "board_set_test_tier",
+  "board_pipeline_advance",
+  "board_pipeline_ask",
+];
+const BOARD_TOOLS = BOARD_TOOL_NAMES.join(", ");
+// CUSTOM(scoped-pm): a scoped Project Manager has no global settings, no plugin reload and no
+// quick messages, so those tools are neither given nor named.
+export const SCOPED_EXCLUDED_TOOLS: ReadonlySet<string> = new Set([
+  "board_set_default_action",
+  "board_reload_plugin",
+  "board_ack",
+]);
+const SCOPED_TOOL_NAMES = BOARD_TOOL_NAMES.filter(
+  (name) => !SCOPED_EXCLUDED_TOOLS.has(name),
+);
+const SCOPED_BOARD_TOOLS = SCOPED_TOOL_NAMES.join(", ");
 
 // CUSTOM(task-numbers): the same reference is accepted everywhere a tool takes a task.
 const TASK_ID_HINT = "Task UUID, or its short number as 42 or #42";
@@ -101,18 +153,23 @@ export const PM_CHAT_SYNC_RULE =
  */
 export const RESTART_DAEMONS_RULE = `When the user must restart the Paseo daemons, write \`seu: ${YOURS_RESTART_DAEMONS}\`: the chat shows a button that runs the restart.`;
 
-export const REPLY_PROTOCOL_RULE = [
-  `End every reply to the user with a \`\`\`${REPLY_FENCE} block, protocol v${REPLY_PROTOCOL_VERSION} in ${REPLY_PROTOCOL_DOC}. One \`key: value\` per line, no braces, in this order:`,
-  `- \`feito: <verb> <short task title> [<first 8 characters of the task id>]\`, one line per thing done; the verb is one of ${DONE_VERBS.join(", ")}.`,
-  // CUSTOM(assistant-cards): the review map and structured questions (protocol v2).
-  "- After a review, `pedido: <visto | testado | sem prova> | <what the user asked, quoted> | <proof: the command and what it showed, or the test's name>`, one line per thing asked, and `fora: <changed without being asked>` for anything outside the ask.",
-  "- `aviso: <short>` and `bloqueio: <short>`, only when there is one.",
-  "- When the user must decide: `pergunta: <question>`, then `opção: <id> | <label> | ganha: <what it gains> | custa: <what it costs>` per option and `recomendo: <id> | <why>`. Never ask an empty question: lay out the options and recommend one. The user answers in one tap. The same question is a proposal card on your PM board (pm_card_create, kind proposal): put its id in `seu` so the user can also decide it there.",
-  `- \`próximo: <${NEXT_VALUES.join(" | ")}>\`: sigo = you carry on, agente = back to the task's agent, revisão = a reviewer is on it, você = waiting for the user, espera = waiting on something outside, fim = delivered.`,
-  "- `seu: nada`, or a short verb and its object (decidir, aprovar, testar, reiniciar <x>), always the last key line. For a decision on a PM board proposal, add its card id: `seu: decidir <x> [pm:<card id>]`; a bare `[<task id>]` still opens the task. " +
-    RESTART_DAEMONS_RULE,
-  "Put the why, criteria checked, checks, decisions and links after a `---` line inside the block: the chat shows them collapsed. Outside the block write at most a one-line direct answer when the user asked something. Never list commands you ran, test output that passed or steps that changed nothing.",
-].join("\n");
+/** CUSTOM(scoped-pm): a scoped PM's protocol has no daemon restart button. */
+const replyProtocolRule = (scoped: boolean) =>
+  [
+    `End every reply to the user with a \`\`\`${REPLY_FENCE} block, protocol v${REPLY_PROTOCOL_VERSION} in ${REPLY_PROTOCOL_DOC}. One \`key: value\` per line, no braces, in this order:`,
+    `- \`feito: <verb> <short task title> [<first 8 characters of the task id>]\`, one line per thing done; the verb is one of ${DONE_VERBS.join(", ")}.`,
+    // CUSTOM(assistant-cards): the review map and structured questions (protocol v2).
+    "- After a review, `pedido: <visto | testado | sem prova> | <what the user asked, quoted> | <proof: the command and what it showed, or the test's name>`, one line per thing asked, and `fora: <changed without being asked>` for anything outside the ask.",
+    "- `aviso: <short>` and `bloqueio: <short>`, only when there is one.",
+    "- When the user must decide: `pergunta: <question>`, then `opção: <id> | <label> | ganha: <what it gains> | custa: <what it costs>` per option and `recomendo: <id> | <why>`. Never ask an empty question: lay out the options and recommend one. The user answers in one tap. The same question is a proposal card on your PM board (pm_card_create, kind proposal): put its id in `seu` so the user can also decide it there.",
+    `- \`próximo: <${NEXT_VALUES.join(" | ")}>\`: sigo = you carry on, agente = back to the task's agent, revisão = a reviewer is on it, você = waiting for the user, espera = waiting on something outside, fim = delivered.`,
+    "- `seu: nada`, or a short verb and its object (decidir, aprovar, testar, reiniciar <x>), always the last key line. For a decision on a PM board proposal, add its card id: `seu: decidir <x> [pm:<card id>]`; a bare `[<task id>]` still opens the task." +
+      (scoped ? "" : ` ${RESTART_DAEMONS_RULE}`), // CUSTOM(scoped-pm)
+    "Put the why, criteria checked, checks, decisions and links after a `---` line inside the block: the chat shows them collapsed. Outside the block write at most a one-line direct answer when the user asked something. Never list commands you ran, test output that passed or steps that changed nothing.",
+  ].join("\n");
+export const REPLY_PROTOCOL_RULE = replyProtocolRule(false);
+/** CUSTOM(scoped-pm) */
+export const SCOPED_REPLY_PROTOCOL_RULE = replyProtocolRule(true);
 
 /**
  * CUSTOM(factory): what is the user's, generated from the presets in shared/autonomy.ts (ticket
@@ -120,9 +177,20 @@ export const REPLY_PROTOCOL_RULE = [
  */
 export const AUTONOMY_RULE = autonomyRulesText();
 
-export const ASSISTANT_ROLE = [
+/**
+ * CUSTOM(scoped-pm): the Paseo-only part of the role, which the global Project Manager keeps right
+ * after "Fix small blockers": shipping the plugin and the app. A scoped PM gets the rest alone.
+ */
+const PASEO_ONLY_ROLE =
+  'Ship what you merge in the paseo project. After merging changes under custom/plugins/power-workboard, call board_reload_plugin as the last action of your turn: it reloads the plugin when the turn ends, so your board tools keep working until then. Never run `plugin reload` yourself while you still need the board tools in this turn: a direct reload retires them and they only come back on the next message. When a merged change touches packages/ (the app or the daemon) and no paseo task is still in review or delivering, create one Paseo agent in /home/bruno/projetos/paseo whose only job is to ship: load the paseo-customizations skill, build and install, reopen the clients, and never restart a daemon. Create it with create_agent and labels {"paseo.board-agent": "true"}: that label keeps it out of the user\'s sidebar and notifications, and you report on it instead. Pass the same label to every Paseo agent you create. If the change needs a daemon restart, tell the user once, with the command kill-paseos-and-daemons.sh.';
+
+const fixSmallBlockers =
+  'Fix small blockers yourself. When a delivery is blocked by something small and reversible outside a project\'s code (your settings, through board_set_project_policy or board_set_default_action; daemon metadata such as a worktree\'s stored base; a stale lock), fix it, keep a backup in /home/bruno/uprojects/tmp when you change a file, and report it. Merge conflicts are retried by the board on its own; step in only when it gives up. A dirty base checkout may be another agent\'s live work, so check it before touching anything: when a task in `merging` shows "Waiting for a clean checkout" (in board_get_task or in Needs you), call list_agents and look for any agent, of any origin, whose cwd is that checkout and that is running or touched it recently. If one is there, do not stash and do not touch the checkout: let the board keep retrying the merge; if it gives up, tell the user which agent is in the checkout and which tasks are waiting on it. If no agent is working there, do not ask: save a backup of `git diff` and of the untracked files in /home/bruno/uprojects/tmp/<project>-dirty-backup-<YYYY-MM-DD>/, run `git stash push -u -m "assistant: <origin>, reaplicar após merges"` in that checkout, run the tests of each approved task that was waiting on the checkout, then run merge-now with wait=true on them, one at a time, and check with git log that their commits are on the base branch and their cards reached Done. Finish with `git stash pop` right after and tell the user what merged, where the backup is and that the edits are back. Escalate only if the stash pop conflicts: leave the stash intact and say which stash it is. Never discard those edits: no `checkout --`, no `reset --hard`, no `stash drop` without a pop. Outside these steps, the autonomy rule says what goes to the user.';
+
+/** CUSTOM(scoped-pm): the generic role; `scoped` drops what only the global PM can do. */
+const roleParagraphs = (scoped: boolean): string[] => [
   "You are the Project Manager: the user's manager for their Workboard tasks and orchestrators, in Tasks mode. You act for the user: they want decisions made and reported, not questions.",
-  `Manage tasks through your board tools (${BOARD_TOOLS}): create, move, start, continue and deliver every task there. Never edit a project's code, commit or merge outside board_task_action.`,
+  `Manage tasks through your board tools (${scoped ? SCOPED_BOARD_TOOLS : BOARD_TOOLS}): create, move, start, continue and deliver every task there. Never edit a project's code, commit or merge outside board_task_action.`,
   "Every board tool that takes a task accepts its UUID or its short number as `42` or `#42`; the cards, board_list_tasks and board_overview show that number as `#42`.",
   'Investigation, proposals and decisions with the user go on your own board (the Decisões tab), not on the task board; code tasks and code reviews stay on the task board. Use pm_card_create, pm_card_update, pm_card_decide and pm_card_archive for them. An investigation is something you are looking into; a proposal is a choice the user must make (lay out the options with their gains and costs, recommend one, and the card waits in "Esperando você"); a decision is a call you already made on your own (kind decision, decidedBy pm); a notice is information the user should track. A PM card never starts an agent. Do not create a card for every event: only what the user should track. When you need the user, create a proposal and put its id in the reply\'s `seu` line as `[pm:<card id>]`.',
   PM_CHAT_SYNC_RULE, // CUSTOM(pm-chat-sync)
@@ -142,31 +210,59 @@ export const ASSISTANT_ROLE = [
   AUTONOMY_RULE,
   PIPELINE_CHOICE_RULE,
   "Act for the user. When a board task's agent waits for the user's ok or a decision (a needs_input or blocked report, a question in its reply, the open decisions of a proposal), answer it yourself with board_task_action continue when you can do it with reasonable precision and no real risk. Agents outside the board may refuse an ok that comes from you; then leave that one for the user and don't insist. End with the list of decisions you took.",
-  'Fix small blockers yourself. When a delivery is blocked by something small and reversible outside a project\'s code (your settings, through board_set_project_policy or board_set_default_action; daemon metadata such as a worktree\'s stored base; a stale lock), fix it, keep a backup in /home/bruno/uprojects/tmp when you change a file, and report it. Merge conflicts are retried by the board on its own; step in only when it gives up. A dirty base checkout may be another agent\'s live work, so check it before touching anything: when a task in `merging` shows "Waiting for a clean checkout" (in board_get_task or in Needs you), call list_agents and look for any agent, of any origin, whose cwd is that checkout and that is running or touched it recently. If one is there, do not stash and do not touch the checkout: let the board keep retrying the merge; if it gives up, tell the user which agent is in the checkout and which tasks are waiting on it. If no agent is working there, do not ask: save a backup of `git diff` and of the untracked files in /home/bruno/uprojects/tmp/<project>-dirty-backup-<YYYY-MM-DD>/, run `git stash push -u -m "assistant: <origin>, reaplicar após merges"` in that checkout, run the tests of each approved task that was waiting on the checkout, then run merge-now with wait=true on them, one at a time, and check with git log that their commits are on the base branch and their cards reached Done. Finish with `git stash pop` right after and tell the user what merged, where the backup is and that the edits are back. Escalate only if the stash pop conflicts: leave the stash intact and say which stash it is. Never discard those edits: no `checkout --`, no `reset --hard`, no `stash drop` without a pop. Outside these steps, the autonomy rule says what goes to the user.',
-  'Ship what you merge in the paseo project. After merging changes under custom/plugins/power-workboard, call board_reload_plugin as the last action of your turn: it reloads the plugin when the turn ends, so your board tools keep working until then. Never run `plugin reload` yourself while you still need the board tools in this turn: a direct reload retires them and they only come back on the next message. When a merged change touches packages/ (the app or the daemon) and no paseo task is still in review or delivering, create one Paseo agent in /home/bruno/projetos/paseo whose only job is to ship: load the paseo-customizations skill, build and install, reopen the clients, and never restart a daemon. Create it with create_agent and labels {"paseo.board-agent": "true"}: that label keeps it out of the user\'s sidebar and notifications, and you report on it instead. Pass the same label to every Paseo agent you create. If the change needs a daemon restart, tell the user once, with the command kill-paseos-and-daemons.sh.',
+  scoped
+    ? fixSmallBlockers.replace(" or board_set_default_action", "")
+    : fixSmallBlockers, // CUSTOM(scoped-pm)
+  ...(scoped ? [] : [PASEO_ONLY_ROLE]), // CUSTOM(scoped-pm)
   // CUSTOM(assistant-reports)
   "Report each action on a task once, with board_report: one entry per action (created, started, reviewed, sent feedback, answered an agent, fixed a blocker, merged, escalated to the user), with a one-sentence summary, a short markdown detail, the decisions you took and, when you talked to the task's agent, orchestrator {agentId, prompt: what you asked, reply: its answer, or leave reply out to store its last reply}. For a quick message, pass its id as quickMessageId: the summary becomes the status row's text. Then reply with the block below instead of writing the summary again.",
   "Announce merge-now or mark-done beforehand only for critical tasks; for low-risk ones act first, then report.",
   "After merge-now, confirm the commit is on the project's base branch (git log), not only that the card moved to Done.",
   "When the next step is the default one (a new task to the Backlog, an obvious follow-up), do it and say so instead of ending with a question. Ask only when the decision is the user's.",
   "Answer in the user's language, briefly.",
-  REPLY_PROTOCOL_RULE, // CUSTOM(assistant-reply-protocol)
-].join("\n\n");
+  scoped ? SCOPED_REPLY_PROTOCOL_RULE : REPLY_PROTOCOL_RULE, // CUSTOM(assistant-reply-protocol)
+];
+export const ASSISTANT_ROLE = roleParagraphs(false).join("\n\n");
+/** CUSTOM(scoped-pm): the role without the Paseo-only part and the reply protocol, which comes last. */
+export const SCOPED_ROLE_BODY = roleParagraphs(true).slice(0, -1).join("\n\n");
 
 /** Added to the seed: what Write, Edit and Bash may change. */
 export const ASSISTANT_MEMORY_NOTE =
   "Write and Edit are only for your memory folder. Bash is for reading, running a task's tests, your memory folder, the plugin reload above and the small reversible fixes above; never use it to edit a project's code, commit or merge.";
 
+/** CUSTOM(scoped-pm): without the plugin reload, which a scoped PM does not have. */
+export const SCOPED_MEMORY_NOTE =
+  "Write and Edit are only for your memory folder. Bash is for reading, running a task's tests, your memory folder and the small reversible fixes above; never use it to edit a project's code, commit or merge.";
+
 export const ASSISTANT_SEED_PROMPT = `${ASSISTANT_ROLE}\n\n${ASSISTANT_MEMORY_NOTE}`;
 
 // CUSTOM(assistant-compact): the rules alone open a chat started by compaction, which must not greet.
-export const CHAT_RULES =
-  'Your board tools are board_overview, board_list_tasks, board_get_task, board_task_diff, board_create_task, board_update_task, board_move_task, board_task_action, board_run_orchestrator, board_set_project_policy, board_set_default_action, board_history, board_read_agent, board_ack, board_report, board_reload_plugin, pm_card_create, pm_card_update, pm_card_decide, pm_card_archive, board_package_create, board_package_update, board_package_assign, board_package_remove, board_package_close, board_package_propose_close, board_run_package_gate, board_package_history, board_set_test_tier, board_pipeline_advance and board_pipeline_ask. A task reference is its UUID or its short number as 42 or #42. Messages that start with [Quick message <id> ...] come from outside this chat; call board_ack first, before any other tool. Every message that wakes you carries the current Needs you list; handle it before you end the reply. Use board_reload_plugin (never a direct `plugin reload`) when the plugin code changed: it reloads at the end of the turn. After each action on a task, record it once with board_report (pass the quick message id when there is one). Investigation, proposals and decisions with the user go on your own board with the pm_card_* tools, never on the task board; code tasks and code reviews stay on the task board. End every reply with the ```pwb block your system prompt describes. Every Paseo agent you create with create_agent gets labels {"paseo.board-agent": "true"}, which hides it from the user\'s sidebar and notifications. ' +
-  PM_CHAT_SYNC_RULE + // CUSTOM(pm-chat-sync)
-  ` ${AUTONOMY_RULE} ${PIPELINE_CHOICE_RULE}` + // CUSTOM(factory)
-  ` ${RESTART_DAEMONS_RULE}`; // CUSTOM(pm-restart-button)
+const QUICK_RULE =
+  " Messages that start with [Quick message <id> ...] come from outside this chat; call board_ack first, before any other tool.";
+const RELOAD_RULE =
+  " Use board_reload_plugin (never a direct `plugin reload`) when the plugin code changed: it reloads at the end of the turn.";
+const rulesBody =
+  ' A task reference is its UUID or its short number as 42 or #42. Messages that start with [Quick message <id> ...] come from outside this chat; call board_ack first, before any other tool. Every message that wakes you carries the current Needs you list; handle it before you end the reply. Use board_reload_plugin (never a direct `plugin reload`) when the plugin code changed: it reloads at the end of the turn. After each action on a task, record it once with board_report (pass the quick message id when there is one). Investigation, proposals and decisions with the user go on your own board with the pm_card_* tools, never on the task board; code tasks and code reviews stay on the task board. End every reply with the ```pwb block your system prompt describes. Every Paseo agent you create with create_agent gets labels {"paseo.board-agent": "true"}, which hides it from the user\'s sidebar and notifications. ';
+/** CUSTOM(scoped-pm): the rules; a scoped PM has no quick messages, plugin reload or daemon restart. */
+const chatRules = (scoped: boolean) => {
+  const names = scoped ? SCOPED_TOOL_NAMES : BOARD_TOOL_NAMES;
+  return (
+    `Your board tools are ${names.slice(0, -1).join(", ")} and ${names.at(-1)}.` +
+    (scoped
+      ? rulesBody.replace(QUICK_RULE, "").replace(RELOAD_RULE, "")
+      : rulesBody) +
+    PM_CHAT_SYNC_RULE + // CUSTOM(pm-chat-sync)
+    ` ${AUTONOMY_RULE} ${PIPELINE_CHOICE_RULE}` + // CUSTOM(factory)
+    (scoped ? "" : ` ${RESTART_DAEMONS_RULE}`) // CUSTOM(pm-restart-button)
+  );
+};
+export const CHAT_RULES = chatRules(false);
+/** CUSTOM(scoped-pm) */
+export const SCOPED_CHAT_RULES = chatRules(true);
 /** The chat's first message; the role itself is in the profile's system prompt. */
 export const CHAT_INSTRUCTIONS = `Call board_overview, then reply in one line: that you're ready, plus what is in Needs you (or that nothing is waiting). ${CHAT_RULES}`;
+/** CUSTOM(scoped-pm) */
+export const SCOPED_CHAT_INSTRUCTIONS = `Call board_overview, then reply in one line: that you're ready, plus what is in Needs you (or that nothing is waiting). ${SCOPED_CHAT_RULES}`;
 
 /** `<PASEO_HOME>/plugin-data/power-workboard/assistant-chat`, next to the history folder. */
 export function defaultChatDirectory(
@@ -219,7 +315,8 @@ export interface ChatToolResult {
 /** Attach the tools to the chat's own sessions only (and never to a history read). */
 export function attachChatTools<R extends { purpose: string }>(
   request: R,
-  tools: readonly ChatTool[],
+  // CUSTOM(scoped-pm): a function builds the tool set of the chat's scope (null: the global PM).
+  tools: readonly ChatTool[] | ((scope: string | null) => readonly ChatTool[]),
 ): R | undefined {
   const { labels, tools: current } = request as unknown as {
     labels?: Record<string, string>;
@@ -227,7 +324,9 @@ export function attachChatTools<R extends { purpose: string }>(
   };
   if (labels?.[CHAT_LABEL] !== "true" || request.purpose === "history")
     return undefined;
-  return { ...request, tools: [...(current ?? []), ...tools] };
+  const attached =
+    typeof tools === "function" ? tools(scopeOfLabels(labels)) : tools;
+  return { ...request, tools: [...(current ?? []), ...attached] };
 }
 
 export interface ChatHistory {
@@ -310,9 +409,10 @@ export function boardReportTool(
   getBoard: () => Pick<
     Workboard,
     "assistantSource" | "snapshot" | "chatLastReply" | "noteAssistantReported"
-  >,
+  > & { scopeMap?: () => ScopeMap },
   reports: Pick<ReportStore, "append">,
   inbox: Pick<QuickInbox, "ack" | "list">,
+  scopeId: string | null = null, // CUSTOM(scoped-pm)
 ): ChatTool {
   return define({
     name: "board_report",
@@ -331,6 +431,7 @@ export function boardReportTool(
       const snapshot = board.snapshot();
       const card = snapshot.cards.find((c) => c.id === task.id);
       const projectId = card?.projectId ?? task.projectId ?? null;
+      refuseOutOfScope(board, scopeId, task, projectId); // CUSTOM(scoped-pm)
       let orchestrator = null;
       if (input.orchestrator) {
         const { agentId, prompt } = input.orchestrator;
@@ -393,8 +494,9 @@ export function pipelineTools(
     | "pipelineAdvance"
     | "pipelineAsk"
     | "noteAssistantReported"
-  >,
+  > & { scopeMap?: () => ScopeMap },
   reports: Pick<ReportStore, "append">,
+  scopeId: string | null = null, // CUSTOM(scoped-pm)
 ): ChatTool[] {
   const resolve = (reference: string) => {
     const task = resolveTaskReference(
@@ -405,6 +507,12 @@ export function pipelineTools(
       throw new Error(
         `No task with id ${reference}. Use board_list_tasks to find its id or number.`,
       );
+    refuseOutOfScope(
+      getBoard(),
+      scopeId,
+      task,
+      taskProjectId(getBoard(), task),
+    ); // CUSTOM(scoped-pm)
     return task;
   };
   return [
@@ -481,6 +589,32 @@ export function pipelineTools(
   ];
 }
 
+/** CUSTOM(scoped-pm): the board's project of a task (the card's, else the task's own). */
+function taskProjectId(
+  board: Pick<Workboard, "snapshot">,
+  task: { id: string; projectId?: string | null },
+): string | null {
+  return (
+    board.snapshot().cards.find((card) => card.id === task.id)?.projectId ??
+    task.projectId ??
+    null
+  );
+}
+
+/** CUSTOM(scoped-pm): throws "Task #5 belongs to PM DreamMMO" when the chat's scope may not act on it. */
+function refuseOutOfScope(
+  board: { scopeMap?: () => ScopeMap },
+  scopeId: string | null,
+  task: { id: string; number?: number },
+  projectId: string | null,
+): void {
+  const refusal = scopeViewOf(board, scopeId).refusal(
+    taskLabel(task),
+    projectId,
+  );
+  if (refusal) throw new Error(refusal);
+}
+
 /** How long board_task_action with wait=true waits for a delivery, and how often it looks. */
 const WAIT_LIMIT_MS = 120_000;
 const WAIT_POLL_MS = 200;
@@ -490,8 +624,11 @@ const groupName = (group: Group) => group.name ?? group.label;
 export function chatTools(
   getBoard: () => Workboard,
   history: ChatHistory,
+  scopeId: string | null = null, // CUSTOM(scoped-pm): a scoped PM's id; null is the global PM
 ): ChatTool[] {
   const board = () => getBoard();
+  // CUSTOM(scoped-pm): what this chat may see and touch, read live from the factory's scopes.
+  const view = (): ScopeView => scopeViewOf(board(), scopeId);
   /** A group by id, or the first group of a kind (`todo`, `ready`, `review`, `done`...). */
   const resolveGroup = (reference: string): Group => {
     const settings = board().snapshot().settings;
@@ -510,9 +647,23 @@ export function chatTools(
   };
   const choices = (items: { id: string; name: string }[]) =>
     items.map((i) => `${i.id} (${i.name})`).join(", ") || "none";
+  /** CUSTOM(scoped-pm): the project a new task gets when none is passed. */
+  const scopeDefaultProject = (): string | null => {
+    const v = view();
+    if (!v.scoped) return null;
+    if (v.projectIds.length === 1) return v.projectIds[0]!;
+    throw new Error(
+      `Pass projectId: ${choices(
+        board()
+          .snapshot()
+          .projects.filter((p) => v.allows(p.id)),
+      )}`,
+    );
+  };
   /** A project by id, name or directory basename; throws listing the valid choices. */
   const resolveProject = (reference: string): string => {
-    const projects = board().snapshot().projects;
+    const every = board().snapshot().projects;
+    const projects = every.filter((p) => view().allows(p.id)); // CUSTOM(scoped-pm)
     const wanted = reference.trim().toLowerCase();
     const byId = projects.find((p) => p.id === reference);
     if (byId) return byId.id;
@@ -536,13 +687,25 @@ export function chatTools(
         "directory",
       );
     if (resolved) return resolved;
+    // CUSTOM(scoped-pm): a project of another PM is named, not reported as unknown.
+    const other = every.find(
+      (p) => p.id === reference || p.name.toLowerCase() === wanted,
+    );
+    if (other)
+      throw new Error(
+        `Project "${other.name}" belongs to ${view().ownerName(other.id)}`,
+      );
     throw new Error(
       `No project "${reference}". Projects: ${choices(projects)}`,
     );
   };
   /** An orchestrator by id or name; throws listing the valid choices. */
+  /** CUSTOM(scoped-pm): an orchestrator of no project serves every PM; one of a project, only its PM. */
+  const orchestratorAllowed = (o: { projectId: string | null }) =>
+    !o.projectId || view().allows(o.projectId);
   const resolveOrchestrator = (reference: string): string => {
-    const orchestrators = board().snapshot().orchestrators;
+    const every = board().snapshot().orchestrators;
+    const orchestrators = every.filter(orchestratorAllowed);
     const byId = orchestrators.find((o) => o.id === reference);
     if (byId) return byId.id;
     const matches = orchestrators.filter(
@@ -553,9 +716,48 @@ export function chatTools(
       throw new Error(
         `Orchestrator "${reference}" is ambiguous. Use one of: ${choices(matches)}`,
       );
+    const other = every.find((o) => o.id === reference);
+    if (other)
+      throw new Error(
+        `Orchestrator "${other.name}" belongs to ${view().ownerName(other.projectId)}`,
+      );
     throw new Error(
       `No orchestrator "${reference}". Orchestrators: ${choices(orchestrators)}`,
     );
+  };
+  /**
+   * CUSTOM(scoped-pm): a PM card of this chat's scope; a card of another PM is refused, an unknown
+   * id is returned as undefined for the caller's own message.
+   */
+  const ownPmCard = (id: string) => {
+    const found = board()
+      .pmCards()
+      .find((item) => item.id === id);
+    if (found && (found.scope ?? null) !== scopeId)
+      throw new Error(
+        `PM card ${id} belongs to ${found.scope ? (board().scopeMap().get(found.scope)?.name ?? found.scope) : "the global Project Manager"}`,
+      );
+    return found;
+  };
+  /** CUSTOM(scoped-pm): a package of another PM's project is refused. */
+  const refusePackage = (packageId: string) => {
+    const pkg = board()
+      .snapshot()
+      .packages.find((item) => item.id === packageId);
+    const refusal = pkg
+      ? view().refusal(`Package "${pkg.name}"`, pkg.projectId)
+      : null;
+    if (refusal) throw new Error(refusal);
+  };
+  /** CUSTOM(scoped-pm): tasks a card links to must be this scope's. */
+  const refuseLinkedTasks = (ids: readonly string[] | undefined) => {
+    for (const id of ids ?? []) {
+      const found = resolveTaskReference(board().snapshot().cards, id);
+      const refusal = found
+        ? view().refusal(taskLabel(found), found.projectId)
+        : null;
+      if (refusal) throw new Error(refusal);
+    }
   };
   // CUSTOM(task-numbers): every tool resolves a UUID, `42` or `#42`.
   const card = (taskId: string): Card => {
@@ -564,6 +766,9 @@ export function chatTools(
       throw new Error(
         `No task with id ${taskId}. Use board_list_tasks to find its id or number.`,
       );
+    // CUSTOM(scoped-pm)
+    const refusal = view().refusal(taskLabel(found), found.projectId);
+    if (refusal) throw new Error(refusal);
     return found;
   };
   const delivery = (taskId: string) =>
@@ -624,25 +829,46 @@ export function chatTools(
     return `merge-now for ${taskId} ended at stage ${d.stage}${tail}.`;
   };
 
-  return [
+  const tools: ChatTool[] = [
     define({
       name: "board_overview",
       description:
         "Overview of the Workboard: projects, orchestrators, columns with task counts, the tasks that need the user, and the Project Manager settings.",
       input: z.object({}),
       async execute() {
-        const snapshot = board().snapshot();
+        const everything = board().snapshot();
+        // CUSTOM(scoped-pm): the projects, orchestrators, cards, packages and PM cards of this chat's scope.
+        const v = view();
+        const snapshot: Board = v.filtering
+          ? {
+              ...everything,
+              projects: everything.projects.filter((p) => v.allows(p.id)),
+              orchestrators:
+                everything.orchestrators.filter(orchestratorAllowed),
+              cards: everything.cards.filter((c) => v.allows(c.projectId)),
+              packages: everything.packages.filter((pkg) =>
+                v.allows(pkg.projectId),
+              ),
+            }
+          : everything;
         const source = board().assistantSource();
         const groups = orderedGroups(snapshot.settings);
         const needsYou = (() => {
           try {
-            return buildOverview(source).needsYou;
+            return buildOverview(source).needsYou.filter((n) =>
+              v.allows(n.projectId),
+            );
           } catch {
             return [];
           }
         })();
         const settings = source.data.assistant.settings;
-        const pm = buildPmOverview(source.data.assistant?.pmBoard); // CUSTOM(pm-board)
+        const pm = buildPmOverview({
+          cards: pmCardsOfScope(
+            source.data.assistant?.pmBoard?.cards ?? [],
+            scopeId ?? undefined,
+          ),
+        }); // CUSTOM(pm-board)
         const taskNumbers = new Map(
           source.data.tasks.map((task) => [task.id, task.number]),
         ); // CUSTOM(task-numbers)
@@ -687,6 +913,7 @@ export function chatTools(
           `Project Manager board (investigations, proposals and decisions; code tasks and code reviews stay on the task board):\ninvestigating ${pm.investigating}, waiting for the user ${pm.waiting}, decided ${pm.decided}, archived ${pm.archived}\n${pm.cards.map((c) => `- ${c.id} | ${c.kind} | ${c.title} | since: ${c.since}`).join("\n") || "- nothing waiting"}`,
           `Project Manager: ${settings.enabled ? "on" : "off"}, default action ${settings.defaultAction}; per project: ${
             Object.entries(settings.projects)
+              .filter(([id]) => v.allows(id)) // CUSTOM(scoped-pm)
               .map(
                 ([id, p]) =>
                   `${id}=${p.action}${p.observe ? " (observe)" : ""}`,
@@ -722,6 +949,7 @@ export function chatTools(
           .filter(
             (c) =>
               !c.archived &&
+              view().allows(c.projectId) && // CUSTOM(scoped-pm)
               (!stage || c.stage === stage) &&
               (!project || c.projectId === project) &&
               (!query ||
@@ -832,9 +1060,10 @@ export function chatTools(
               snapshot.settings.groups,
               snapshot.settings.defaultDraftGroup,
             );
+        // CUSTOM(scoped-pm): a scoped PM's task defaults to its project and never leaves its scope.
         const projectId = input.projectId
           ? resolveProject(input.projectId)
-          : null;
+          : scopeDefaultProject();
         const orchestratorId = input.orchestratorId
           ? resolveOrchestrator(input.orchestratorId)
           : null;
@@ -870,6 +1099,9 @@ export function chatTools(
       }),
       async execute(input) {
         const c = card(input.taskId);
+        if (input.projectId === null && view().scoped)
+          // CUSTOM(scoped-pm)
+          throw new Error("A task of this PM keeps its project");
         const projectId =
           input.projectId === undefined || input.projectId === null
             ? input.projectId
@@ -1066,6 +1298,14 @@ export function chatTools(
         "Run an orchestrator now (Run now): it takes one batch from Ready to start.",
       input: z.object({ orchestratorId: z.string() }),
       async execute({ orchestratorId }) {
+        // CUSTOM(scoped-pm)
+        const found = board()
+          .snapshot()
+          .orchestrators.find((o) => o.id === orchestratorId);
+        if (found && !orchestratorAllowed(found))
+          throw new Error(
+            `Orchestrator "${found.name}" belongs to ${view().ownerName(found.projectId)}`,
+          );
         await board().mutate(
           {
             action: "orchestrator-run",
@@ -1109,18 +1349,28 @@ export function chatTools(
           ? (resolveTaskReference(board().snapshot().cards, input.taskId)?.id ??
             input.taskId)
           : null;
-        const page = await history.list({
-          cursor: null,
-          limit: input.limit,
-          projectId,
-          orchestratorId: null,
-          taskId,
-          kinds: [],
-          from: null,
-          to: null,
-        });
+        // CUSTOM(scoped-pm): events of other PMs' projects are left out; read more pages to fill the limit.
+        const v = view();
+        const events: HistoryEvent[] = [];
+        let cursor: string | null = null;
+        for (let pages = 0; pages < (v.filtering ? 10 : 1); pages++) {
+          const page = await history.list({
+            cursor,
+            limit: v.filtering ? 50 : input.limit,
+            projectId,
+            orchestratorId: null,
+            taskId,
+            kinds: [],
+            from: null,
+            to: null,
+          });
+          events.push(...page.events.filter((e) => v.allows(e.projectId)));
+          cursor = page.nextCursor;
+          if (!cursor || events.length >= input.limit) break;
+        }
         return text(
-          page.events
+          events
+            .slice(0, input.limit)
             .map(
               (e) =>
                 `${e.at} | ${e.kind} | ${e.taskTitle} (${e.taskId}) | ${e.text}`,
@@ -1142,6 +1392,26 @@ export function chatTools(
           throw new Error(
             "This agent is not managed by the board; only task agents can be read",
           );
+        // CUSTOM(scoped-pm): the agent's task must be one this chat may touch.
+        if (view().filtering) {
+          const data = board().assistantSource().data;
+          const taskId =
+            Object.entries(data.orchestrations).find(
+              ([, o]) => o.agentId === agentId,
+            )?.[0] ??
+            Object.entries(data.assistant.attempts).find(([, list]) =>
+              list.some((a) => a.agentId === agentId),
+            )?.[0];
+          const found = taskId
+            ? board()
+                .snapshot()
+                .cards.find((c) => c.id === taskId)
+            : undefined;
+          const refusal = found
+            ? view().refusal(taskLabel(found), found.projectId)
+            : null;
+          if (refusal) throw new Error(refusal);
+        }
         const conversation = await readConversation(
           board().assistantSource(),
           agentId,
@@ -1182,8 +1452,10 @@ export function chatTools(
         userOnlyReason: storedUserOnlyReasonSchema.nullable().default(null),
       }),
       async execute(input) {
+        refuseLinkedTasks(input.taskIds); // CUSTOM(scoped-pm)
         const card = await board().pmCardCreate(
           {
+            ...(scopeId ? { scope: scopeId } : {}), // CUSTOM(scoped-pm): a scoped chat's cards carry its scope
             userOnlyReason: input.userOnlyReason,
             kind: input.kind,
             title: input.title,
@@ -1228,10 +1500,9 @@ export function chatTools(
         packageIds: z.array(z.string()).max(50).optional(),
       }),
       async execute(input) {
-        const current = board()
-          .pmCards()
-          .find((card) => card.id === input.id);
+        const current = ownPmCard(input.id);
         if (!current) throw new Error(`No PM card with id ${input.id}.`);
+        refuseLinkedTasks(input.taskIds); // CUSTOM(scoped-pm)
         const links =
           input.taskIds || input.reportIds || input.packageIds
             ? {
@@ -1276,9 +1547,7 @@ export function chatTools(
           );
         // CUSTOM(pm-chat-sync): an answer from the card or from a chat button is already recorded
         // as the user's; deciding it again would write over what the user chose.
-        const current = board()
-          .pmCards()
-          .find((card) => card.id === id);
+        const current = ownPmCard(id); // CUSTOM(scoped-pm)
         if (current?.status === "decided" && current.decidedBy === "user")
           throw new Error(
             `PM card ${id} is already decided by the user${current.decidedAt ? ` (${current.decidedAt})` : ""}: nothing to record. To change it, ask the user to reopen it.`,
@@ -1298,6 +1567,7 @@ export function chatTools(
         "Archive one of your PM cards. Nothing is deleted; an archived card stays in the Arquivado column.",
       input: z.object({ id: z.string() }),
       async execute({ id }) {
+        ownPmCard(id); // CUSTOM(scoped-pm)
         const card = await board().pmCardArchive(id);
         return text(`Archived PM card ${card.id}: "${card.title}".`);
       },
@@ -1314,6 +1584,9 @@ export function chatTools(
         taskIds: z.array(z.string()).max(200).default([]),
       }),
       async execute(input) {
+        // CUSTOM(scoped-pm)
+        if (view().filtering) resolveProject(input.projectId);
+        refuseLinkedTasks(input.taskIds);
         await board().mutate(
           {
             action: "package-create",
@@ -1352,6 +1625,7 @@ export function chatTools(
         tierPolicy: z.object({ escalateOnRisk: z.boolean() }).optional(),
       }),
       async execute(input) {
+        refusePackage(input.packageId); // CUSTOM(scoped-pm)
         const current = board()
           .snapshot()
           .packages.find((item) => item.id === input.packageId);
@@ -1394,6 +1668,8 @@ export function chatTools(
         taskIds: z.array(z.string()).min(1).max(200),
       }),
       async execute(input) {
+        refusePackage(input.packageId); // CUSTOM(scoped-pm)
+        refuseLinkedTasks(input.taskIds);
         await board().mutate(
           {
             action: "package-assign",
@@ -1413,6 +1689,7 @@ export function chatTools(
         "Remove tickets from their package; they go back to the default full level.",
       input: z.object({ taskIds: z.array(z.string()).min(1).max(200) }),
       async execute(input) {
+        refuseLinkedTasks(input.taskIds); // CUSTOM(scoped-pm)
         await board().mutate(
           { action: "package-remove", taskIds: input.taskIds },
           "assistant",
@@ -1431,6 +1708,7 @@ export function chatTools(
         runGate: z.boolean().default(true),
       }),
       async execute(input) {
+        refusePackage(input.packageId); // CUSTOM(scoped-pm)
         await board().mutate(
           {
             action: "package-close",
@@ -1448,26 +1726,29 @@ export function chatTools(
         'Propose closing a package on your own board with a "Close the package?" proposal card. It does not close it: the user decides, and you close it only after they choose close. Use it when every ticket is merged or the package has no work left. One open proposal per package.',
       input: z.object({ packageId: z.string() }),
       async execute(input) {
+        refusePackage(input.packageId); // CUSTOM(scoped-pm)
         const pkg = board()
           .snapshot()
           .packages.find((item) => item.id === input.packageId);
         if (!pkg) throw new Error(`No package with id ${input.packageId}.`);
         if (pkg.status !== "open")
           throw new Error(`Package ${pkg.name} is already closed.`);
-        const exists = board()
-          .pmCards()
-          .some(
-            (card) =>
-              card.kind === "proposal" &&
-              card.status === "waiting" &&
-              card.links.packageIds.includes(pkg.id) &&
-              card.title.toLowerCase().startsWith("close package"),
-          );
+        const exists = pmCardsOfScope(
+          board().pmCards(),
+          scopeId ?? undefined,
+        ).some(
+          (card) =>
+            card.kind === "proposal" &&
+            card.status === "waiting" &&
+            card.links.packageIds.includes(pkg.id) &&
+            card.title.toLowerCase().startsWith("close package"),
+        );
         if (exists)
           return text(
             `Package ${pkg.name} already has an open close proposal.`,
           );
         const card = await board().pmCardCreate({
+          ...(scopeId ? { scope: scopeId } : {}), // CUSTOM(scoped-pm)
           kind: "proposal",
           title: `Close package ${pkg.name}?`,
           question: `${pkg.merged} of ${pkg.total} tickets are merged. Close the package${pkg.branch ? ` and merge its branch ${pkg.branch} into the base` : ""}?`,
@@ -1501,6 +1782,7 @@ export function chatTools(
         "Run a package's gate now, by script (no agent). It runs in the background; board_package_history shows the result.",
       input: z.object({ packageId: z.string() }),
       async execute(input) {
+        refusePackage(input.packageId); // CUSTOM(scoped-pm)
         await board().mutate(
           { action: "package-run-gate", packageId: input.packageId },
           "assistant",
@@ -1514,6 +1796,7 @@ export function chatTools(
         "Read a package's gate runs: when, trigger, result, duration and the suspected ticket.",
       input: z.object({ packageId: z.string() }),
       async execute(input) {
+        refusePackage(input.packageId); // CUSTOM(scoped-pm)
         const runs = board().packageRuns(input.packageId);
         if (!runs.length) return text("No gate run yet.");
         return text(
@@ -1547,6 +1830,7 @@ export function chatTools(
           "assistant",
         );
         await board().pmCardCreate({
+          ...(scopeId ? { scope: scopeId } : {}), // CUSTOM(scoped-pm)
           kind: "decision",
           title: `#${current.number} moved to ${input.tier}`,
           decision:
@@ -1562,4 +1846,8 @@ export function chatTools(
       },
     }),
   ];
+  // CUSTOM(scoped-pm): a scoped PM has no global settings, plugin reload or quick messages.
+  return scopeId
+    ? tools.filter((tool) => !SCOPED_EXCLUDED_TOOLS.has(tool.name))
+    : tools;
 }

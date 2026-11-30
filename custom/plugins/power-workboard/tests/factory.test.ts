@@ -497,6 +497,7 @@ describe("JSON Schema", () => {
       "worker.json",
       "pm.json",
       "pipeline.json",
+      "scoped-pm.json", // CUSTOM(scoped-pm)
     ]);
     for (const schema of Object.values(schemas)) {
       expect(schema.type).toBe("object");
@@ -554,6 +555,7 @@ describe("bin/factory", () => {
       "worker.json",
       "pm.json",
       "pipeline.json",
+      "scoped-pm.json", // CUSTOM(scoped-pm)
     ]);
     const factory = JSON.parse(
       await readFile(path.join(root, ".schema", "factory.json"), "utf8"),

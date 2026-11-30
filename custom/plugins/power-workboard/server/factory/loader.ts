@@ -19,6 +19,7 @@ import {
   pipelineFileSchema,
   pmFrontmatterSchema,
   projectFileSchema,
+  scopedPmFileSchema, // CUSTOM(scoped-pm)
   skillFrontmatterSchema,
   STAGE_ROLES,
   TASK_PROMPT_LIMIT,
@@ -49,6 +50,7 @@ const ROOT_ENTRIES = new Set([
   "pm",
   "workers",
   "projects",
+  "pms", // CUSTOM(scoped-pm)
   "pipelines",
   "roles",
   "skills",
@@ -273,6 +275,54 @@ export async function loadFactory(
     });
   }
 
+  // CUSTOM(scoped-pm): pms/<id>.yaml. A problem that is not a file error (an unknown project, a
+  // project another PM already owns, a missing folder) leaves that PM inactive with a warning, so
+  // the rest of the factory keeps working.
+  const pms: LoadedFactory["pms"] = [];
+  const claimed = new Map<string, string>();
+  for (const entry of await checkEntries(
+    "pms",
+    (entry) => entry.isFile() && entry.name.endsWith(".yaml"),
+    "pms/ holds one <id>.yaml per scoped Project Manager",
+  )) {
+    const file = `pms/${entry.name}`;
+    const id = entry.name.slice(0, -".yaml".length);
+    if (!validId(id, file)) continue;
+    const pm = await yamlFile(file, scopedPmFileSchema);
+    if (!pm) continue;
+    const home = options.homeDir ?? homedir();
+    const problems: string[] = [];
+    const folder = async (value: string, key: string) => {
+      const real = await resolveCheckout(value, root, home);
+      if (!real) problems.push(`${key}: ${value} is not an existing folder`);
+      return real;
+    };
+    const pmHome = await folder(pm.data.home, "home");
+    const shared = pm.data.shared
+      ? await folder(pm.data.shared, "shared")
+      : null;
+    const cwd = pm.data.cwd ? await folder(pm.data.cwd, "cwd") : pmHome;
+    const projectIds = new Set(projects.map((project) => project.id));
+    for (const projectId of pm.data.projects) {
+      if (!projectIds.has(projectId))
+        problems.push(`projects: no projects/${projectId}.yaml`);
+      else if (claimed.has(projectId))
+        problems.push(
+          `projects: ${projectId} already belongs to pms/${claimed.get(projectId)}.yaml`,
+        );
+    }
+    if (!problems.length)
+      for (const projectId of pm.data.projects) claimed.set(projectId, id);
+    for (const problem of problems)
+      warnings.push({
+        kind: "inactive-project",
+        file,
+        line: null,
+        message: `${problem}; the scoped PM stays inactive`,
+      });
+    pms.push({ id, file, settings: pm.data, home: pmHome, shared, cwd, problems });
+  }
+
   const pipelines: Array<
     Omit<LoadedFactory["pipelines"][number], "prompts"> & {
       source: YamlSource;
@@ -471,6 +521,7 @@ export async function loadFactory(
       },
       workers,
       projects,
+      pms, // CUSTOM(scoped-pm)
       pipelines: loadedPipelines,
       roles,
       skills,

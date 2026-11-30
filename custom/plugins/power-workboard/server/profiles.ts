@@ -207,6 +207,8 @@ export function buildAgentProfile(input: {
   };
   skills: SkillSelection;
   memory: boolean;
+  /** CUSTOM(scoped-pm): the plugin folders to load instead of the profile's own, in order. */
+  plugins?: string[];
 }): AgentProfile {
   const { profile } = input;
   const result: AgentProfile = {};
@@ -215,7 +217,10 @@ export function buildAgentProfile(input: {
   if (input.provider !== "claude" && !input.provider.startsWith("claude/"))
     return result;
   const options: Record<string, unknown> = {
-    plugins: [{ type: "local", path: profile.directory }],
+    plugins: (input.plugins ?? [profile.directory]).map((directory) => ({
+      type: "local",
+      path: directory,
+    })),
   };
   if (input.skills.mode === "selected")
     options.skills = [

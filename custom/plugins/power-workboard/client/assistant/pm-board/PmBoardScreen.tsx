@@ -33,6 +33,16 @@ import { pmAge, pmBoardStrings, type PmBoardStrings } from "./pm-board-strings";
 import { OptionTiles } from "../card-parts"; // CUSTOM(pm-cards-look)
 import { kindColor, usePmDecide } from "./pm-card-shared"; // CUSTOM(pm-sidebar-decisions)
 import { usePmCards, useRefreshPmCards } from "./pm-cards-query";
+// CUSTOM(scoped-pm)
+import {
+  loadPmFilter,
+  pmCardsInput,
+  resolvePmFilter,
+  savePmFilter,
+  useScopes,
+  type PmFilter,
+} from "../../scope";
+import { scopeStrings } from "../../scope-strings";
 
 const COMPACT_WIDTH = 900;
 
@@ -44,8 +54,12 @@ const statusOrder: readonly PmCardStatus[] = PM_CARD_STATUSES;
 const byUpdate = (left: PmCard, right: PmCard) =>
   right.updatedAt.localeCompare(left.updatedAt);
 
-export function PmBoardScreen(props: PluginSurfaceProps) {
-  const t = pmBoardStrings(usePaseoLocale());
+export function PmBoardScreen(
+  props: PluginSurfaceProps & { scope?: string | null }, // CUSTOM(scoped-pm)
+) {
+  const locale = usePaseoLocale();
+  const t = pmBoardStrings(locale);
+  const st = scopeStrings(locale); // CUSTOM(scoped-pm)
   const { theme } = props;
   const { width } = useWindowDimensions();
   const compact = props.layout.compact || width < COMPACT_WIDTH;
@@ -59,7 +73,25 @@ export function PmBoardScreen(props: PluginSurfaceProps) {
   const [packageFilter, setPackageFilter] = useState<string | null>(null);
 
   // CUSTOM(pm-chat-sync): the chat's reply cards read the same query, so they follow this page.
-  const cards = usePmCards(hostId);
+  // CUSTOM(scoped-pm): a scoped view reads its own cards; the global one filters by PM, and only
+  // when the factory has scoped PMs.
+  const scopes = useScopes(hostId, !props.scope);
+  const scopeList = props.scope ? [] : (scopes.data?.scopes ?? []);
+  const [savedFilter, setSavedFilter] = useState(() => loadPmFilter(hostId));
+  const filter: PmFilter = props.scope
+    ? props.scope
+    : resolvePmFilter(
+        savedFilter,
+        scopeList.map((scope) => scope.id),
+      );
+  const chooseFilter = (next: PmFilter) => {
+    setSavedFilter(next);
+    savePmFilter(hostId, next);
+  };
+  const cardsScope = props.scope
+    ? props.scope
+    : pmCardsInput(scopeList.length ? filter : "global").scope;
+  const cards = usePmCards(hostId, true, cardsScope);
   const refresh = useRefreshPmCards(hostId);
   const decide = usePmDecide({
     onSuccess: (result) => {
@@ -176,6 +208,40 @@ export function PmBoardScreen(props: PluginSurfaceProps) {
           {error instanceof Error ? error.message : String(error)}
         </Text>
       ) : null}
+      {scopeList.length > 0 ? (
+        <View style={styles.filterRow} accessibilityLabel={st.pmFilterLabel}>
+          {[
+            { id: "global", name: st.pmFilterGlobal },
+            ...scopeList.map((scope) => ({ id: scope.id, name: scope.name })),
+            { id: "all", name: st.pmFilterAll },
+          ].map((option) => (
+            <Pressable
+              key={option.id}
+              accessibilityRole="button"
+              accessibilityState={{ selected: filter === option.id }}
+              onPress={() => chooseFilter(option.id)}
+              style={[
+                styles.filterChip,
+                {
+                  borderColor: filter === option.id ? c.accent : c.border,
+                  backgroundColor:
+                    filter === option.id ? c.surface2 : "transparent",
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color:
+                    filter === option.id ? c.foreground : c.foregroundMuted,
+                  fontSize: 12,
+                }}
+              >
+                {option.name}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
       {packages.length > 0 ? (
         <View style={styles.filterRow}>
           {[
@@ -270,6 +336,14 @@ export function PmBoardScreen(props: PluginSurfaceProps) {
                       onOpenReport={openReport}
                       onSelectTasks={selectTasks}
                       taskNumbers={taskNumbers}
+                      scopeName={
+                        filter === "all" && card.scope
+                          ? st.scopeChip(
+                              scopeList.find((item) => item.id === card.scope)
+                                ?.name ?? card.scope,
+                            )
+                          : null
+                      }
                     />
                   ))
                 )}
@@ -311,7 +385,10 @@ function CardView({
   onOpenReport,
   onSelectTasks,
   taskNumbers,
+  scopeName = null,
 }: {
+  /** CUSTOM(scoped-pm): the scoped PM's name, shown when the page lists every PM's cards. */
+  scopeName?: string | null;
   card: PmCard;
   theme: Theme;
   t: PmBoardStrings;
@@ -348,6 +425,9 @@ function CardView({
         <Text style={[styles.kind, { color: kindColor(card.kind, theme) }]}>
           {t.kinds[card.kind]}
         </Text>
+        {scopeName ? (
+          <Text style={[styles.meta, { color: c.accent }]}>{scopeName}</Text>
+        ) : null}
         <Text style={[styles.meta, { color: c.foregroundMuted }]}>
           {pmAge(card.updatedAt, now, t.ago)}
         </Text>

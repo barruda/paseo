@@ -47,6 +47,7 @@ diff and a history. Scorers and automations get a place to live later.
   workers/<id>/memory/            git-ignored
   workers/<id>/.claude-plugin/    git-ignored; active mode writes the Claude plugin manifest
   projects/<id>.yaml              path, delivery, tests gate, pipeline
+  pms/<id>.yaml                   optional: a scoped Project Manager per game project
   pipelines/<id>.yaml             stages, gates, transitions, editor layout
   roles/<role>.md                 default stage prompt per role
   skills/<name>/SKILL.md          skills every worker may use
@@ -184,6 +185,45 @@ A project with no file uses `defaults`, and so does one with neither `delivery` 
 gets no project policy, as today. `path` takes `~/`; a relative path starts at the factory root. A
 `path` that does not resolve, or that Paseo has no project for, is a warning and the project stays
 inactive.
+
+## pms/<id>.yaml
+
+Optional. One file makes a **scoped Project Manager**: its own chat, prompt, skills and memory for
+one or more projects, living outside Paseo. Dormant by default: with no `pms/` folder, or outside
+active mode, nothing changes anywhere.
+
+```yaml
+name: PM DreamMMO # default: "PM <id>"
+enabled: true # default; false keeps the file and starts nothing
+projects: [dreammmo] # ids of projects/*.yaml, at least one
+home: ~/uprojects/pipeline/project-managers/dreammmo # pm.md, skills/, memory/
+shared: ~/uprojects/pipeline/project-managers/_shared # optional: pm-role.md, skills/
+cwd: ~/uprojects/pipeline # optional; default: home
+model: claude/claude-opus-5-5 # optional; default: the global PM chat's settings
+thinking: high
+```
+
+Paths take `~/` and resolve with realpath, so use the real folder, not a symlink's name. A project
+belongs to at most one scoped PM: the first file by name wins, a later claim is a warning and that
+PM stays inactive, as does one with an unknown project, a folder that does not exist, or a project
+Paseo does not have. A schema error is an error like any other file.
+
+Every chat is built from the files, never from a seeded prompt: the generic role (without the
+Paseo-only parts, `board_set_default_action`, `board_reload_plugin` and the daemon restart rule), a
+scope paragraph, `shared/pm-role.md`, then `home/pm.md` (frontmatter dropped), then the reply
+protocol. Claude loads `shared` and `home` as two local plugins (a folder with no `.claude-plugin/plugin.json` gets one; `home/memory/` is the
+auto-memory folder) with every skill allowed. The chat
+is labeled `pwb/assistant-chat`, `pwb/pm-scope: <id>` and `paseo.board-agent`, the last so it stays
+out of the sidebar and notifications; the global PM does not carry it.
+
+The scope rules: a scoped chat sees and acts only on the tasks, packages, orchestrators of its
+projects and on the Decisões cards with its `scope`; the global PM sees everything else and refuses
+a scoped project's task with "Task #N belongs to PM DreamMMO". The Workboard board still shows all
+tasks. Needs you of a scoped project wakes its own chat (`server/assistant/scopes.ts`), never the
+global one, and skips the usage-limit tracking and the board's chat compaction. The chat's id is
+`data.assistant.scopedChats.<id>`. RPCs: `workboard.assistant.chat.open` takes `scope`,
+`workboard.assistant.pm.cards` takes `scope` (absent: global cards, `*`: all) and
+`workboard.assistant.scopes.list` lists the scopes.
 
 ## pipelines/<id>.yaml
 

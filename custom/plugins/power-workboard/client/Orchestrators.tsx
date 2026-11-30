@@ -1855,7 +1855,10 @@ export function WorkboardTabs({
   onClose,
   trailing,
   badges,
+  scoped = false,
 }: {
+  /** CUSTOM(scoped-pm): a scoped view keeps only Board and Decisões. */
+  scoped?: boolean;
   board: Board;
   t: Strings;
   theme: Theme;
@@ -1886,10 +1889,7 @@ export function WorkboardTabs({
       closable: false,
     };
   });
-  const tabs = [
-    { id: "board", label: t.panel.boardTab, icon: "Columns3", closable: false },
-    // CUSTOM(pm-board): Decisões sits right after Board, apart from the code tasks.
-    ...pages.filter((page) => page.id === "pm-board"),
+  const unscopedTabs = [
     {
       id: "orchestrators",
       label: active
@@ -1915,6 +1915,12 @@ export function WorkboardTabs({
       icon: id === ASSISTANT_TAB ? "Sparkles" : "Bot", // CUSTOM(agent-profiles)
       closable: true,
     })),
+  ];
+  const tabs = [
+    { id: "board", label: t.panel.boardTab, icon: "Columns3", closable: false },
+    // CUSTOM(pm-board): Decisões sits right after Board, apart from the code tasks.
+    ...pages.filter((page) => page.id === "pm-board"),
+    ...(scoped ? [] : unscopedTabs),
   ];
   return (
     <View style={[styles.tabs, { borderColor: theme.colors.border }]}>
