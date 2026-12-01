@@ -27,6 +27,8 @@ type Theme = PluginSurfaceProps["theme"];
 export const PanelWidthContext = createContext(PANEL_DEFAULT_WIDTH);
 
 const HEIGHT = 28;
+/** A growing input stops here and scrolls. */
+const GROW_MAX = 200;
 const GAP = 8;
 
 /** A muted label (11 px) over its control. */
@@ -219,10 +221,21 @@ export function CompactInput({
       multiline={grow || props.multiline}
       onContentSizeChange={
         grow
-          ? (event) =>
-              setHeight(
-                Math.max(HEIGHT, event.nativeEvent.contentSize.height + 12),
-              )
+          ? (event) => {
+              // On web the content size is the textarea's scrollHeight, which already includes
+              // the padding and is at least the current height: adding to it grew the field on
+              // every event, an endless update loop (React #185). Take it as is, capped.
+              const next = Math.min(
+                GROW_MAX,
+                Math.max(
+                  HEIGHT,
+                  Math.ceil(event.nativeEvent.contentSize.height),
+                ),
+              );
+              setHeight((current) =>
+                Math.abs(current - next) < 1 ? current : next,
+              );
+            }
           : undefined
       }
       style={[
