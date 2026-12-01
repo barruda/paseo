@@ -11427,3 +11427,35 @@ scope)`) list, read and act only on its projects' tasks, packages, orchestrators
   DreamMMO's tasks, two tabs, its name in the header. With the global chat archived and a scoped
   chat live, the sidebar's Project Manager opens a new global chat, never the scoped one
   (`packages/app/src/assistant-sidebar/model.test.ts`).
+
+## factory-stage-agent: model, thinking and delegation per worker and per pipeline stage
+
+- **Added:** 2026-12-01
+- **Commit:** see `git log --grep "factory-stage-agent"`
+- **Why:** The delegation plugin's settings were host-wide. A factory worker or a pipeline stage
+  (say a spec or review stage) should pick its own model, thinking and delegation.
+- **What:** `workers/<id>/worker.md`, `defaults.worker` and pipeline stages (not `pm` stages, which
+  are a pipeline problem) take `delegation` (a partial of the delegation plugin's settings), stages
+  also `model` and `thinking`. Precedence per field: stage, worker, `defaults.worker`, then the
+  host-wide delegation settings. A run whose effective delegation is non-empty starts its agent
+  with the env `PASEO_DELEGATION_OVERRIDE` (JSON), which the delegation plugin merges over the
+  host settings. `session: continue` starts a new agent when the stage's effective config hash
+  differs from the one recorded in `task.pipeline.agentConfigs` (runs with no record keep
+  continuing). Stamps hash delegation and stage overrides only when set. The pipeline editor's
+  stage panel has an Agent section (model picker, thinking) and a collapsed Delegation section,
+  each field with an "Inherit" choice naming where the value comes from.
+- **Files:** `custom/plugins/power-workboard/`: new `shared/factory/delegation.ts` (local mirror of
+  `packages/protocol/src/delegation.ts`, the env var name), `shared/factory/resolve.ts`,
+  `client/stage-agent.ts`; changed `shared/factory/{schema,pipeline,compile,engine,active}.ts`,
+  `shared/model.ts`, `shared/rpc.ts` (`workerAgents`, `defaultDelegation` in the pipelines view),
+  `server/host.ts` (`AgentStart.env`), `server/workboard.ts` (`startCard`, `continueTask`,
+  `workerStamp`), `server/factory/stamp.ts`, `client/PipelinesView.tsx`, `client/Profiles.tsx`
+  (`StageAgentFields`), `client/pipeline-strings.ts`, `docs/factory.md`, and the factory tests.
+  The delegation plugin's side (reading the env) is in `custom/plugins/delegation`.
+- **Re-apply:** Search `CUSTOM(factory)` near `effectiveAgent` in `server/workboard.ts` and keep the
+  env on both `startAgent` calls.
+- **Verify:** `cd custom/plugins/power-workboard && npm run typecheck && npx vitest run
+  tests/factory.test.ts tests/factory-pipelines.test.ts tests/factory-pipeline-editor.test.ts
+  tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: set `model` and
+  `delegation` on a stage in the Pipelines tab, save, and start a task: the stage's agent runs on
+  that model.

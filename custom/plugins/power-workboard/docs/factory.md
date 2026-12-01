@@ -125,6 +125,10 @@ pool: null # id from board.yaml pools
 schedule: automatic # automatic | manual | { window: {...} } | { daily: {...} }
 skills: [paseo-customizations, paseo]
 memory: true
+delegation: # optional; same fields as the delegation plugin's settings, all optional
+  enabled: true
+  when: balanced # conservative | balanced | aggressive
+  implementerModel: sonnet # sonnet | opus | haiku
 ---
 
 System prompt (today's profile `system-prompt.md`).
@@ -292,10 +296,24 @@ Stage fields:
 | `role`          | Which worker runs it. `pm` makes the Project Manager run it (today's self review)                                         |
 | `worker`        | Optional: pin one worker. Otherwise the project's worker with that role, else its implement worker with the role's prompt |
 | `prompt`/`file` | Stage procedure. Defaults to `roles/<role>.md`                                                                            |
+| `model`         | Optional `provider/model` for this stage's agent; otherwise the worker's (not on a `pm` stage)                            |
+| `thinking`      | Optional thinking option id (or `null` for the provider's default); otherwise the worker's                                |
+| `delegation`    | Optional partial of the worker's `delegation` fields, applied over the worker's for this stage                            |
 | `session`       | `continue` (default: the role's last agent on this task continues) or `fresh`                                             |
 | `gate`          | After the stage, ask the user. Each option names its next stage, so the board advances with no PM turn                    |
 | `to`            | A stage id (the board advances), or a list of `{stage, when}` (the PM chooses)                                            |
 | `maxVisits`     | Default 3. One more visit sends the task to Needs you as `loop`                                                           |
+
+Agent settings resolve field by field: stage, then the worker (`workers/<id>/worker.md`), then
+`defaults.worker` in factory.yaml, and for `delegation` finally the host-wide settings of the
+delegation plugin. A run whose effective `delegation` is non-empty passes it to the agent as the
+env `PASEO_DELEGATION_OVERRIDE` (JSON), which the plugin merges over the host settings; delegation
+only takes effect on Claude Opus and Fable sessions. A `pm` stage runs in the PM chat, so a `model`,
+`thinking` or `delegation` on it is a pipeline problem (`pm/worker.md` configures it). `session: continue`
+reuses the role's live agent, which cannot change model or system prompt, so the pipeline
+state records each agent's effective config hash (`agentConfigs`); a stage whose hash differs
+starts a new agent and says why in the orchestrator log. A run with no recorded hash keeps
+continuing. The stage's revision stamp uses its effective settings.
 
 A stage has `to` or `gate`, never both, and `prompt` or `file`, never both. A `spec` stage gets
 the project's spec template (`templates.spec`, else `templates/spec.md`) after its prompt.
@@ -383,7 +401,8 @@ stage's output, the spec, into the ticket's title and description. The chat is s
   In active mode the stamp is the factory's revision, the worker's factory id and
   `compiledWorkerConfigHash`; in the other modes the revision is null and the hash comes from the
   live orchestrator and its profile's `system-prompt.md`. The hash covers only what changes the agent's work (model,
-  permission, thinking, workspace, prompts, skills, memory, checkpoints, role), so a schedule,
+  permission, thinking, delegation, workspace, prompts, skills, memory, checkpoints, role; delegation
+  only when set, so a worker without it keeps its hash), so a schedule,
   name or id change keeps it and the same config hashes alike under a UUID and a slug
   (`server/factory/stamp.ts`).
 - Validation outside the app: `bin/factory validate [dir]` (default `$PASEO_HOME/factory`) prints

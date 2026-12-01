@@ -127,6 +127,7 @@ describe("workerConfigHash", () => {
     };
     // Pinned from before delegation existed: the same config, prompt and the v1 payload.
     const before = workerConfigHash({ config: config(), systemPrompt: PROMPT });
+    expect(before).toBe("468eb30eb4fef523");
     expect(before).toBe(
       workerConfigHash({
         config: config({ delegation: {} }),

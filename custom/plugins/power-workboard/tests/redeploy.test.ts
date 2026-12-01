@@ -35,9 +35,7 @@ describe("redeployPaseo", () => {
     const script = fake("env.sh", 'echo "id=${PASEO_AGENT_ID:-none}"');
     process.env.PASEO_AGENT_ID = "agent-1";
     try {
-      expect((await redeployPaseo({ scripts: [script] })).output).toBe(
-        "id=none",
-      );
+      expect((await redeployPaseo({ scripts: [script] })).output).toBe("id=none");
     } finally {
       delete process.env.PASEO_AGENT_ID;
     }
@@ -46,9 +44,7 @@ describe("redeployPaseo", () => {
   it("falls back to the next candidate and reports a missing script", async () => {
     const script = fake("later.sh", "echo fallback");
     const missing = path.join(dir, "missing.sh");
-    expect((await redeployPaseo({ scripts: [missing, script] })).output).toBe(
-      "fallback",
-    );
+    expect((await redeployPaseo({ scripts: [missing, script] })).output).toBe("fallback");
     const result = await redeployPaseo({ scripts: [missing] });
     expect(result.ok).toBe(false);
     expect(result.output).toContain("not found or not executable");
