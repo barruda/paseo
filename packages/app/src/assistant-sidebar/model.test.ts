@@ -154,6 +154,23 @@ describe("resolveAssistantChat", () => {
     ).toEqual(remembered);
   });
 
+  it("leaves a remembered scoped Project Manager's chat for the global one", () => {
+    const agentsByServer = servers({
+      s1: {
+        global: { labels: CHAT },
+        tdwey: { labels: { ...CHAT, [PM_SCOPE_LABEL]: "tdwey" } },
+      },
+    });
+    expect(
+      resolveAssistantChat({
+        remembered: { serverId: "s1", agentId: "tdwey" },
+        agentsByServer,
+        preferredServerId: "s1",
+        hydratedServerIds: new Set(["s1"]),
+      }),
+    ).toEqual({ serverId: "s1", agentId: "global" });
+  });
+
   it("without a remembered chat, prefers the workspace's server", () => {
     const agentsByServer = servers({
       s1: { a: { labels: CHAT } },

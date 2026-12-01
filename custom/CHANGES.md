@@ -5457,6 +5457,11 @@ src/desk-docs/launch.test.ts)` (the update script runs the Docs ones). In
     (drops the repo's AGENTS.md). Codex 0.163 has no setting for `$CODEX_HOME/AGENTS.md`
     (checked with `codex exec -c ...` and the rollout file), so the global file is always read and
     `project` is a no-op for Codex. Claude Code's own Agent-tool subagents are not affected.
+  - Per-agent override (`CUSTOM(delegation-factory-override)`, `shared/override.ts` + test): an agent-create
+    env `PASEO_DELEGATION_OVERRIDE` (JSON, any subset of the settings; sent by the Factory board in
+    `power-workboard`) is merged over the host settings for that agent, in `agent.create` and in
+    `session_open` (replayed launch env); its Paseo subagents use the parent's effective settings.
+    Invalid JSON or values: the whole override is ignored with one warning.
   - Pairing: `agent.create` puts `PASEO_DELEGATION_ID` in the first launch's env,
     `agent.session_open` (reason create) ties it to the agent id, and `agent.created` appends a
     card ("Delegação ligada: implementação vai para Sonnet · medium, …") and a line to
@@ -11407,7 +11412,7 @@ scope)`) list, read and act only on its projects' tasks, packages, orchestrators
   on: a scoped chat's restarts that scope and opens as a plain agent). Core: `packages/app/src/assistant-sidebar/model.ts`
   (`isAssistantChatAgent` leaves out chats with `pwb/pm-scope`, so the app's Project Manager button,
   Desk, sidebar and the fallback to "any live chat" after the global chat is archived never land on
-  a scoped PM; `isProjectManagerChatAgent` is any PM chat) and `packages/app/src/panels/agent-tracks.tsx`
+  a scoped PM, even when a scoped chat is the remembered one; `isProjectManagerChatAgent` is any PM chat) and `packages/app/src/panels/agent-tracks.tsx`
   (the lean PM pill row uses `isProjectManagerChatAgent`).
 - **Re-apply:** Search `CUSTOM(scoped-pm)`. Keep `ASSISTANT_ROLE`, `CHAT_RULES` and
   `REPLY_PROTOCOL_RULE` equal to their pre-split text (the scoped variants only drop the Paseo-only

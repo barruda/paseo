@@ -66,8 +66,11 @@ export function resolveAssistantChat(input: {
     // The session has not loaded this server yet: keep the remembered chat.
     if (!agents) return remembered;
     const agent = agents.get(remembered.agentId);
-    if (agent && !agent.archivedAt) return remembered;
-    if (agent) {
+    // CUSTOM(scoped-pm): a scoped PM's chat remembered before it had its label check (an older
+    // build sent it here) is never the Desk's chat: go on to the global one.
+    const scoped = !!agent && isProjectManagerChatAgent(agent) && !isAssistantChatAgent(agent);
+    if (agent && !agent.archivedAt && !scoped) return remembered;
+    if (agent && !scoped) {
       const successor = findAgentSuccessor(agents, remembered.agentId);
       if (successor) return { serverId: remembered.serverId, agentId: successor.agentId };
     }
