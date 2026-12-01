@@ -1087,6 +1087,7 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
           // ticket in the board's side panel, which only the board tab renders.
           <PipelinesView
             board={board}
+            projectIcons={projectIcons}
             theme={props.theme}
             compact={props.layout.compact}
             onError={(error) => toast.error(mutationErrorText(error, t))}

@@ -109,6 +109,9 @@ import {
   useProjectPipelineWrites,
 } from "./factory-view";
 import { usePipelineStrings, type PipelineStrings } from "./pipeline-strings";
+import { ProjectIcon } from "./ProjectIcon";
+import { projectAccentColor, projectLetterFill } from "./colors";
+import { projectIconFor, type ProjectIcons } from "./project-icons";
 import {
   autonomyOfChoice,
   autonomyChoiceOptions,
@@ -135,12 +138,15 @@ const QUERY_KEY = FACTORY_VIEW_KEY;
 
 export function PipelinesView({
   board,
+  projectIcons,
   theme,
   compact,
   onError,
   onOpenCard,
 }: {
   board: Board;
+  /** The project images the board draws, for the project chips. */
+  projectIcons: ProjectIcons;
   theme: Theme;
   compact: boolean;
   onError(error: unknown): void;
@@ -337,18 +343,34 @@ export function PipelinesView({
               }}
               style={[
                 styles.chip,
+                styles.projectChip,
                 { borderColor: on ? theme.colors.accent : theme.colors.border },
                 on && { backgroundColor: theme.colors.surface1 },
               ]}
             >
+              <ProjectIcon
+                name={project.name}
+                color={projectAccentColor(project.accent, project.id, theme)}
+                fillColor={projectLetterFill(
+                  project.letterFill,
+                  project.accent,
+                  project.id,
+                )}
+                size={14}
+                icon={projectIconFor(projectIcons, project.id)}
+              />
               <Text
-                style={{
-                  color: on
-                    ? theme.colors.foreground
-                    : theme.colors.foregroundMuted,
-                }}
+                numberOfLines={1}
+                style={[
+                  styles.small,
+                  {
+                    color: on
+                      ? theme.colors.foreground
+                      : theme.colors.foregroundMuted,
+                  },
+                ]}
               >
-                {`${project.name} · ${pipelineForProject(view, project.id)}`}
+                {project.name}
               </Text>
             </Pressable>
           );
@@ -363,6 +385,7 @@ export function PipelinesView({
             }}
             style={[
               styles.chip,
+              styles.projectChip,
               {
                 borderColor: showFactory
                   ? theme.colors.accent
@@ -371,7 +394,7 @@ export function PipelinesView({
               showFactory && { backgroundColor: theme.colors.surface1 },
             ]}
           >
-            <Text style={{ color: theme.colors.foreground }}>
+            <Text style={[styles.small, { color: theme.colors.foreground }]}>
               {s.defaultsAndPresets}
             </Text>
           </Pressable>
@@ -2348,6 +2371,13 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 6,
+  },
+  projectChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
   wide: { flex: 1, flexDirection: "row" },
   graphColumn: { flex: 1 },
