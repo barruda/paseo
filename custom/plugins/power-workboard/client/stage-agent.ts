@@ -81,9 +81,9 @@ export type InheritedAgent = {
 
 /**
  * The delegation plugin's defaults (`DEFAULT_DELEGATION` in packages/protocol/src/delegation.ts),
- * shown for a value no factory level sets and while the view carries no `hostDelegation`: a plugin
- * client cannot call another plugin's `settings.delegation.read`, so the real values would have to
- * come from the server (the view's `hostDelegation`, null today).
+ * shown for a value neither the factory nor the view's `hostDelegation` sets. The server fills
+ * `hostDelegation` from the delegation plugin's settings file (server/factory/host-delegation.ts);
+ * it is null when that file is missing or unreadable.
  */
 export const HOST_DELEGATION_DEFAULTS: Required<FactoryDelegation> = {
   enabled: false,

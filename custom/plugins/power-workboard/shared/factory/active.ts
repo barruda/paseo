@@ -69,7 +69,7 @@ export function factoryPipelinesView(applied: AppliedFactory): {
   defaultDelegation: FactoryDelegation;
   presets: Record<string, PresetView>;
   defaults: AgentOwn;
-  /** The host delegation plugin's settings; null: a plugin cannot read another's settings. */
+  /** The host delegation plugin's settings; index.server.ts fills them from its settings file. */
   hostDelegation: FactoryDelegation | null;
 } {
   const projects: Record<string, string> = {};
@@ -116,9 +116,7 @@ export function factoryPipelinesView(applied: AppliedFactory): {
       ]),
     ),
     defaults: applied.defaultsOwn,
-    // The delegation plugin's settings live in that plugin; the host gives a plugin no read of
-    // them (registerSettings is for its own). The client reads them through settings.delegation.read.
-    hostDelegation: null,
+    hostDelegation: null, // filled by index.server.ts (server/factory/host-delegation.ts)
   };
 }
 

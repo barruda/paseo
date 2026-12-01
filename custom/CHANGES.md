@@ -11448,16 +11448,16 @@ scope)`) list, read and act only on its projects' tasks, packages, orchestrators
   it comes from. With no stage selected (or the toolbar's "Defaults & presets") the panel edits
   `defaults.worker` and the presets: create, edit, delete, and "Apply to…" stages, workers and
   defaults in one commit. The Orchestrators tab's worker form gets the Preset picker and Code
-  delegation in active mode. "(host)" labels show the protocol defaults, since a plugin cannot
-  read the delegation plugin's settings. Presets
+  delegation in active mode. "(host)" labels show the host's real delegation settings. Presets
   (`presets/<id>.yaml`: name, description, model, thinking, delegation) are named bundles a worker,
   `defaults.worker` or a stage takes with `preset: <id>` (not on `pm` stages; an unknown id is a
   `reference` issue). The compiler flattens each level (own over preset) before the chain, so
   hashes and agent starts see effective values only and the preset id is never hashed. New RPCs
   `workboard.factory.agent-settings.save`, `presets.save`, `presets.delete` and `presets.apply`
   (active mode, one `ui:` commit each); `pipelines.get` also returns `presets` (with `usedBy`),
-  `defaults`, each worker's `own` values and `hostDelegation` (null: a plugin cannot read another
-  plugin's settings).
+  `defaults`, each worker's `own` values and `hostDelegation` (read from the delegation plugin's
+  settings file `$PASEO_HOME/plugin-settings/delegation/delegation.json`, since a plugin cannot
+  read another plugin's settings through the API; null when unreadable).
 - **Files:** `custom/plugins/power-workboard/`: new `shared/factory/presets.ts`,
   `shared/factory/delegation.ts` (local mirror of
   `packages/protocol/src/delegation.ts`, the env var name), `shared/factory/resolve.ts`,

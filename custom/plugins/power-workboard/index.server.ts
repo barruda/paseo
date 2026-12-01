@@ -94,6 +94,7 @@ import {
   factoryStoreView,
   FactoryShadow,
 } from "./server/factory/shadow";
+import { readHostDelegation } from "./server/factory/host-delegation"; // CUSTOM(factory)
 import { factoryPipelinesView } from "./shared/factory/active";
 import { defaultProfilesDirectory } from "./server/profiles";
 import { ImageStore, defaultImageDirectory } from "./server/images";
@@ -338,10 +339,13 @@ export default function contribute(server: PluginServerContext) {
   // CUSTOM(factory): the Pipelines tab; in active mode it edits the factory's pipelines. Off mode
   // shows the legacy `reviews` map as the projects' pipelines (COMPAT(factory-pipelines): added in
   // ticket 13 (2026-11-22), remove after 2027-02-20 once the factory cutover is done).
-  const pipelinesView = () => {
+  const pipelinesView = async () => {
     const applied = factory.applied();
     return applied
-      ? factoryPipelinesView(applied)
+      ? {
+          ...factoryPipelinesView(applied),
+          hostDelegation: await readHostDelegation(),
+        }
       : builtinPipelinesView(ready().assistantSettings().settings.reviews);
   };
   server.handle(factoryPipelinesRpc, pipelinesView);
