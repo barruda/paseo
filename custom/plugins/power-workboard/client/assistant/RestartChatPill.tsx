@@ -1,7 +1,7 @@
 // CUSTOM(assistant-restart-pill): a "Restart chat" pill in the composer row of the Projects
 // Assistant chat agent only. It confirms, then asks the server for a fresh chat that archives the
 // old one, and opens the new agent when the host gives the popover a way to navigate.
-import { useState } from "react";
+import { useState, type ComponentType } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   useRpc,
@@ -36,8 +36,35 @@ const strings = {
   },
 } satisfies Record<Language, Record<string, string>>;
 
-function RestartChatContent(props: PluginButtonContentProps) {
-  const { theme, close } = props;
+/** CUSTOM(scoped-pm): the label `PM_SCOPE_LABEL` (server/assistant/scopes.ts) puts on a scoped PM's chat. */
+const PM_SCOPE_LABEL = "pwb/pm-scope";
+
+/**
+ * CUSTOM(scoped-pm): the popover restarts the chat it sits on: the global Project Manager's, or a
+ * scoped PM's (embedded in the pipeline), which opens as a plain agent, never in the Desk.
+ */
+const contentByScope = new Map<
+  string,
+  ComponentType<PluginButtonContentProps>
+>();
+function restartChatContent(scope: string | null) {
+  const key = scope ?? "";
+  let content = contentByScope.get(key);
+  if (!content) {
+    content = function ScopedRestartChatContent(
+      props: PluginButtonContentProps,
+    ) {
+      return <RestartChatContent {...props} scope={scope} />;
+    };
+    contentByScope.set(key, content);
+  }
+  return content;
+}
+
+function RestartChatContent(
+  props: PluginButtonContentProps & { scope: string | null },
+) {
+  const { theme, close, scope } = props;
   const s = strings[usePaseoLanguage()];
   const call = useRpc(assistantChatOpenRpc);
   const [busy, setBusy] = useState(false);
@@ -47,14 +74,19 @@ function RestartChatContent(props: PluginButtonContentProps) {
     setBusy(true);
     setError(null);
     try {
-      const { agentId } = await call({ fresh: true, archivePrevious: true });
+      const { agentId } = await call({
+        fresh: true,
+        archivePrevious: true,
+        ...(scope ? { scope } : {}), // CUSTOM(scoped-pm)
+      });
       // Paseo passes button content the same navigation surfaces get (CUSTOM(assistant-restart-pill)
       // in the app); an older app has none, and the new chat is then reachable from the Desk chip.
       // The plugin's pinned @getpaseo/plugin types predate that field, hence the cast.
       // CUSTOM(assistant-desk): the new chat shows in the Project Manager Desk.
       const { navigation } = props as typeof props &
         Pick<PluginSurfaceProps, "navigation">;
-      if (navigation) openAssistantChat(navigation, agentId);
+      if (navigation && scope) navigation.openAgent({ agentId });
+      else if (navigation) openAssistantChat(navigation, agentId);
       close();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -151,7 +183,10 @@ export function contributeRestartChatPill(client: PluginClientContext) {
           title,
           label: title,
           icon: "RotateCcw",
-          behavior: { kind: "popover", Content: RestartChatContent },
+          behavior: {
+            kind: "popover",
+            Content: restartChatContent(agent.labels[PM_SCOPE_LABEL] || null),
+          },
         },
       }),
     );

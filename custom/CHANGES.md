@@ -11403,14 +11403,22 @@ scope)`) list, read and act only on its projects' tasks, packages, orchestrators
   `shared/model.ts` and `shared/rpc.ts` (`runScope`). Client: new `client/scope.ts`, `client/scope-strings.ts`,
   `tests/scoped-pm-client.test.ts`; changed `client/WorkboardScreen.tsx`, `client/Orchestrators.tsx`
   (`WorkboardTabs` `scoped`), `client/assistant/pm-board/PmBoardScreen.tsx` and
-  `pm-cards-query.ts`. Nothing under `packages/`.
+  `pm-cards-query.ts`, `client/assistant/RestartChatPill.tsx` (the pill restarts the chat it sits
+  on: a scoped chat's restarts that scope and opens as a plain agent). Core: `packages/app/src/assistant-sidebar/model.ts`
+  (`isAssistantChatAgent` leaves out chats with `pwb/pm-scope`, so the app's Project Manager button,
+  Desk, sidebar and the fallback to "any live chat" after the global chat is archived never land on
+  a scoped PM; `isProjectManagerChatAgent` is any PM chat) and `packages/app/src/panels/agent-tracks.tsx`
+  (the lean PM pill row uses `isProjectManagerChatAgent`).
 - **Re-apply:** Search `CUSTOM(scoped-pm)`. Keep `ASSISTANT_ROLE`, `CHAT_RULES` and
   `REPLY_PROTOCOL_RULE` equal to their pre-split text (the scoped variants only drop the Paseo-only
   paragraph, `board_set_default_action`, `board_reload_plugin`, `board_ack` and the daemon restart
   rule). `needsYouEntries` and `requeueUntold` must skip tasks a scoped PM owns, and
-  `checkPmBreaker` only global cards.
+  `checkPmBreaker` only global cards. In the app, only the global chat (no `pwb/pm-scope`) is the
+  Desk's chat; scoped PMs live embedded in the pipeline.
 - **Verify:** `cd custom/plugins/power-workboard && npx tsc --noEmit && npx vitest run --bail=1`.
   By hand: add `pms/dreammmo.yaml`, call `workboard.assistant.scopes.list`, open the chat with
   `workboard.assistant.chat.open {scope: "dreammmo"}` and check it is hidden from the sidebar. Open
   `/h/<sid>/plugin/power-workboard/surface/power-workboard?embed=1&scope=dreammmo&tab=board`: only
-  DreamMMO's tasks, two tabs, its name in the header.
+  DreamMMO's tasks, two tabs, its name in the header. With the global chat archived and a scoped
+  chat live, the sidebar's Project Manager opens a new global chat, never the scoped one
+  (`packages/app/src/assistant-sidebar/model.test.ts`).

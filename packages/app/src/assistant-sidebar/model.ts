@@ -19,8 +19,21 @@ export interface AssistantAgentFacts {
   createdAt?: Date | null;
 }
 
-export function isAssistantChatAgent(agent: AssistantAgentFacts | undefined | null): boolean {
+/**
+ * CUSTOM(scoped-pm): the label the plugin's `PM_SCOPE_LABEL` puts on a scoped Project Manager's chat
+ * (one per game project, from the factory's pms/). Those chats live embedded in the pipeline, not
+ * in this app's Project Manager Desk or sidebar.
+ */
+export const PM_SCOPE_LABEL = "pwb/pm-scope";
+
+/** Any Project Manager chat, the global one or a scoped one. */
+export function isProjectManagerChatAgent(agent: AssistantAgentFacts | undefined | null): boolean {
   return agent?.labels?.[ASSISTANT_CHAT_LABEL] === "true";
+}
+
+/** The global Project Manager chat, the one this app's Desk and sidebar show. */
+export function isAssistantChatAgent(agent: AssistantAgentFacts | undefined | null): boolean {
+  return isProjectManagerChatAgent(agent) && !agent?.labels?.[PM_SCOPE_LABEL]; // CUSTOM(scoped-pm)
 }
 
 /**

@@ -7,6 +7,7 @@ import {
   isAssistantChatAgent,
   isLiveAssistantChatAgent,
   needsNewAssistantChat,
+  PM_SCOPE_LABEL,
   newerAssistantChat,
   planAssistantDeskRefresh,
   planAssistantSidebarOpen,
@@ -36,6 +37,10 @@ describe("isAssistantChatAgent", () => {
     expect(isAssistantChatAgent({ labels: { [ASSISTANT_CHAT_LABEL]: "false" } })).toBe(false);
     expect(isAssistantChatAgent({ labels: {} })).toBe(false);
     expect(isAssistantChatAgent(undefined)).toBe(false);
+  });
+
+  it("leaves out a scoped Project Manager's chat", () => {
+    expect(isAssistantChatAgent({ labels: { ...CHAT, [PM_SCOPE_LABEL]: "tdwey" } })).toBe(false);
   });
 });
 
@@ -129,6 +134,24 @@ describe("resolveAssistantChat", () => {
       preferredServerId: "s1",
     });
     expect(chat).toEqual({ serverId: "s2", agentId: "fresh" });
+  });
+
+  it("never falls back to a scoped Project Manager's chat", () => {
+    const agentsByServer = servers({
+      s1: {
+        global: { labels: CHAT, archivedAt: ARCHIVED },
+        tdwey: { labels: { ...CHAT, [PM_SCOPE_LABEL]: "tdwey" } },
+      },
+    });
+    const remembered = { serverId: "s1", agentId: "global" };
+    expect(
+      resolveAssistantChat({
+        remembered,
+        agentsByServer,
+        preferredServerId: "s1",
+        hydratedServerIds: new Set(["s1"]),
+      }),
+    ).toEqual(remembered);
   });
 
   it("without a remembered chat, prefers the workspace's server", () => {

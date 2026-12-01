@@ -45,7 +45,7 @@ import { chatOptionEnabled, defaultAboveOrder, orderChatOptions } from "@/compos
 // CUSTOM(assistant-restart-pill), CUSTOM(pm-composer-pills): the right-aligned group, and the
 // Project Manager chat's leaner row.
 import { layoutAboveRow } from "@/composer/project-manager-pills";
-import { isAssistantChatAgent } from "@/assistant-sidebar/model";
+import { isProjectManagerChatAgent } from "@/assistant-sidebar/model";
 
 /**
  * The pane's ambient context — workspace changes, subagents, and tasks — as a row of pills above
@@ -92,7 +92,9 @@ export const AgentTracks = memo(function AgentTracks({
   // CUSTOM(pm-composer-pills): the Project Manager chat drops commit, rename and the disk warning.
   const isProjectManager = useSessionStore((state) => {
     const session = state.sessions[serverId];
-    return isAssistantChatAgent(session?.agents.get(agentId) ?? session?.agentDetails.get(agentId));
+    return isProjectManagerChatAgent(
+      session?.agents.get(agentId) ?? session?.agentDetails.get(agentId),
+    );
   });
   const backgroundWorkCount = useSessionStore((state) => {
     const session = state.sessions[serverId];
