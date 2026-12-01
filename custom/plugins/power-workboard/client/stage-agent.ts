@@ -106,3 +106,22 @@ export function withDelegationField(
   else next[key] = value;
   return Object.keys(next).length ? (next as FactoryDelegation) : undefined;
 }
+
+/** The values the collapsed Delegation header shows, in order: on/off, model, effort, when. Empty
+ * when nothing is set anywhere (the host's settings decide). */
+export function delegationSummary(
+  effective: FactoryDelegation,
+  words: { on: string; off: string },
+): string[] {
+  const parts: string[] = [];
+  if (effective.enabled !== undefined) {
+    const word = effective.enabled ? words.on : words.off;
+    parts.push(word.charAt(0).toUpperCase() + word.slice(1));
+  }
+  if (effective.implementerModel) parts.push(effective.implementerModel);
+  if (effective.implementerEffort) parts.push(effective.implementerEffort);
+  if (effective.when) parts.push(effective.when);
+  if (!parts.length && Object.keys(effective).length)
+    parts.push(String(Object.keys(effective).length));
+  return parts;
+}

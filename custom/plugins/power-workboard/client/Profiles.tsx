@@ -52,6 +52,14 @@ import {
   fullAccessModeOf,
   isFeaturePermissionProvider,
 } from "../shared/permission"; // CUSTOM(unattended-automation)
+import {
+  CompactInput,
+  CompactSelect,
+  Field,
+  FieldGrid,
+  GridItem,
+  Pill,
+} from "./compact-fields";
 import { profileStrings, type ProfileStrings } from "./profiles-strings";
 import { strings } from "./strings"; // CUSTOM(factory)
 import {
@@ -777,26 +785,21 @@ export function StageAgentFields({
       : undefined;
   if (catalog.isError || models.isError)
     return (
-      <SettingsCard>
-        <SettingsRow label={s.freeProvider}>
-          <TextInput
-            accessibilityLabel={s.freeProvider}
-            value={model ?? ""}
-            onChangeText={(text) =>
-              onChange({ model: text.trim() || undefined, thinking })
-            }
-            placeholder={inheritedModel ?? "claude/claude-opus-5-5"}
-            placeholderTextColor={theme.colors.foregroundMuted}
-            style={[
-              styles.input,
-              {
-                color: theme.colors.foreground,
-                borderColor: theme.colors.border,
-              },
-            ]}
-          />
-        </SettingsRow>
-      </SettingsCard>
+      <FieldGrid>
+        <GridItem>
+          <Field label={s.freeProvider} theme={theme}>
+            <CompactInput
+              theme={theme}
+              accessibilityLabel={s.freeProvider}
+              value={model ?? ""}
+              onChangeText={(text) =>
+                onChange({ model: text.trim() || undefined, thinking })
+              }
+              placeholder={inheritedModel ?? "claude/claude-opus-5-5"}
+            />
+          </Field>
+        </GridItem>
+      </FieldGrid>
     );
   if (!catalog.isSuccess)
     return (
@@ -823,95 +826,91 @@ export function StageAgentFields({
   };
   const modelLabel = chosen?.label ?? (modelId || s.providerDefault);
   return (
-    <SettingsCard>
-      <SettingsSelect<string>
-        label={s.provider}
-        value={model ? provider : INHERIT}
-        options={withCurrent(
-          [
-            { value: INHERIT, label: inheritLabel(inheritedModel ?? null) },
-            ...(catalog.data ?? []).map((entry) => ({
-              value: entry.provider,
-              label: entry.provider,
-            })),
-          ],
-          model ? provider : "",
-        )}
-        onValueChange={(next) => void pickProvider(next)}
-      />
-      <SettingsRow label={s.model}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`${s.model}: ${modelLabel}`}
-          disabled={!modelChoices.length}
-          onPress={() => setPickerOpen(true)}
-          style={({ pressed }) => [
-            styles.modelButton,
-            {
-              borderColor: theme.colors.border,
-              backgroundColor: theme.colors.surface1,
-              opacity: !modelChoices.length ? 0.5 : pressed ? 0.8 : 1,
-            },
-          ]}
-        >
-          <Text
-            numberOfLines={1}
-            style={[styles.modelButtonText, { color: theme.colors.foreground }]}
-          >
-            {modelLabel}
-          </Text>
-          <Icon
-            name="ChevronDown"
-            size={16}
-            color={theme.colors.foregroundMuted}
+    <FieldGrid>
+      <GridItem>
+        <Field label={s.provider} theme={theme}>
+          <CompactSelect<string>
+            label={s.provider}
+            theme={theme}
+            value={model ? provider : INHERIT}
+            options={withCurrent(
+              [
+                { value: INHERIT, label: inheritLabel(inheritedModel ?? null) },
+                ...(catalog.data ?? []).map((entry) => ({
+                  value: entry.provider,
+                  label: entry.provider,
+                })),
+              ],
+              model ? provider : "",
+            )}
+            onValueChange={(next) => void pickProvider(next)}
           />
-        </Pressable>
-      </SettingsRow>
-      {pickerOpen && (
-        <ModelPickerModal
-          models={modelChoices}
-          opencode={opencode}
-          selectedId={modelId}
-          onPick={(next) =>
-            onChange({
-              model: `${provider}/${next.id}`,
-              thinking: keepThinking(next),
-            })
-          }
-          onClose={() => setPickerOpen(false)}
-          theme={theme}
-          s={s}
-        />
-      )}
-      <SettingsSelect<string>
-        label={s.thinking}
-        value={
-          thinking === undefined
-            ? INHERIT
-            : thinking === null
-              ? DEFAULT
-              : thinking
-        }
-        options={withCurrent(
-          [
-            { value: INHERIT, label: inheritLabel(inheritedThinking ?? null) },
-            { value: DEFAULT, label: s.providerDefault },
-            ...thinkingOptions.map((option) => ({
-              value: option.id,
-              label: option.label,
-            })),
-          ],
-          thinking ?? "",
+        </Field>
+      </GridItem>
+      <GridItem>
+        <Field label={s.model} theme={theme}>
+          <Pill
+            theme={theme}
+            label={modelLabel}
+            accessibilityLabel={`${s.model}: ${modelLabel}`}
+            disabled={!modelChoices.length}
+            onPress={() => setPickerOpen(true)}
+          />
+        </Field>
+        {pickerOpen && (
+          <ModelPickerModal
+            models={modelChoices}
+            opencode={opencode}
+            selectedId={modelId}
+            onPick={(next) =>
+              onChange({
+                model: `${provider}/${next.id}`,
+                thinking: keepThinking(next),
+              })
+            }
+            onClose={() => setPickerOpen(false)}
+            theme={theme}
+            s={s}
+          />
         )}
-        onValueChange={(next) =>
-          onChange({
-            model,
-            thinking:
-              next === INHERIT ? undefined : next === DEFAULT ? null : next,
-          })
-        }
-      />
-    </SettingsCard>
+      </GridItem>
+      <GridItem>
+        <Field label={s.thinking} theme={theme}>
+          <CompactSelect<string>
+            label={s.thinking}
+            theme={theme}
+            value={
+              thinking === undefined
+                ? INHERIT
+                : thinking === null
+                  ? DEFAULT
+                  : thinking
+            }
+            options={withCurrent(
+              [
+                {
+                  value: INHERIT,
+                  label: inheritLabel(inheritedThinking ?? null),
+                },
+                { value: DEFAULT, label: s.providerDefault },
+                ...thinkingOptions.map((option) => ({
+                  value: option.id,
+                  label: option.label,
+                })),
+              ],
+              thinking ?? "",
+            )}
+            onValueChange={(next) =>
+              onChange({
+                model,
+                thinking:
+                  next === INHERIT ? undefined : next === DEFAULT ? null : next,
+              })
+            }
+          />
+        </Field>
+      </GridItem>
+    </FieldGrid>
   );
 }
 

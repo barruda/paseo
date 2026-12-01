@@ -106,6 +106,7 @@ export interface PipelineStrings {
     string
   >;
   pmStageAgent: string;
+  resizePanel: string;
 }
 
 const en: PipelineStrings = {
@@ -219,6 +220,7 @@ const en: PipelineStrings = {
   },
   pmStageAgent:
     "A pm stage runs in the PM chat: set its agent in pm/worker.md.",
+  resizePanel: "Resize the panel",
 };
 
 const pt: PipelineStrings = {
@@ -332,6 +334,7 @@ const pt: PipelineStrings = {
   },
   pmStageAgent:
     "Uma etapa pm roda no chat do PM: configure o agente em pm/worker.md.",
+  resizePanel: "Redimensionar o painel",
 };
 
 const zh: PipelineStrings = {
@@ -444,6 +447,7 @@ const zh: PipelineStrings = {
     subagentCacheTtl: "子代理缓存 TTL",
   },
   pmStageAgent: "pm 阶段在 PM 聊天中运行：请在 pm/worker.md 中设置其代理。",
+  resizePanel: "调整面板宽度",
 };
 
 export function pipelineStrings(locale: PageLocale): PipelineStrings {

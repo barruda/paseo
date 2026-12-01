@@ -14,12 +14,7 @@ import {
 } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { TextInput } from "@getpaseo/plugin/client/react-native";
-import {
-  SettingsCard,
-  SettingsSelect,
-  SettingsSwitch,
-} from "@getpaseo/plugin/client/ui";
+import { SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import {
   DEFAULT_MAX_VISITS,
   isBuiltinStage,
@@ -69,12 +64,32 @@ import {
   type GraphNode,
 } from "./pipeline-layout";
 import type { FactoryDelegation } from "../shared/factory/delegation";
+import {
+  CompactButton,
+  CompactInput,
+  CompactSelect,
+  Field,
+  FieldGrid,
+  GridItem,
+  PanelWidthContext,
+  RemoveButton,
+  Section,
+  SwitchRow,
+} from "./compact-fields";
+import {
+  clampPanelWidth,
+  loadPanelWidth,
+  PANEL_DEFAULT_WIDTH,
+  savePanelWidth,
+} from "./panel-width";
+import { dragCursor } from "./web";
 import { StageAgentFields } from "./Profiles";
 import { profileStrings } from "./profiles-strings";
 import { usePaseoLanguage } from "./paseo-language";
 import {
   DELEGATION_FIELDS,
   delegationApplies,
+  delegationSummary,
   inheritedDelegation,
   stageWorkerAgent,
   withDelegationField,
@@ -101,7 +116,6 @@ type Edit = (draft: PipelineDraft) => PipelineDraft;
 type Preset = Exclude<AutonomyChoice, typeof INHERIT_AUTONOMY>;
 
 const ARROW = 6;
-const PANEL_WIDTH = 300;
 const HANDLE = 14;
 const DRAG_SLOP = 4;
 const ISSUES_SHOWN = 5;
@@ -450,8 +464,39 @@ function WideLayout({
   scrollEnabled: boolean;
   editor?: EditorProps;
 }) {
+  const [layoutWidth, setLayoutWidth] = useState(0);
+  const [stored, setStored] = useState(loadPanelWidth);
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const startWidth = useRef(stored);
+  const lastClick = useRef(0);
+  const panelWidth = clampPanelWidth(dragWidth ?? stored, layoutWidth);
+  const divider = useDrag({
+    start: () => {
+      startWidth.current = panelWidth;
+    },
+    move: (dx) =>
+      setDragWidth(clampPanelWidth(startWidth.current - dx, layoutWidth)),
+    end: (dx) => {
+      const clicked = Math.abs(dx) < 3;
+      const now = Date.now();
+      const reset = clicked && now - lastClick.current < 350;
+      lastClick.current = clicked ? now : 0;
+      const next = reset
+        ? PANEL_DEFAULT_WIDTH
+        : clampPanelWidth(startWidth.current - dx, layoutWidth);
+      setDragWidth(null);
+      setStored(next);
+      savePanelWidth(next);
+    },
+    cancel: () => setDragWidth(null),
+  });
+  const lit = hovered || dragWidth !== null;
   return (
-    <View style={styles.wide}>
+    <View
+      style={styles.wide}
+      onLayout={(event) => setLayoutWidth(event.nativeEvent.layout.width)}
+    >
       <View style={styles.graphColumn}>
         <View style={styles.headerPad}>{header}</View>
         <ScrollView scrollEnabled={scrollEnabled}>
@@ -471,54 +516,68 @@ function WideLayout({
         </ScrollView>
       </View>
       <View
-        style={[
-          styles.panel,
-          { borderLeftColor: theme.colors.border, width: PANEL_WIDTH },
-        ]}
+        {...divider.panHandlers}
+        accessibilityRole="adjustable"
+        accessibilityLabel={s.resizePanel}
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
+        style={[styles.divider, dragCursor(true)]}
       >
-        <ScrollView
-          contentContainerStyle={styles.panelContent}
-          scrollEnabled={scrollEnabled}
-        >
-          {editor ? (
-            <>
-              {editor.panel}
-              {selected ? (
-                <View style={styles.details}>
-                  <Text
-                    style={[
-                      styles.sectionTitle,
-                      { color: theme.colors.foreground },
-                    ]}
-                  >
-                    {s.tasks}
-                  </Text>
-                  <StageTasks
-                    tasks={overlay[selected]}
-                    theme={theme}
-                    s={s}
-                    onOpenCard={onOpenCard}
-                  />
-                </View>
-              ) : null}
-            </>
-          ) : selected ? (
-            <StageDetails
-              id={selected}
-              pipeline={pipeline}
-              projectId={projectId}
-              board={board}
-              theme={theme}
-              s={s}
-              tasks={overlay[selected]}
-              onOpenCard={onOpenCard}
-            />
-          ) : (
-            <Text style={{ color: theme.colors.foregroundMuted }}>
-              {s.selectStage}
-            </Text>
-          )}
-        </ScrollView>
+        <View
+          style={[
+            styles.dividerLine,
+            {
+              backgroundColor: lit ? theme.colors.accent : theme.colors.border,
+            },
+          ]}
+        />
+      </View>
+      <View style={[styles.panel, { width: panelWidth }]}>
+        <PanelWidthContext.Provider value={panelWidth}>
+          <ScrollView
+            contentContainerStyle={styles.panelContent}
+            scrollEnabled={scrollEnabled}
+          >
+            {editor ? (
+              <>
+                {editor.panel}
+                {selected ? (
+                  <View style={styles.details}>
+                    <Text
+                      style={[
+                        styles.sectionTitle,
+                        { color: theme.colors.foreground },
+                      ]}
+                    >
+                      {s.tasks}
+                    </Text>
+                    <StageTasks
+                      tasks={overlay[selected]}
+                      theme={theme}
+                      s={s}
+                      onOpenCard={onOpenCard}
+                    />
+                  </View>
+                ) : null}
+              </>
+            ) : selected ? (
+              <StageDetails
+                id={selected}
+                pipeline={pipeline}
+                projectId={projectId}
+                board={board}
+                theme={theme}
+                s={s}
+                tasks={overlay[selected]}
+                onOpenCard={onOpenCard}
+              />
+            ) : (
+              <Text style={{ color: theme.colors.foregroundMuted }}>
+                {s.selectStage}
+              </Text>
+            )}
+          </ScrollView>
+        </PanelWidthContext.Provider>
       </View>
     </View>
   );
@@ -1309,13 +1368,6 @@ const DEFAULT_PROCEDURE = "default";
 type Procedure = "default" | "prompt" | "file";
 type Mode = "none" | "one" | "many";
 
-function inputStyle(theme: Theme) {
-  return [
-    styles.input,
-    { color: theme.colors.foreground, borderColor: theme.colors.border },
-  ];
-}
-
 function StageEditor({
   id,
   draft,
@@ -1370,61 +1422,99 @@ function StageEditor({
     : null;
   const own = stageIssues(issues, id);
   return (
-    <View style={styles.details}>
-      <Text style={[styles.label, muted]}>{s.stageId}</Text>
-      <TextInput
-        accessibilityLabel={s.stageId}
-        value={idText}
-        onChangeText={setIdText}
-        onBlur={submitId}
-        onSubmitEditing={submitId}
-        autoCapitalize="none"
-        autoCorrect={false}
-        style={inputStyle(theme)}
-      />
+    <View style={styles.editor}>
+      <View style={styles.headerRow}>
+        <Field label={s.stageId} theme={theme} style={styles.idField}>
+          <CompactInput
+            theme={theme}
+            accessibilityLabel={s.stageId}
+            value={idText}
+            onChangeText={setIdText}
+            onBlur={submitId}
+            onSubmitEditing={submitId}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+        </Field>
+        {pipeline.start === id ? (
+          <Text
+            style={[
+              styles.tag,
+              styles.startTagInline,
+              { borderColor: theme.colors.border },
+              muted,
+            ]}
+          >
+            {s.start}
+          </Text>
+        ) : (
+          <CompactButton
+            label={s.setStart}
+            theme={theme}
+            onPress={() => apply((d) => setStart(d, id))}
+          />
+        )}
+        <Field label={s.maxVisits} theme={theme} style={styles.visitsField}>
+          <CompactInput
+            theme={theme}
+            accessibilityLabel={s.maxVisits}
+            value={stage.maxVisits === undefined ? "" : String(stage.maxVisits)}
+            placeholder={String(DEFAULT_MAX_VISITS)}
+            keyboardType="number-pad"
+            onChangeText={(value) => {
+              if (value.trim() === "") return patch({ maxVisits: undefined });
+              const number = parseInt(value, 10);
+              if (!Number.isNaN(number)) patch({ maxVisits: number });
+            }}
+          />
+        </Field>
+      </View>
       {idMessage ? (
         <Text style={[styles.small, { color: theme.colors.statusWarning }]}>
           {idMessage}
         </Text>
       ) : null}
-      {pipeline.start === id ? (
-        <Text
-          style={[
-            styles.tag,
-            styles.startTag,
-            { borderColor: theme.colors.border },
-            muted,
-          ]}
-        >
-          {s.start}
-        </Text>
-      ) : (
-        <ActionButton
-          label={s.setStart}
-          theme={theme}
-          onPress={() => apply((d) => setStart(d, id))}
-        />
-      )}
-      <SettingsCard>
-        <SettingsSelect<StageRole>
-          label={s.role}
-          value={stage.role}
-          options={STAGE_ROLES.map((role) => ({ value: role, label: role }))}
-          onValueChange={(role) => patch({ role })}
-        />
-        <WorkerSelect stage={stage} workers={workers} s={s} patch={patch} />
-        <SettingsSelect<"continue" | "fresh">
-          label={s.session}
-          value={stage.session === "fresh" ? "fresh" : "continue"}
-          options={[
-            { value: "continue", label: s.sessionContinue },
-            { value: "fresh", label: s.sessionFresh },
-          ]}
-          onValueChange={(session) =>
-            patch({ session: session === "fresh" ? "fresh" : undefined })
-          }
-        />
-      </SettingsCard>
+      <FieldGrid>
+        <GridItem>
+          <Field label={s.role} theme={theme}>
+            <CompactSelect<StageRole>
+              label={s.role}
+              theme={theme}
+              value={stage.role}
+              options={STAGE_ROLES.map((role) => ({
+                value: role,
+                label: role,
+              }))}
+              onValueChange={(role) => patch({ role })}
+            />
+          </Field>
+        </GridItem>
+        <GridItem>
+          <WorkerSelect
+            stage={stage}
+            workers={workers}
+            s={s}
+            theme={theme}
+            patch={patch}
+          />
+        </GridItem>
+        <GridItem>
+          <Field label={s.session} theme={theme}>
+            <CompactSelect<"continue" | "fresh">
+              label={s.session}
+              theme={theme}
+              value={stage.session === "fresh" ? "fresh" : "continue"}
+              options={[
+                { value: "continue", label: s.sessionContinue },
+                { value: "fresh", label: s.sessionFresh },
+              ]}
+              onValueChange={(session) =>
+                patch({ session: session === "fresh" ? "fresh" : undefined })
+              }
+            />
+          </Field>
+        </GridItem>
+      </FieldGrid>
       {stage.role === "pm" ? (
         <Text style={[styles.small, muted]}>{s.pmStageAgent}</Text>
       ) : (
@@ -1446,82 +1536,71 @@ function StageEditor({
         </>
       )}
       <ProcedureEditor stage={stage} theme={theme} s={s} patch={patch} />
-      <Text style={[styles.label, muted]}>{s.maxVisits}</Text>
-      <TextInput
-        accessibilityLabel={s.maxVisits}
-        value={stage.maxVisits === undefined ? "" : String(stage.maxVisits)}
-        placeholder={String(DEFAULT_MAX_VISITS)}
-        placeholderTextColor={theme.colors.foregroundMuted}
-        keyboardType="number-pad"
-        onChangeText={(value) => {
-          if (value.trim() === "") return patch({ maxVisits: undefined });
-          const number = parseInt(value, 10);
-          if (!Number.isNaN(number)) patch({ maxVisits: number });
-        }}
-        style={inputStyle(theme)}
-      />
-      <SettingsCard>
-        <SettingsSwitch
+      <Section title={s.gate} theme={theme}>
+        <SwitchRow
           label={s.gateOn}
           value={stage.gate !== undefined}
           onValueChange={(on) => apply((d) => setGate(d, id, on))}
-        />
-      </SettingsCard>
-      {stage.gate ? (
-        <GateEditor
-          gate={stage.gate}
-          targets={targets}
           theme={theme}
-          s={s}
-          onChange={(gate) => patch({ gate })}
         />
-      ) : (
-        <TransitionsEditor
-          stage={stage}
-          targets={targets}
-          theme={theme}
-          s={s}
-          patch={patch}
-        />
-      )}
-      <Text style={[styles.label, muted]}>{s.targets}</Text>
-      <View style={styles.chips}>
-        {current.map((target, index) => (
-          <View
-            key={`${target}:${index}`}
-            style={[
-              styles.chip,
-              styles.row,
-              { borderColor: theme.colors.border },
-            ]}
-          >
-            <Text style={text}>{target}</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${s.remove} ${target}`}
-              onPress={() => apply((d) => disconnectStages(d, id, target))}
+        {stage.gate ? (
+          <GateEditor
+            gate={stage.gate}
+            targets={targets}
+            theme={theme}
+            s={s}
+            onChange={(gate) => patch({ gate })}
+          />
+        ) : (
+          <TransitionsEditor
+            stage={stage}
+            targets={targets}
+            theme={theme}
+            s={s}
+            patch={patch}
+          />
+        )}
+      </Section>
+      <Section title={s.targets} theme={theme}>
+        <View style={styles.chips}>
+          {current.map((target, index) => (
+            <View
+              key={`${target}:${index}`}
+              style={[
+                styles.chip,
+                styles.row,
+                { borderColor: theme.colors.border },
+              ]}
             >
-              <Text style={muted}>×</Text>
-            </Pressable>
-          </View>
-        ))}
-      </View>
-      <SettingsCard>
-        <SettingsSelect<string>
-          label={s.connectTo}
-          value={NO_TARGET}
-          options={[
-            { value: NO_TARGET, label: "—" },
-            ...targets
-              .filter((target) => !current.includes(target))
-              .map((target) => ({ value: target, label: target })),
-          ]}
-          onValueChange={(target) =>
-            target !== NO_TARGET && apply((d) => connectStages(d, id, target))
-          }
-        />
-      </SettingsCard>
-      <ActionButton
+              <Text style={[styles.small, text]}>{target}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`${s.remove} ${target}`}
+                onPress={() => apply((d) => disconnectStages(d, id, target))}
+              >
+                <Text style={muted}>×</Text>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+        <Field label={s.connectTo} theme={theme}>
+          <CompactSelect<string>
+            label={s.connectTo}
+            theme={theme}
+            value={NO_TARGET}
+            options={[
+              { value: NO_TARGET, label: "—" },
+              ...targets
+                .filter((target) => !current.includes(target))
+                .map((target) => ({ value: target, label: target })),
+            ]}
+            onValueChange={(target) =>
+              target !== NO_TARGET && apply((d) => connectStages(d, id, target))
+            }
+          />
+        </Field>
+      </Section>
+      <CompactButton
         label={confirming ? s.confirmDelete : s.deleteStage}
         theme={theme}
         danger
@@ -1549,26 +1628,31 @@ function WorkerSelect({
   stage,
   workers,
   s,
+  theme,
   patch,
 }: {
   stage: PipelineStage;
   workers: Record<string, string>;
   s: PipelineStrings;
+  theme: Theme;
   patch: Patch;
 }) {
   const pinned = stage.worker;
   const entries = Object.entries(workers);
   if (pinned && !(pinned in workers)) entries.push([pinned, pinned]);
   return (
-    <SettingsSelect<string>
-      label={s.worker}
-      value={pinned ?? ""}
-      options={[
-        { value: "", label: s.workerAuto },
-        ...entries.map(([value, label]) => ({ value, label })),
-      ]}
-      onValueChange={(worker) => patch({ worker: worker || undefined })}
-    />
+    <Field label={s.worker} theme={theme}>
+      <CompactSelect<string>
+        label={s.worker}
+        theme={theme}
+        value={pinned ?? ""}
+        options={[
+          { value: "", label: s.workerAuto },
+          ...entries.map(([value, label]) => ({ value, label })),
+        ]}
+        onValueChange={(worker) => patch({ worker: worker || undefined })}
+      />
+    </Field>
   );
 }
 
@@ -1598,10 +1682,7 @@ function StageAgentEditor({
   const worker = stageWorkerAgent(agents, stage);
   const text = profileStrings(usePaseoLanguage());
   return (
-    <>
-      <Text style={[styles.label, { color: theme.colors.foregroundMuted }]}>
-        {s.agent}
-      </Text>
+    <Section title={s.agent} theme={theme}>
       <StageAgentFields
         model={stage.model}
         thinking={stage.thinking}
@@ -1612,7 +1693,7 @@ function StageAgentEditor({
         theme={theme}
         s={text}
       />
-    </>
+    </Section>
   );
 }
 
@@ -1642,7 +1723,6 @@ function DelegationEditor({
   const [open, setOpen] = useState(false);
   const worker = stageWorkerAgent(agents, stage);
   const muted = { color: theme.colors.foregroundMuted };
-  const count = Object.keys(stage.delegation ?? {}).length;
   const set = (
     key: keyof FactoryDelegation,
     value: FactoryDelegation[keyof FactoryDelegation],
@@ -1662,17 +1742,33 @@ function DelegationEditor({
       );
   };
   const model = stage.model ?? worker?.model;
+  const summary = delegationSummary(
+    {
+      ...agents.defaultDelegation,
+      ...worker?.delegation,
+      ...stage.delegation,
+    },
+    s,
+  );
   return (
-    <>
+    <View style={styles.delegation}>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={s.delegation}
         accessibilityState={{ expanded: open }}
         onPress={() => setOpen(!open)}
-        style={styles.row}
+        style={styles.delegationHeader}
       >
-        <Text style={[styles.label, muted]}>
-          {`${open ? "▾" : "▸"} ${s.delegation}${count ? ` (${count})` : ""}`}
+        <Text
+          style={[
+            styles.sectionTitleInline,
+            { color: theme.colors.foreground },
+          ]}
+        >
+          {`${open ? "▾" : "▸"} ${s.delegation}`}
+        </Text>
+        <Text numberOfLines={1} style={[styles.small, styles.summary, muted]}>
+          {summary.length ? summary.join(" · ") : s.inheritHost}
         </Text>
       </Pressable>
       {open ? (
@@ -1682,27 +1778,29 @@ function DelegationEditor({
               {s.delegationNotApplied}
             </Text>
           )}
-          <SettingsCard>
+          <FieldGrid>
             {DELEGATION_FIELDS.map((field) => {
               const label = s.delegationFields[field.key];
               const value = stage.delegation?.[field.key];
               if (field.kind === "text")
                 return (
-                  <View key={field.key}>
-                    <Text style={[styles.label, muted]}>{label}</Text>
-                    <TextInput
-                      accessibilityLabel={label}
-                      value={typeof value === "string" ? value : ""}
-                      onChangeText={(next) => set(field.key, next || undefined)}
-                      placeholder={inheritLabel(field.key)}
-                      placeholderTextColor={theme.colors.foregroundMuted}
-                      maxLength={field.max}
-                      multiline={field.max > 1000}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      style={inputStyle(theme)}
-                    />
-                  </View>
+                  <GridItem key={field.key} span={field.max > 1000}>
+                    <Field label={label} theme={theme}>
+                      <CompactInput
+                        theme={theme}
+                        accessibilityLabel={label}
+                        value={typeof value === "string" ? value : ""}
+                        onChangeText={(next) =>
+                          set(field.key, next || undefined)
+                        }
+                        placeholder={inheritLabel(field.key)}
+                        maxLength={field.max}
+                        grow={field.max > 1000}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                      />
+                    </Field>
+                  </GridItem>
                 );
               const options =
                 field.kind === "boolean"
@@ -1715,36 +1813,40 @@ function DelegationEditor({
                       label: option,
                     }));
               return (
-                <SettingsSelect<string>
-                  key={field.key}
-                  label={label}
-                  value={
-                    value === undefined ? INHERIT_DELEGATION : String(value)
-                  }
-                  options={[
-                    {
-                      value: INHERIT_DELEGATION,
-                      label: inheritLabel(field.key),
-                    },
-                    ...options,
-                  ]}
-                  onValueChange={(next) =>
-                    set(
-                      field.key,
-                      next === INHERIT_DELEGATION
-                        ? undefined
-                        : field.kind === "boolean"
-                          ? next === "true"
-                          : (next as never),
-                    )
-                  }
-                />
+                <GridItem key={field.key}>
+                  <Field label={label} theme={theme}>
+                    <CompactSelect<string>
+                      label={label}
+                      theme={theme}
+                      value={
+                        value === undefined ? INHERIT_DELEGATION : String(value)
+                      }
+                      options={[
+                        {
+                          value: INHERIT_DELEGATION,
+                          label: inheritLabel(field.key),
+                        },
+                        ...options,
+                      ]}
+                      onValueChange={(next) =>
+                        set(
+                          field.key,
+                          next === INHERIT_DELEGATION
+                            ? undefined
+                            : field.kind === "boolean"
+                              ? next === "true"
+                              : (next as never),
+                        )
+                      }
+                    />
+                  </Field>
+                </GridItem>
               );
             })}
-          </SettingsCard>
+          </FieldGrid>
         </>
       ) : null}
-    </>
+    </View>
   );
 }
 
@@ -1769,46 +1871,45 @@ function ProcedureEditor({
         : DEFAULT_PROCEDURE;
   const value = stage.prompt ?? stage.file ?? "";
   return (
-    <>
-      <SettingsCard>
-        <SettingsSelect<Procedure>
-          label={s.procedure}
-          value={mode}
-          options={[
-            {
-              value: DEFAULT_PROCEDURE,
-              label: `${s.procedureDefault} (roles/${stage.role}.md)`,
-            },
-            { value: "prompt", label: s.procedurePrompt },
-            { value: "file", label: s.procedureFile },
-          ]}
-          onValueChange={(next) =>
-            patch({
-              prompt: next === "prompt" ? value : undefined,
-              file: next === "file" ? value : undefined,
-            })
-          }
-        />
-      </SettingsCard>
+    <Section title={s.procedure} theme={theme}>
+      <CompactSelect<Procedure>
+        label={s.procedure}
+        theme={theme}
+        value={mode}
+        options={[
+          {
+            value: DEFAULT_PROCEDURE,
+            label: `${s.procedureDefault} (roles/${stage.role}.md)`,
+          },
+          { value: "prompt", label: s.procedurePrompt },
+          { value: "file", label: s.procedureFile },
+        ]}
+        onValueChange={(next) =>
+          patch({
+            prompt: next === "prompt" ? value : undefined,
+            file: next === "file" ? value : undefined,
+          })
+        }
+      />
       {mode === "prompt" ? (
-        <TextInput
+        <CompactInput
+          theme={theme}
           accessibilityLabel={s.procedurePrompt}
           value={stage.prompt ?? ""}
           onChangeText={(prompt) => patch({ prompt })}
           multiline
-          style={[inputStyle(theme), styles.multiline]}
         />
       ) : mode === "file" ? (
-        <TextInput
+        <CompactInput
+          theme={theme}
           accessibilityLabel={s.procedureFile}
           value={stage.file ?? ""}
           onChangeText={(file) => patch({ file })}
           autoCapitalize="none"
           autoCorrect={false}
-          style={inputStyle(theme)}
         />
       ) : null}
-    </>
+    </Section>
   );
 }
 
@@ -1825,7 +1926,6 @@ function GateEditor({
   s: PipelineStrings;
   onChange(gate: Gate): void;
 }) {
-  const muted = { color: theme.colors.foregroundMuted };
   const setOption = (index: number, change: Partial<Gate["options"][number]>) =>
     onChange({
       ...gate,
@@ -1840,49 +1940,54 @@ function GateEditor({
     onChange({ ...gate, options: [...gate.options, { id, label: "" }] });
   };
   return (
-    <View style={styles.details}>
-      <Text style={[styles.label, muted]}>{s.gateQuestion}</Text>
-      <TextInput
-        accessibilityLabel={s.gateQuestion}
-        value={gate.question}
-        onChangeText={(question) => onChange({ ...gate, question })}
-        multiline
-        style={[inputStyle(theme), styles.multiline]}
-      />
-      <Text style={[styles.label, muted]}>{s.options}</Text>
+    <View style={styles.editor}>
+      <Field label={s.gateQuestion} theme={theme}>
+        <CompactInput
+          theme={theme}
+          accessibilityLabel={s.gateQuestion}
+          value={gate.question}
+          onChangeText={(question) => onChange({ ...gate, question })}
+          grow
+        />
+      </Field>
+      <Text
+        style={[styles.fieldLabel, { color: theme.colors.foregroundMuted }]}
+      >
+        {s.options}
+      </Text>
       {gate.options.map((option, index) => (
-        <View
-          key={index}
-          style={[styles.card, { borderColor: theme.colors.border }]}
-        >
-          <TextInput
+        <View key={index} style={styles.conditionRow}>
+          <CompactInput
+            theme={theme}
             accessibilityLabel={s.optionId}
             placeholder={s.optionId}
-            placeholderTextColor={theme.colors.foregroundMuted}
             value={option.id}
             onChangeText={(value) => setOption(index, { id: value })}
             autoCapitalize="none"
             autoCorrect={false}
-            style={inputStyle(theme)}
+            style={styles.optionId}
           />
-          <TextInput
+          <CompactInput
+            theme={theme}
             accessibilityLabel={s.optionLabel}
             placeholder={s.optionLabel}
-            placeholderTextColor={theme.colors.foregroundMuted}
             value={option.label}
             onChangeText={(label) => setOption(index, { label })}
-            style={inputStyle(theme)}
+            style={styles.grow}
           />
-          <SettingsSelect<string>
-            label={s.optionTo}
-            value={option.to ?? NO_TARGET}
-            options={[
-              { value: NO_TARGET, label: "—" },
-              ...targets.map((target) => ({ value: target, label: target })),
-            ]}
-            onValueChange={(to) => setOption(index, { to: to || undefined })}
-          />
-          <ActionButton
+          <View style={styles.narrowSelect}>
+            <CompactSelect<string>
+              label={s.optionTo}
+              theme={theme}
+              value={option.to ?? NO_TARGET}
+              options={[
+                { value: NO_TARGET, label: "—" },
+                ...targets.map((target) => ({ value: target, label: target })),
+              ]}
+              onValueChange={(to) => setOption(index, { to: to || undefined })}
+            />
+          </View>
+          <RemoveButton
             label={s.remove}
             theme={theme}
             onPress={() =>
@@ -1894,7 +1999,7 @@ function GateEditor({
           />
         </View>
       ))}
-      <ActionButton label={s.addOption} theme={theme} onPress={addOption} />
+      <CompactButton label={s.addOption} theme={theme} onPress={addOption} />
     </View>
   );
 }
@@ -1934,52 +2039,66 @@ function TransitionsEditor({
     patch({ to: first ? [{ stage: first, when: "" }] : undefined });
   };
   return (
-    <View style={styles.details}>
-      <SettingsCard>
-        <SettingsSelect<Mode>
-          label={s.transitions}
-          value={mode}
-          options={[
-            { value: "none", label: s.transitionsNone },
-            { value: "one", label: s.transitionsOne },
-            { value: "many", label: s.transitionsMany },
-          ]}
-          onValueChange={switchMode}
-        />
+    <View style={styles.editor}>
+      <FieldGrid>
+        <GridItem>
+          <Field label={s.transitions} theme={theme}>
+            <CompactSelect<Mode>
+              label={s.transitions}
+              theme={theme}
+              value={mode}
+              options={[
+                { value: "none", label: s.transitionsNone },
+                { value: "one", label: s.transitionsOne },
+                { value: "many", label: s.transitionsMany },
+              ]}
+              onValueChange={switchMode}
+            />
+          </Field>
+        </GridItem>
         {typeof to === "string" ? (
-          <SettingsSelect<string>
-            label={s.nextStage}
-            value={to}
-            options={options(targets.includes(to) ? targets : [...targets, to])}
-            onValueChange={(target) => patch({ to: target })}
-          />
+          <GridItem>
+            <Field label={s.nextStage} theme={theme}>
+              <CompactSelect<string>
+                label={s.nextStage}
+                theme={theme}
+                value={to}
+                options={options(
+                  targets.includes(to) ? targets : [...targets, to],
+                )}
+                onValueChange={(target) => patch({ to: target })}
+              />
+            </Field>
+          </GridItem>
         ) : null}
-      </SettingsCard>
+      </FieldGrid>
       {conditions.map((condition, index) => (
-        <View
-          key={index}
-          style={[styles.card, { borderColor: theme.colors.border }]}
-        >
-          <SettingsSelect<string>
-            label={s.nextStage}
-            value={condition.stage}
-            options={options(
-              targets.includes(condition.stage)
-                ? targets
-                : [...targets, condition.stage],
-            )}
-            onValueChange={(stageId) => setCondition(index, { stage: stageId })}
-          />
-          <TextInput
+        <View key={index} style={styles.conditionRow}>
+          <View style={styles.narrowSelect}>
+            <CompactSelect<string>
+              label={s.nextStage}
+              theme={theme}
+              value={condition.stage}
+              options={options(
+                targets.includes(condition.stage)
+                  ? targets
+                  : [...targets, condition.stage],
+              )}
+              onValueChange={(stageId) =>
+                setCondition(index, { stage: stageId })
+              }
+            />
+          </View>
+          <CompactInput
+            theme={theme}
             accessibilityLabel={s.when}
             placeholder={s.when}
-            placeholderTextColor={theme.colors.foregroundMuted}
             value={condition.when}
             onChangeText={(when) => setCondition(index, { when })}
-            multiline
-            style={inputStyle(theme)}
+            grow
+            style={styles.grow}
           />
-          <ActionButton
+          <RemoveButton
             label={s.remove}
             theme={theme}
             onPress={() => {
@@ -1990,7 +2109,7 @@ function TransitionsEditor({
         </View>
       ))}
       {mode === "many" ? (
-        <ActionButton
+        <CompactButton
           label={s.addCondition}
           theme={theme}
           onPress={() =>
@@ -2054,7 +2173,28 @@ const styles = StyleSheet.create({
   },
   wide: { flex: 1, flexDirection: "row" },
   graphColumn: { flex: 1 },
-  panel: { borderLeftWidth: 1 },
+  panel: {},
+  divider: { width: 7, alignItems: "center" },
+  dividerLine: { width: 1, flex: 1 },
+  editor: { gap: 8 },
+  headerRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
+  idField: { flex: 1 },
+  visitsField: { width: 72 },
+  startTagInline: { paddingVertical: 4, marginBottom: 6 },
+  delegation: { gap: 8, borderTopWidth: 0 },
+  delegationHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 28,
+  },
+  sectionTitleInline: { fontSize: 12, fontWeight: "600" },
+  summary: { flex: 1 },
+  fieldLabel: { fontSize: 11 },
+  conditionRow: { flexDirection: "row", alignItems: "flex-start", gap: 6 },
+  optionId: { width: 90 },
+  narrowSelect: { width: 110 },
+  grow: { flex: 1 },
   panelContent: { padding: 16 },
   card: { borderWidth: 1, borderRadius: 10, padding: 12 },
   details: { gap: 6 },
