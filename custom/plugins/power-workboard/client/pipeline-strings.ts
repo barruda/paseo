@@ -112,6 +112,29 @@ export interface PipelineStrings {
   >;
   pmStageAgent: string;
   resizePanel: string;
+  sourcePreset: string;
+  inheritNone: string;
+  preset: string;
+  presetNone: string;
+  saveAsPreset: string;
+  presetName: string;
+  create: string;
+  cancel: string;
+  defaultsTitle: string;
+  defaultsAndPresets: string;
+  presetsTitle: string;
+  newPreset: string;
+  usedByN: string;
+  presetDescription: string;
+  deletePreset: string;
+  deleteBlocked: string;
+  applyTo: string;
+  clearOverrides: string;
+  apply: string;
+  workersTitle: string;
+  noPresets: string;
+  staleDraft: string;
+  fieldName: string;
 }
 
 const en: PipelineStrings = {
@@ -235,6 +258,29 @@ const en: PipelineStrings = {
   pmStageAgent:
     "A pm stage runs in the PM chat: set its agent in pm/worker.md.",
   resizePanel: "Resize the panel",
+  sourcePreset: "preset",
+  inheritNone: "Not set",
+  preset: "Preset",
+  presetNone: "None",
+  saveAsPreset: "Save as preset…",
+  presetName: "Preset name",
+  create: "Create",
+  cancel: "Cancel",
+  defaultsTitle: "Factory defaults",
+  defaultsAndPresets: "Defaults & presets",
+  presetsTitle: "Presets",
+  newPreset: "New preset",
+  usedByN: "used by {n}",
+  presetDescription: "Description",
+  deletePreset: "Delete",
+  deleteBlocked: "Still used by: {users}",
+  applyTo: "Apply to…",
+  clearOverrides: "Clear their own overrides",
+  apply: "Apply",
+  workersTitle: "Workers",
+  noPresets: "No presets yet.",
+  staleDraft: "This pipeline changed on disk; discard your draft to see it",
+  fieldName: "Name",
 };
 
 const pt: PipelineStrings = {
@@ -358,6 +404,29 @@ const pt: PipelineStrings = {
   pmStageAgent:
     "Uma etapa pm roda no chat do PM: configure o agente em pm/worker.md.",
   resizePanel: "Redimensionar o painel",
+  sourcePreset: "preset",
+  inheritNone: "Não definido",
+  preset: "Preset",
+  presetNone: "Nenhum",
+  saveAsPreset: "Salvar como preset…",
+  presetName: "Nome do preset",
+  create: "Criar",
+  cancel: "Cancelar",
+  defaultsTitle: "Padrões da fábrica",
+  defaultsAndPresets: "Padrões e presets",
+  presetsTitle: "Presets",
+  newPreset: "Novo preset",
+  usedByN: "usado por {n}",
+  presetDescription: "Descrição",
+  deletePreset: "Excluir",
+  deleteBlocked: "Ainda usado por: {users}",
+  applyTo: "Aplicar a…",
+  clearOverrides: "Limpar os ajustes próprios",
+  apply: "Aplicar",
+  workersTitle: "Workers",
+  noPresets: "Nenhum preset ainda.",
+  staleDraft: "Este pipeline mudou no disco; descarte seu rascunho para vê-lo",
+  fieldName: "Nome",
 };
 
 const zh: PipelineStrings = {
@@ -479,6 +548,29 @@ const zh: PipelineStrings = {
   },
   pmStageAgent: "pm 阶段在 PM 聊天中运行：请在 pm/worker.md 中设置其代理。",
   resizePanel: "调整面板宽度",
+  sourcePreset: "预设",
+  inheritNone: "未设置",
+  preset: "预设",
+  presetNone: "无",
+  saveAsPreset: "另存为预设…",
+  presetName: "预设名称",
+  create: "创建",
+  cancel: "取消",
+  defaultsTitle: "工厂默认值",
+  defaultsAndPresets: "默认值与预设",
+  presetsTitle: "预设",
+  newPreset: "新建预设",
+  usedByN: "被 {n} 处使用",
+  presetDescription: "描述",
+  deletePreset: "删除",
+  deleteBlocked: "仍被使用：{users}",
+  applyTo: "应用到…",
+  clearOverrides: "清除它们自己的覆盖",
+  apply: "应用",
+  workersTitle: "Workers",
+  noPresets: "还没有预设。",
+  staleDraft: "此流水线已在磁盘上更改；放弃草稿以查看",
+  fieldName: "名称",
 };
 
 export function pipelineStrings(locale: PageLocale): PipelineStrings {

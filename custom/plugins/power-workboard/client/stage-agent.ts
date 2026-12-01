@@ -3,17 +3,44 @@
 import type { FactoryDelegation } from "../shared/factory/delegation";
 import type { PipelineStage } from "../shared/factory/schema";
 
+/** What one level (a stage, a worker, `defaults.worker`) sets itself. */
+export type OwnAgent = {
+  preset?: string;
+  model?: string;
+  thinking?: string | null;
+  delegation?: FactoryDelegation;
+};
+
+/** The presets of the pipelines view, by id. */
+export type PresetsView = Record<
+  string,
+  {
+    name: string;
+    model?: string;
+    thinking?: string | null;
+    delegation: FactoryDelegation;
+  }
+>;
+
 /** A worker as the pipelines view gives it (`workerAgents`): the client reads only these fields. */
 export type WorkerAgentView = {
   role: string;
+  /** Effective, presets and defaults included. */
   model: string;
   thinking: string | null;
   delegation: FactoryDelegation;
+  /** What the worker's file sets itself. */
+  own?: OwnAgent;
 };
 
 export type StageAgentView = {
   workerAgents?: Record<string, WorkerAgentView>;
   defaultDelegation?: FactoryDelegation;
+  presets?: PresetsView;
+  /** `defaults.worker`'s own settings. */
+  defaults?: OwnAgent;
+  /** The delegation plugin's host settings; null or absent: the plugin's defaults are shown. */
+  hostDelegation?: FactoryDelegation | null;
 };
 
 /** The worker a stage most likely runs: the pinned one, else the first with its role, else the
@@ -32,9 +59,13 @@ export function stageWorker(
 
 /** Where an inherited value comes from. */
 export type InheritSource =
-  | { kind: "worker"; name: string }
-  | { kind: "default" }
-  | { kind: "host" };
+  /** The edited level's own preset. */
+  | { kind: "preset"; preset: string }
+  | { kind: "worker"; name: string; preset?: string }
+  | { kind: "default"; preset?: string }
+  | { kind: "host" }
+  /** Nothing below: a preset's "not set". */
+  | { kind: "none" };
 export type InheritedValue<T = unknown> = { value: T; source: InheritSource };
 /** For each delegation field, the value the level below would give it. */
 export type InheritedDelegation = {
@@ -42,11 +73,17 @@ export type InheritedDelegation = {
     NonNullable<FactoryDelegation[K]>
   >;
 };
+export type InheritedAgent = {
+  model?: InheritedValue<string>;
+  thinking?: InheritedValue<string | null>;
+  delegation: InheritedDelegation;
+};
 
 /**
  * The delegation plugin's defaults (`DEFAULT_DELEGATION` in packages/protocol/src/delegation.ts),
- * shown for a value no factory level sets. The view does not carry the host's real settings yet;
- * when it does, pass them as `host` to `inheritedDelegation` and nothing else changes.
+ * shown for a value no factory level sets and while the view carries no `hostDelegation`: a plugin
+ * client cannot call another plugin's `settings.delegation.read`, so the real values would have to
+ * come from the server (the view's `hostDelegation`, null today).
  */
 export const HOST_DELEGATION_DEFAULTS: Required<FactoryDelegation> = {
   enabled: false,
@@ -66,48 +103,119 @@ export const HOST_DELEGATION_DEFAULTS: Required<FactoryDelegation> = {
   subagentCacheTtl: "5m",
 };
 
+/** A level below the edited one: a worker, or `defaults.worker`. */
+export type BelowLevel =
+  | { kind: "worker"; name: string; own: OwnAgent }
+  | { kind: "default"; own: OwnAgent };
+
 /**
- * What every delegation field inherits: the worker's own value, else the factory default's, else
- * the host's. `worker` is null when no worker is known.
+ * What each field takes when the edited level leaves it unset, walking the chain: the edited
+ * level's own preset, then each level below (worker, then `defaults.worker`) with its own value
+ * before its preset's, and last the host's. `unset` is for a preset: nothing is inherited, so
+ * every field says "not set" (host values still decide which fields show).
  */
-export function inheritedDelegation(
-  worker: { name: string; delegation: FactoryDelegation } | null,
-  defaults: FactoryDelegation | undefined,
-  host: Required<FactoryDelegation> = HOST_DELEGATION_DEFAULTS,
-): InheritedDelegation {
-  const out: Record<string, InheritedValue> = {};
-  for (const key of Object.keys(host) as Array<keyof FactoryDelegation>) {
-    const own = worker?.delegation[key];
-    const fallback = defaults?.[key];
-    out[key] =
-      own !== undefined
-        ? { value: own, source: { kind: "worker", name: worker!.name } }
-        : fallback !== undefined
-          ? { value: fallback, source: { kind: "default" } }
-          : { value: host[key], source: { kind: "host" } };
+export function inheritChain(input: {
+  presets: PresetsView;
+  selfPreset?: string;
+  below: BelowLevel[];
+  host?: FactoryDelegation | null;
+  unset?: boolean;
+}): InheritedAgent {
+  const host = { ...HOST_DELEGATION_DEFAULTS, ...input.host };
+  const presetName = (id: string) => input.presets[id]?.name ?? id;
+  type Step = {
+    source: InheritSource;
+    model?: string;
+    thinking?: string | null;
+    delegation?: FactoryDelegation;
+  };
+  const steps: Step[] = [];
+  if (!input.unset) {
+    const presetStep = (
+      id: string | undefined,
+      source: (name: string) => InheritSource,
+    ) => {
+      const preset = id ? input.presets[id] : undefined;
+      if (id && preset)
+        steps.push({ source: source(presetName(id)), ...preset });
+    };
+    presetStep(input.selfPreset, (preset) => ({ kind: "preset", preset }));
+    for (const level of input.below) {
+      const own = level.own;
+      const base =
+        level.kind === "worker"
+          ? ({ kind: "worker", name: level.name } as const)
+          : ({ kind: "default" } as const);
+      steps.push({ source: base, ...own });
+      presetStep(own.preset, (preset) => ({ ...base, preset }));
+    }
   }
-  return out as InheritedDelegation;
+  const delegation: Record<string, InheritedValue> = {};
+  for (const key of Object.keys(host) as Array<keyof FactoryDelegation>) {
+    const step = steps.find((entry) => entry.delegation?.[key] !== undefined);
+    delegation[key] = step
+      ? { value: step.delegation![key], source: step.source }
+      : {
+          value: host[key],
+          source: input.unset ? { kind: "none" } : { kind: "host" },
+        };
+  }
+  const modelStep = steps.find((entry) => entry.model !== undefined);
+  const thinkingStep = steps.find((entry) => entry.thinking !== undefined);
+  return {
+    ...(modelStep
+      ? { model: { value: modelStep.model!, source: modelStep.source } }
+      : {}),
+    ...(thinkingStep
+      ? {
+          thinking: {
+            value: thinkingStep.thinking ?? null,
+            source: thinkingStep.source,
+          },
+        }
+      : {}),
+    delegation: delegation as InheritedDelegation,
+  };
 }
 
-/** The source in words: "worker paseo", "factory default" or "host". */
-export function sourceLabel(
-  source: InheritSource,
-  words: { sourceWorker: string; sourceDefault: string; sourceHost: string },
-): string {
-  return source.kind === "worker"
-    ? `${words.sourceWorker} ${source.name}`
-    : source.kind === "default"
-      ? words.sourceDefault
-      : words.sourceHost;
+export type SourceWords = {
+  sourceWorker: string;
+  sourceDefault: string;
+  sourceHost: string;
+  sourcePreset: string;
+  inheritNone: string;
+};
+
+/**
+ * The source in words: "worker paseo", "worker paseo · preset Deep", "factory default",
+ * "preset Fast" or "host".
+ */
+export function sourceLabel(source: InheritSource, words: SourceWords): string {
+  const preset = (name?: string) =>
+    name ? ` · ${words.sourcePreset} ${name}` : "";
+  switch (source.kind) {
+    case "preset":
+      return `${words.sourcePreset} ${source.preset}`;
+    case "worker":
+      return `${words.sourceWorker} ${source.name}${preset(source.preset)}`;
+    case "default":
+      return `${words.sourceDefault}${preset(source.preset)}`;
+    case "host":
+      return words.sourceHost;
+    case "none":
+      return words.inheritNone;
+  }
 }
 
-/** `Inherit · value (source)` from the template `Inherit · {value} ({source})`. */
+/** `Inherit · value (source)` from the template `Inherit · {value} ({source})`; a preset's
+ * "not set" has no value to show. */
 export function inheritLabel(
   template: string,
   value: string,
   source: InheritSource,
-  words: { sourceWorker: string; sourceDefault: string; sourceHost: string },
+  words: SourceWords,
 ): string {
+  if (source.kind === "none") return words.inheritNone;
   return template
     .replace("{value}", value)
     .replace("{source}", sourceLabel(source, words));

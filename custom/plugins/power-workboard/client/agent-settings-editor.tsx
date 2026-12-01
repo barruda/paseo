@@ -6,6 +6,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import type { FactoryDelegation } from "../shared/factory/delegation";
 import {
+  CompactButton,
   CompactInput,
   CompactSelect,
   Field,
@@ -40,6 +41,100 @@ export type ModelSettingsInherited = {
   thinking?: InheritedValue<string | null>;
 };
 
+/** The preset a level takes, and "Save as preset...". */
+export type PresetControl = {
+  value: string | undefined;
+  presets: Record<string, { name: string }>;
+  onChange(id: string | undefined): void;
+  /** False while the level sets nothing of its own: there is nothing to save. */
+  canSave: boolean;
+  /** Called with the name typed; the caller derives the id and moves the level onto the preset. */
+  onSaveAs(name: string): void;
+};
+
+const NO_PRESET = "__none";
+
+function PresetPicker({
+  control,
+  theme,
+  s,
+}: {
+  control: PresetControl;
+  theme: Theme;
+  s: PipelineStrings;
+}) {
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState("");
+  const submit = () => {
+    if (!name.trim()) return;
+    control.onSaveAs(name.trim());
+    setNaming(false);
+    setName("");
+  };
+  const known = Object.entries(control.presets).map(([id, preset]) => ({
+    value: id,
+    label: preset.name,
+  }));
+  const current = control.value;
+  return (
+    <View style={styles.block}>
+      <View style={styles.presetRow}>
+        <View style={styles.grow}>
+          <Field label={s.preset} theme={theme}>
+            <CompactSelect<string>
+              label={s.preset}
+              theme={theme}
+              value={current ?? NO_PRESET}
+              options={[
+                { value: NO_PRESET, label: s.presetNone },
+                ...known,
+                ...(current && !(current in control.presets)
+                  ? [{ value: current, label: current }]
+                  : []),
+              ]}
+              onValueChange={(id) =>
+                control.onChange(id === NO_PRESET ? undefined : id)
+              }
+            />
+          </Field>
+        </View>
+        {!naming ? (
+          <CompactButton
+            label={s.saveAsPreset}
+            theme={theme}
+            disabled={!control.canSave}
+            onPress={() => setNaming(true)}
+          />
+        ) : null}
+      </View>
+      {naming ? (
+        <View style={styles.presetRow}>
+          <View style={styles.grow}>
+            <CompactInput
+              theme={theme}
+              accessibilityLabel={s.presetName}
+              placeholder={s.presetName}
+              value={name}
+              onChangeText={setName}
+              onSubmitEditing={submit}
+              autoFocus
+            />
+          </View>
+          <CompactButton label={s.create} theme={theme} onPress={submit} />
+          <CompactButton
+            label={s.cancel}
+            theme={theme}
+            onPress={() => {
+              setNaming(false);
+              setName("");
+            }}
+          />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 export function ModelSettingsEditor({
   value,
   inherited,
@@ -47,6 +142,8 @@ export function ModelSettingsEditor({
   title,
   theme,
   s,
+  preset,
+  noDefaultThinking,
 }: {
   value: ModelSettingsValue;
   inherited: ModelSettingsInherited;
@@ -54,6 +151,8 @@ export function ModelSettingsEditor({
   title: string;
   theme: Theme;
   s: PipelineStrings;
+  preset?: PresetControl;
+  noDefaultThinking?: boolean;
 }) {
   const text = profileStrings(usePaseoLanguage());
   const inheritedProvider = inherited.model
@@ -61,7 +160,9 @@ export function ModelSettingsEditor({
     : undefined;
   return (
     <Section title={title} theme={theme}>
+      {preset ? <PresetPicker control={preset} theme={theme} s={s} /> : null}
       <StageAgentFields
+        noDefaultThinking={noDefaultThinking}
         model={value.model}
         thinking={value.thinking}
         inheritedModel={inherited.model?.value}
@@ -275,4 +376,6 @@ const styles = StyleSheet.create({
   title: { fontSize: 12, fontWeight: "600" },
   summary: { flex: 1, fontSize: 12 },
   hint: { fontSize: 12, lineHeight: 16 },
+  presetRow: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
+  grow: { flex: 1 },
 });

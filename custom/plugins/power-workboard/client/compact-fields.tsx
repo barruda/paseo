@@ -269,19 +269,24 @@ export function CompactButton({
   onPress,
   theme,
   danger,
+  disabled,
 }: {
   label: string;
   onPress(): void;
   theme: Theme;
   danger?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
       onPress={onPress}
       style={[
         styles.button,
+        { opacity: disabled ? 0.45 : 1 },
         {
           borderColor: danger ? theme.colors.statusDanger : theme.colors.border,
         },

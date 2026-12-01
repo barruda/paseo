@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   HOST_DELEGATION_DEFAULTS,
   inheritLabel,
-  inheritedDelegation,
+  inheritChain,
   sourceLabel,
   stageWorker,
   visibleDelegationFields,
@@ -13,42 +13,109 @@ import { pipelineStrings } from "../client/pipeline-strings";
 
 const words = pipelineStrings("en");
 
-describe("inheritedDelegation", () => {
-  const worker = {
-    name: "paseo",
+const presets = {
+  fast: {
+    name: "Fast",
+    model: "claude/claude-haiku",
+    delegation: { when: "aggressive" as const },
+  },
+  deep: {
+    name: "Deep",
+    thinking: "high",
     delegation: { implementerModel: "opus" as const },
-  };
-  it("takes the worker's value, then the factory default's, then the host's", () => {
-    const inherited = inheritedDelegation(worker, {
-      implementerModel: "haiku",
-      implementerEffort: "high",
+  },
+};
+
+describe("inheritChain", () => {
+  it("walks own preset, worker, worker preset, defaults, defaults preset, host", () => {
+    const chain = inheritChain({
+      presets: {
+        ...presets,
+        mid: { name: "Mid", delegation: { review: false } },
+        base: { name: "Base", delegation: { searchModel: "haiku" as const } },
+      },
+      selfPreset: "fast",
+      below: [
+        {
+          kind: "worker",
+          name: "paseo",
+          own: {
+            preset: "deep",
+            delegation: { implementerEffort: "high" as const },
+          },
+        },
+        {
+          kind: "default",
+          own: {
+            preset: "base",
+            delegation: { review: true, enabled: true },
+          },
+        },
+      ],
     });
-    expect(inherited.implementerModel).toEqual({
+    // The edited level's own preset wins over everything below.
+    expect(chain.delegation.when).toEqual({
+      value: "aggressive",
+      source: { kind: "preset", preset: "Fast" },
+    });
+    expect(chain.model).toEqual({
+      value: "claude/claude-haiku",
+      source: { kind: "preset", preset: "Fast" },
+    });
+    // The worker's own value, then its preset's.
+    expect(chain.delegation.implementerEffort.source).toEqual({
+      kind: "worker",
+      name: "paseo",
+    });
+    expect(chain.delegation.implementerModel).toEqual({
       value: "opus",
-      source: { kind: "worker", name: "paseo" },
+      source: { kind: "worker", name: "paseo", preset: "Deep" },
     });
-    expect(inherited.implementerEffort).toEqual({
+    expect(chain.thinking).toEqual({
       value: "high",
+      source: { kind: "worker", name: "paseo", preset: "Deep" },
+    });
+    // The defaults' own, then their preset, then the host.
+    expect(chain.delegation.review).toEqual({
+      value: true,
       source: { kind: "default" },
     });
-    expect(inherited.when).toEqual({
-      value: "balanced",
+    expect(chain.delegation.searchModel).toEqual({
+      value: "haiku",
+      source: { kind: "default", preset: "Base" },
+    });
+    expect(chain.delegation.subagentCacheTtl).toEqual({
+      value: "5m",
       source: { kind: "host" },
     });
   });
 
-  it("without a worker or defaults every field is the host's, and the host can be replaced", () => {
-    const inherited = inheritedDelegation(null, undefined);
-    expect(Object.keys(inherited).sort()).toEqual(
+  it("a null thinking is a value, an unknown preset is skipped, host values replace the defaults", () => {
+    const chain = inheritChain({
+      presets: {},
+      selfPreset: "gone",
+      below: [{ kind: "default", own: { thinking: null } }],
+      host: { implementerModel: "haiku" },
+    });
+    expect(chain.thinking).toEqual({
+      value: null,
+      source: { kind: "default" },
+    });
+    expect(chain.model).toBeUndefined();
+    expect(chain.delegation.implementerModel).toEqual({
+      value: "haiku",
+      source: { kind: "host" },
+    });
+    expect(chain.delegation.when.value).toBe("balanced");
+  });
+
+  it("unset (a preset's editor) inherits nothing but still gives the fields' values", () => {
+    const chain = inheritChain({ presets, below: [], unset: true });
+    expect(chain.model).toBeUndefined();
+    expect(chain.delegation.when.source).toEqual({ kind: "none" });
+    expect(Object.keys(chain.delegation).sort()).toEqual(
       Object.keys(HOST_DELEGATION_DEFAULTS).sort(),
     );
-    expect(inherited.implementerModel.source.kind).toBe("host");
-    expect(
-      inheritedDelegation(null, undefined, {
-        ...HOST_DELEGATION_DEFAULTS,
-        implementerModel: "haiku",
-      }).implementerModel.value,
-    ).toBe("haiku");
   });
 });
 
@@ -59,6 +126,18 @@ describe("source labels", () => {
     );
     expect(sourceLabel({ kind: "default" }, words)).toBe("factory default");
     expect(sourceLabel({ kind: "host" }, words)).toBe("host");
+    expect(
+      sourceLabel({ kind: "worker", name: "paseo", preset: "Deep" }, words),
+    ).toBe("worker paseo · preset Deep");
+    expect(sourceLabel({ kind: "preset", preset: "Fast" }, words)).toBe(
+      "preset Fast",
+    );
+    expect(sourceLabel({ kind: "default", preset: "Base" }, words)).toBe(
+      "factory default · preset Base",
+    );
+    expect(
+      inheritLabel(words.inheritValueFrom, "x", { kind: "none" }, words),
+    ).toBe("Not set");
     expect(
       inheritLabel(
         words.inheritValueFrom,

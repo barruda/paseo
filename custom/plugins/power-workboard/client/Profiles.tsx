@@ -729,6 +729,7 @@ export function StageAgentFields({
   s,
   inheritProviderLabel,
   inheritThinkingLabel,
+  noDefaultThinking,
 }: {
   model: string | undefined;
   thinking: string | null | undefined;
@@ -743,6 +744,8 @@ export function StageAgentFields({
   /** The Inherit choices' texts, with the inherited value and its source filled in. */
   inheritProviderLabel: string;
   inheritThinkingLabel: string;
+  /** Leave out "Default" (an explicit null thinking), for levels that cannot save one. */
+  noDefaultThinking?: boolean;
 }) {
   const { providers } = usePaseo();
   const effective = model ?? inheritedModel ?? "";
@@ -892,7 +895,9 @@ export function StageAgentFields({
                   value: INHERIT,
                   label: inheritThinkingLabel,
                 },
-                { value: DEFAULT, label: s.providerDefault },
+                ...(noDefaultThinking
+                  ? []
+                  : [{ value: DEFAULT, label: s.providerDefault }]),
                 ...thinkingOptions.map((option) => ({
                   value: option.id,
                   label: option.label,

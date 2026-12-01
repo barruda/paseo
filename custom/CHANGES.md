@@ -11442,8 +11442,14 @@ scope)`) list, read and act only on its projects' tasks, packages, orchestrators
   host settings. `session: continue` starts a new agent when the stage's effective config hash
   differs from the one recorded in `task.pipeline.agentConfigs` (runs with no record keep
   continuing). Stamps hash delegation and stage overrides only when set. The pipeline editor's
-  stage panel has an Agent section (model picker, thinking) and a collapsed Delegation section,
-  each field with an "Inherit" choice naming where the value comes from. Presets
+  stage panel (600 px by default, resizable from its left edge, compact fields) has a Preset
+  picker, a Stage model section and a collapsed Code delegation section that shows only the
+  chosen implementer type's fields, each field with an "Inherit" choice naming the value and where
+  it comes from. With no stage selected (or the toolbar's "Defaults & presets") the panel edits
+  `defaults.worker` and the presets: create, edit, delete, and "Apply to…" stages, workers and
+  defaults in one commit. The Orchestrators tab's worker form gets the Preset picker and Code
+  delegation in active mode. "(host)" labels show the protocol defaults, since a plugin cannot
+  read the delegation plugin's settings. Presets
   (`presets/<id>.yaml`: name, description, model, thinking, delegation) are named bundles a worker,
   `defaults.worker` or a stage takes with `preset: <id>` (not on `pm` stages; an unknown id is a
   `reference` issue). The compiler flattens each level (own over preset) before the chain, so

@@ -44,6 +44,7 @@ import {
   workboardPageLabels,
 } from "./assistant/workboard-pages";
 import { pipelineStrings } from "./pipeline-strings"; // CUSTOM(factory)
+import { WorkerAgentSettings } from "./worker-agent-settings"; // CUSTOM(factory)
 import { profileStrings } from "./profiles-strings";
 import { ASSISTANT_PROFILE, type SkillSelection } from "../shared/profiles";
 
@@ -1683,6 +1684,17 @@ export function OrchestratorTab(
           theme={theme}
           s={ps}
         />,
+      )}
+      {factoryOwnsConfig(board.factory) && ( // CUSTOM(factory)
+        <WorkerAgentSettings
+          orchestrator={config}
+          theme={theme}
+          onError={(failure) =>
+            setError(
+              failure instanceof Error ? failure.message : String(failure),
+            )
+          }
+        />
       )}
       {section(
         panel.sections.skillsMemory,

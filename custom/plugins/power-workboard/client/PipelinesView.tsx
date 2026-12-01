@@ -12,7 +12,7 @@ import {
   Text,
   View,
 } from "react-native";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
 import { SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import {
@@ -47,11 +47,7 @@ import {
   type StageRole,
 } from "../shared/factory/schema";
 import type { Board } from "../shared/model";
-import {
-  factoryAutonomySetRpc,
-  factoryPipelineSaveRpc,
-  factoryPipelinesRpc,
-} from "../shared/rpc";
+import { factoryAutonomySetRpc, factoryPipelineSaveRpc } from "../shared/rpc";
 import {
   edgeSegments,
   keepManualLayout,
@@ -87,10 +83,23 @@ import {
   ModelSettingsEditor,
 } from "./agent-settings-editor";
 import {
-  inheritedDelegation,
+  inheritChain,
   stageWorker,
+  type BelowLevel,
   type StageAgentView,
 } from "./stage-agent";
+import {
+  hasOwnAgentFields,
+  presetFromOwn,
+  presetIdFor,
+  stalePipelines,
+} from "./factory-presets";
+import { DefaultsAndPresets } from "./factory-defaults-panel";
+import {
+  FACTORY_VIEW_KEY,
+  useFactoryPipelines,
+  useFactoryWrites,
+} from "./factory-view";
 import { usePipelineStrings, type PipelineStrings } from "./pipeline-strings";
 import {
   autonomyOfChoice,
@@ -115,16 +124,7 @@ const ARROW = 6;
 const HANDLE = 14;
 const DRAG_SLOP = 4;
 const ISSUES_SHOWN = 5;
-const QUERY_KEY = ["power-workboard", "factory-pipelines"];
-
-function useFactoryPipelines() {
-  const call = useRpc(factoryPipelinesRpc);
-  return useQuery({
-    queryKey: QUERY_KEY,
-    queryFn: () => call({}),
-    staleTime: 30_000,
-  });
-}
+const QUERY_KEY = FACTORY_VIEW_KEY;
 
 export function PipelinesView({
   board,
@@ -251,6 +251,7 @@ export function PipelinesView({
   };
 
   const muted = { color: theme.colors.foregroundMuted };
+  const stale = view ? stalePipelines(drafts, view.pipelines) : [];
   if (query.isPending)
     return <Text style={[styles.note, muted]}>{s.loading}</Text>;
   if (query.isError || !view)
@@ -325,6 +326,11 @@ export function PipelinesView({
       {view.source === "builtin" ? (
         <Text style={[styles.small, muted]}>{s.builtinNote}</Text>
       ) : null}
+      {stale.includes(pipelineId) ? (
+        <Text style={[styles.small, { color: theme.colors.statusWarning }]}>
+          {s.staleDraft}
+        </Text>
+      ) : null}
       {editing && draft ? (
         <Toolbar
           dirty={dirty}
@@ -342,6 +348,7 @@ export function PipelinesView({
           }}
           onSave={save}
           onDiscard={discard}
+          onDefaults={() => setSelected(null)}
         />
       ) : null}
     </View>
@@ -405,7 +412,14 @@ export function PipelinesView({
         onActive: setDragging,
         onMove: (id, at, placed) => apply((d) => moveNode(d, id, at, placed)),
         onConnect: (from, to) => apply((d) => connectStages(d, from, to)),
-        panel: (
+        panel: !selectedId ? (
+          <DefaultsAndPresets
+            view={view}
+            theme={theme}
+            s={s}
+            onError={onError}
+          />
+        ) : (
           <StageEditor
             key={selectedId ?? ""}
             id={selectedId}
@@ -418,6 +432,7 @@ export function PipelinesView({
             apply={apply}
             rename={rename}
             onDeleted={() => setSelected(null)}
+            onError={onError}
           />
         ),
       }}
@@ -629,6 +644,7 @@ function Toolbar({
   onAdd,
   onSave,
   onDiscard,
+  onDefaults,
 }: {
   dirty: boolean;
   saving: boolean;
@@ -638,6 +654,7 @@ function Toolbar({
   onAdd(): void;
   onSave(): void;
   onDiscard(): void;
+  onDefaults(): void;
 }) {
   const canSave = dirty && issues.length === 0 && !saving;
   return (
@@ -656,6 +673,11 @@ function Toolbar({
           theme={theme}
           disabled={!dirty}
           onPress={onDiscard}
+        />
+        <ActionButton
+          label={s.defaultsAndPresets}
+          theme={theme}
+          onPress={onDefaults}
         />
         {dirty ? (
           <Text style={[styles.small, { color: theme.colors.foregroundMuted }]}>
@@ -1375,6 +1397,7 @@ function StageEditor({
   apply,
   rename,
   onDeleted,
+  onError,
 }: {
   id: string | null;
   draft: PipelineDraft;
@@ -1386,6 +1409,7 @@ function StageEditor({
   apply: ApplyEdit;
   rename(from: string, to: string): RenameError | null;
   onDeleted(): void;
+  onError(error: unknown): void;
 }) {
   const pipeline = draft.pipeline;
   const stage = id ? pipeline.stages[id] : undefined;
@@ -1522,6 +1546,7 @@ function StageEditor({
             theme={theme}
             s={s}
             patch={patch}
+            onError={onError}
           />
         </>
       )}
@@ -1654,6 +1679,7 @@ function StageAgentSettings({
   theme,
   s,
   patch,
+  onError,
 }: {
   stage: PipelineStage;
   workers: Record<string, string>;
@@ -1661,35 +1687,74 @@ function StageAgentSettings({
   theme: Theme;
   s: PipelineStrings;
   patch: Patch;
+  onError(error: unknown): void;
 }) {
+  const writes = useFactoryWrites();
   const found = stageWorker(agents, stage);
   const name = found ? (workers[found.id] ?? found.id) : "";
-  const source = { kind: "worker", name } as const;
+  const presets = agents.presets ?? {};
+  const below: BelowLevel[] = [
+    ...(found
+      ? [
+          {
+            kind: "worker" as const,
+            name,
+            own: found.agent.own ?? {
+              model: found.agent.model,
+              thinking: found.agent.thinking,
+              delegation: found.agent.delegation,
+            },
+          },
+        ]
+      : []),
+    { kind: "default" as const, own: agents.defaults ?? {} },
+  ];
+  const chain = inheritChain({
+    presets,
+    selfPreset: stage.preset,
+    below,
+    host: agents.hostDelegation,
+  });
+  const own = {
+    model: stage.model,
+    thinking: stage.thinking,
+    delegation: stage.delegation,
+  };
   return (
     <>
       <ModelSettingsEditor
         title={s.agent}
         value={{ model: stage.model, thinking: stage.thinking }}
-        inherited={
-          found
-            ? {
-                model: { value: found.agent.model, source },
-                thinking: { value: found.agent.thinking, source },
-              }
-            : {}
-        }
+        inherited={{ model: chain.model, thinking: chain.thinking }}
         onChange={(next) => patch(next)}
+        preset={{
+          value: stage.preset,
+          presets,
+          onChange: (preset) => patch({ preset }),
+          canSave: hasOwnAgentFields(own),
+          onSaveAs: (presetName) => {
+            const id = presetIdFor(presetName, Object.keys(presets));
+            writes
+              .savePreset(id, null, presetFromOwn(presetName, own))
+              .then(() =>
+                patch({
+                  preset: id,
+                  model: undefined,
+                  thinking: undefined,
+                  delegation: undefined,
+                }),
+              )
+              .catch(onError);
+          },
+        }}
         theme={theme}
         s={s}
       />
       <CodeDelegationEditor
         value={stage.delegation}
-        inherited={inheritedDelegation(
-          found ? { name, delegation: found.agent.delegation } : null,
-          agents.defaultDelegation,
-        )}
+        inherited={chain.delegation}
         onChange={(delegation) => patch({ delegation })}
-        model={stage.model ?? found?.agent.model}
+        model={stage.model ?? chain.model?.value}
         theme={theme}
         s={s}
       />
