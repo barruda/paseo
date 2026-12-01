@@ -237,6 +237,23 @@ stages:
     expect(b).not.toHaveProperty("delegation");
   });
 
+  it("a pm stage with a preset is a pipeline problem", async () => {
+    expect(
+      await errorsOf({
+        "presets/fast.yaml": "name: Fast\n",
+        ...pipeline(`start: a
+stages:
+  a:
+    role: pm
+    preset: fast
+    to: deliver
+`),
+      }),
+    ).toEqual([
+      "schema pipelines/flow.yaml:5 stages.a.preset: A pm stage runs in the PM chat: it takes no preset; set model, thinking and delegation in pm/worker.md",
+    ]);
+  });
+
   it("a pm stage with model, thinking or delegation is a pipeline problem", async () => {
     expect(
       await errorsOf(

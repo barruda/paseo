@@ -12,7 +12,8 @@ import type { AssistantSettings } from "../assistant";
 import type { AutonomyPresetId } from "../autonomy";
 import type { CompiledFactory, CompiledWorker } from "./compile";
 import type { FactoryDelegation } from "./delegation";
-import type { PipelineFile } from "./schema";
+import { presetReferrers, type AgentOwn, type PresetView } from "./presets";
+import type { PipelineFile, PresetFile } from "./schema";
 
 /** Live id → factory id, as `.factory-ids.json` and `data.factoryIds` keep them. */
 export type FactoryIdMap = {
@@ -29,6 +30,12 @@ export type AppliedFactory = {
   fileIds: FactoryIdMap | null;
   /** `pipelines/*.yaml` as loaded, for the Pipelines tab. */
   pipelines: Record<string, PipelineFile>;
+  /** `presets/*.yaml` as loaded. */
+  presets: Record<string, PresetFile>;
+  /** `defaults.worker`'s own preset, model, thinking and delegation. */
+  defaultsOwn: AgentOwn;
+  /** Each worker file's own preset, model, thinking and delegation, by worker id. */
+  workersOwn: Record<string, AgentOwn>;
   /** `defaults.pipeline` of factory.yaml. */
   defaultPipeline: string | null;
   /** pm/worker.md's own autonomy preset, for the pipeline editor's "Inherit" label. */
@@ -45,6 +52,8 @@ export type WorkerAgentView = {
   model: string;
   thinking: string | null;
   delegation: FactoryDelegation;
+  /** What the worker's file sets itself, preset included (the three above are effective). */
+  own: AgentOwn;
 };
 
 /** The Pipelines tab's source in active mode: the factory's pipelines and each project's. */
@@ -58,6 +67,10 @@ export function factoryPipelinesView(applied: AppliedFactory): {
   workers: Record<string, string>;
   workerAgents: Record<string, WorkerAgentView>;
   defaultDelegation: FactoryDelegation;
+  presets: Record<string, PresetView>;
+  defaults: AgentOwn;
+  /** The host delegation plugin's settings; null: a plugin cannot read another's settings. */
+  hostDelegation: FactoryDelegation | null;
 } {
   const projects: Record<string, string> = {};
   const projectAutonomy: Record<string, AutonomyPresetId> = {};
@@ -84,10 +97,28 @@ export function factoryPipelinesView(applied: AppliedFactory): {
           model: worker.config.provider,
           thinking: worker.config.thinkingOptionId,
           delegation: worker.ownDelegation ?? {},
+          own: applied.workersOwn[worker.id] ?? {},
         },
       ]),
     ),
     defaultDelegation: applied.compiled.defaultDelegation ?? {},
+    presets: Object.fromEntries(
+      Object.entries(applied.compiled.presets).map(([id, preset]) => [
+        id,
+        {
+          ...preset,
+          usedBy: presetReferrers(id, {
+            pipelines: applied.pipelines,
+            defaults: applied.defaultsOwn,
+            workers: applied.workersOwn,
+          }),
+        },
+      ]),
+    ),
+    defaults: applied.defaultsOwn,
+    // The delegation plugin's settings live in that plugin; the host gives a plugin no read of
+    // them (registerSettings is for its own). The client reads them through settings.delegation.read.
+    hostDelegation: null,
   };
 }
 

@@ -11443,8 +11443,17 @@ scope)`) list, read and act only on its projects' tasks, packages, orchestrators
   differs from the one recorded in `task.pipeline.agentConfigs` (runs with no record keep
   continuing). Stamps hash delegation and stage overrides only when set. The pipeline editor's
   stage panel has an Agent section (model picker, thinking) and a collapsed Delegation section,
-  each field with an "Inherit" choice naming where the value comes from.
-- **Files:** `custom/plugins/power-workboard/`: new `shared/factory/delegation.ts` (local mirror of
+  each field with an "Inherit" choice naming where the value comes from. Presets
+  (`presets/<id>.yaml`: name, description, model, thinking, delegation) are named bundles a worker,
+  `defaults.worker` or a stage takes with `preset: <id>` (not on `pm` stages; an unknown id is a
+  `reference` issue). The compiler flattens each level (own over preset) before the chain, so
+  hashes and agent starts see effective values only and the preset id is never hashed. New RPCs
+  `workboard.factory.agent-settings.save`, `presets.save`, `presets.delete` and `presets.apply`
+  (active mode, one `ui:` commit each); `pipelines.get` also returns `presets` (with `usedBy`),
+  `defaults`, each worker's `own` values and `hostDelegation` (null: a plugin cannot read another
+  plugin's settings).
+- **Files:** `custom/plugins/power-workboard/`: new `shared/factory/presets.ts`,
+  `shared/factory/delegation.ts` (local mirror of
   `packages/protocol/src/delegation.ts`, the env var name), `shared/factory/resolve.ts`,
   `client/stage-agent.ts`; changed `shared/factory/{schema,pipeline,compile,engine,active}.ts`,
   `shared/model.ts`, `shared/rpc.ts` (`workerAgents`, `defaultDelegation` in the pipelines view),
@@ -11455,7 +11464,7 @@ scope)`) list, read and act only on its projects' tasks, packages, orchestrators
 - **Re-apply:** Search `CUSTOM(factory)` near `effectiveAgent` in `server/workboard.ts` and keep the
   env on both `startAgent` calls.
 - **Verify:** `cd custom/plugins/power-workboard && npm run typecheck && npx vitest run
-  tests/factory.test.ts tests/factory-pipelines.test.ts tests/factory-pipeline-editor.test.ts
-  tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: set `model` and
+tests/factory.test.ts tests/factory-pipelines.test.ts tests/factory-pipeline-editor.test.ts
+tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: set `model` and
   `delegation` on a stage in the Pipelines tab, save, and start a task: the stage's agent runs on
   that model.

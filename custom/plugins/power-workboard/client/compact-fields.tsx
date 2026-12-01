@@ -37,11 +37,14 @@ export function Field({
   theme,
   children,
   style,
+  hint,
 }: {
   label: string;
   theme: Theme;
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
+  /** One muted line under the control. */
+  hint?: string;
 }) {
   return (
     <View style={[styles.field, style]}>
@@ -52,6 +55,13 @@ export function Field({
         {label}
       </Text>
       {children}
+      {hint ? (
+        <Text
+          style={[styles.fieldHint, { color: theme.colors.foregroundMuted }]}
+        >
+          {hint}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -363,6 +373,7 @@ export function Section({
 const styles = StyleSheet.create({
   field: { gap: 2, minWidth: 0 },
   fieldLabel: { fontSize: 11 },
+  fieldHint: { fontSize: 10 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: GAP },
   cell: { flexGrow: 1, minWidth: 0 },
   pill: {

@@ -49,6 +49,7 @@ diff and a history. Scorers and automations get a place to live later.
   projects/<id>.yaml              path, delivery, tests gate, pipeline
   pms/<id>.yaml                   optional: a scoped Project Manager per game project
   pipelines/<id>.yaml             stages, gates, transitions, editor layout
+  presets/<id>.yaml               named model, thinking and delegation for workers and stages
   roles/<role>.md                 default stage prompt per role
   skills/<name>/SKILL.md          skills every worker may use
   templates/spec.md               spec template (per project override in projects/<id>.yaml)
@@ -66,6 +67,7 @@ name: bruno-local
 description: Personal board, all projects
 defaults:
   worker:
+    preset: balanced # optional id of presets/*.yaml; model, thinking and delegation below win over it
     model: claude/claude-opus-5-5
     thinking: medium
     permission: full # full | a provider mode id
@@ -114,6 +116,7 @@ role: implement # triage | spec | implement | verify | review
 project: paseo # id of projects/*.yaml; null = projects with no worker of their own
 priority: 10 # lower takes tasks first (default 0, ties by id); replaces the list arrows
 enabled: true
+preset: balanced # optional id of presets/*.yaml; the keys below win over it
 model: claude/claude-opus-5-5
 thinking: high
 permission: full
@@ -241,6 +244,30 @@ such as `high` or `xhigh`). RPCs: `workboard.assistant.chat.open` takes `scope`,
 `workboard.assistant.pm.cards` takes `scope` (absent: global cards, `*`: all) and
 `workboard.assistant.scopes.list` lists the scopes.
 
+## presets/<id>.yaml
+
+A preset is a named bundle of agent settings. Strict schema; the id is the file name
+(lowercase letters, digits, dashes).
+
+```yaml
+# yaml-language-server: $schema=../.schema/preset.json
+name: Fast and cheap # required, up to 80 characters
+description: Haiku, low thinking, delegating eagerly
+model: claude/claude-haiku-4-5 # optional, provider/model
+thinking: low # optional thinking option id; null is the provider's default
+delegation: { when: aggressive } # optional partial, as in worker.md
+```
+
+`preset: <id>` goes in `workers/<id>/worker.md`, in `defaults.worker` and in a pipeline stage (not a
+`pm` stage). An unknown id is a `reference` issue naming the file and line. In active mode the
+board's RPCs write them: `workboard.factory.agent-settings.save` (a worker's or the defaults'
+preset, model, thinking, delegation; null removes a key), `presets.save` (create or update,
+refused when the file differs from the editor's `base`), `presets.delete` (refused while a stage,
+worker or the defaults use it) and `presets.apply` (sets `preset` on many targets in one commit;
+`clearOverrides` also removes their own model, thinking and delegation; a `pm` stage is refused).
+`workboard.factory.pipelines.get` lists the presets with who uses them, the defaults' and each
+worker's own values.
+
 ## pipelines/<id>.yaml
 
 A pipeline is a set of stages. A task enters at `start` when it leaves Ready, and the board keeps its
@@ -291,25 +318,30 @@ layout: # editor positions only; the engine ignores it
 
 Stage fields:
 
-| Field           | Meaning                                                                                                                   |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `role`          | Which worker runs it. `pm` makes the Project Manager run it (today's self review)                                         |
-| `worker`        | Optional: pin one worker. Otherwise the project's worker with that role, else its implement worker with the role's prompt |
-| `prompt`/`file` | Stage procedure. Defaults to `roles/<role>.md`                                                                            |
-| `model`         | Optional `provider/model` for this stage's agent; otherwise the worker's (not on a `pm` stage)                            |
-| `thinking`      | Optional thinking option id (or `null` for the provider's default); otherwise the worker's                                |
-| `delegation`    | Optional partial of the worker's `delegation` fields, applied over the worker's for this stage                            |
-| `session`       | `continue` (default: the role's last agent on this task continues) or `fresh`                                             |
-| `gate`          | After the stage, ask the user. Each option names its next stage, so the board advances with no PM turn                    |
-| `to`            | A stage id (the board advances), or a list of `{stage, when}` (the PM chooses)                                            |
-| `maxVisits`     | Default 3. One more visit sends the task to Needs you as `loop`                                                           |
+| Field           | Meaning                                                                                                                     |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `role`          | Which worker runs it. `pm` makes the Project Manager run it (today's self review)                                           |
+| `worker`        | Optional: pin one worker. Otherwise the project's worker with that role, else its implement worker with the role's prompt   |
+| `prompt`/`file` | Stage procedure. Defaults to `roles/<role>.md`                                                                              |
+| `preset`        | Optional id of `presets/<id>.yaml`: the stage's model, thinking and delegation unless it sets its own (not on a `pm` stage) |
+| `model`         | Optional `provider/model` for this stage's agent; otherwise the worker's (not on a `pm` stage)                              |
+| `thinking`      | Optional thinking option id (or `null` for the provider's default); otherwise the worker's                                  |
+| `delegation`    | Optional partial of the worker's `delegation` fields, applied over the worker's for this stage                              |
+| `session`       | `continue` (default: the role's last agent on this task continues) or `fresh`                                               |
+| `gate`          | After the stage, ask the user. Each option names its next stage, so the board advances with no PM turn                      |
+| `to`            | A stage id (the board advances), or a list of `{stage, when}` (the PM chooses)                                              |
+| `maxVisits`     | Default 3. One more visit sends the task to Needs you as `loop`                                                             |
 
-Agent settings resolve field by field: stage, then the worker (`workers/<id>/worker.md`), then
-`defaults.worker` in factory.yaml, and for `delegation` finally the host-wide settings of the
-delegation plugin. A run whose effective `delegation` is non-empty passes it to the agent as the
+Agent settings resolve field by field. Each level (the stage, the worker in
+`workers/<id>/worker.md`, `defaults.worker` in factory.yaml) is flattened first: its own `model`,
+`thinking` and `delegation` over those of its `preset` (delegation field by field). Then the
+levels chain: stage own, stage preset, worker own, worker preset, `defaults.worker` own,
+`defaults.worker` preset, and for `delegation` finally the host-wide settings of the delegation
+plugin. The compiler does the flattening, so stamps and agent starts see only effective values and
+the preset id is never hashed. A run whose effective `delegation` is non-empty passes it to the agent as the
 env `PASEO_DELEGATION_OVERRIDE` (JSON), which the plugin merges over the host settings; delegation
-only takes effect on Claude Opus and Fable sessions. A `pm` stage runs in the PM chat, so a `model`,
-`thinking` or `delegation` on it is a pipeline problem (`pm/worker.md` configures it). `session: continue`
+only takes effect on Claude Opus and Fable sessions. A `pm` stage runs in the PM chat, so a `preset`,
+`model`, `thinking` or `delegation` on it is a pipeline problem (`pm/worker.md` configures it). `session: continue`
 reuses the role's live agent, which cannot change model or system prompt, so the pipeline
 state records each agent's effective config hash (`agentConfigs`); a stage whose hash differs
 starts a new agent and says why in the orchestrator log. A run with no recorded hash keeps

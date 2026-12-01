@@ -53,6 +53,15 @@ export type CompiledWorker = {
   ownDelegation?: FactoryDelegation;
 };
 
+/** A preset as the editor shows it: what it sets (an unset field is absent or empty). */
+export type CompiledPreset = {
+  name: string;
+  description: string;
+  model?: string;
+  thinking?: string | null;
+  delegation: FactoryDelegation;
+};
+
 export type CompiledProject = {
   id: string;
   realPath: string;
@@ -151,8 +160,10 @@ export type CompiledFactory = {
   pipelines: CompiledPipeline[];
   /** Names of skills/*, for every worker. */
   sharedSkills: string[];
-  /** `defaults.worker.delegation`, for the editor's "Inherit" labels. */
+  /** `defaults.worker.delegation` (its preset's under it), for the editor's "Inherit" labels. */
   defaultDelegation: FactoryDelegation;
+  /** presets/*.yaml by id. */
+  presets: Record<string, CompiledPreset>;
 };
 
 export type CompileOptions = {
@@ -180,6 +191,34 @@ export function mergeDelegation(
 ): FactoryDelegation | undefined {
   const merged = { ...defined(base ?? {}), ...defined(over ?? {}) };
   return Object.keys(merged).length ? merged : undefined;
+}
+
+type AgentLevel = {
+  preset?: string;
+  model?: string;
+  thinking?: string | null;
+  delegation?: FactoryDelegation;
+};
+
+/**
+ * A level (a worker, `defaults.worker` or a stage) with its preset flattened in: the level's own
+ * model, thinking and delegation over the preset's, delegation field by field. The preset id stays
+ * out of what comes next, so only effective values reach the hashes and the agent.
+ */
+export function flattenLevel<T extends AgentLevel>(
+  level: T,
+  presets: Readonly<Record<string, CompiledPreset>>,
+): T {
+  const preset = level.preset ? presets[level.preset] : undefined;
+  if (!preset) return level;
+  const flat: T = { ...level };
+  const model = pick(level.model, preset.model);
+  const thinking = pick(level.thinking, preset.thinking);
+  const delegation = mergeDelegation(preset.delegation, level.delegation);
+  if (model !== undefined) flat.model = model;
+  if (thinking !== undefined) flat.thinking = thinking;
+  if (delegation !== undefined) flat.delegation = delegation;
+  return flat;
 }
 
 /** The first value that is not undefined (null counts as set). */
@@ -267,7 +306,21 @@ export function compileFactory(
   const errors: FactoryIssue[] = [];
   const warnings: FactoryIssue[] = [];
   const defaults = factory.factory.defaults ?? {};
-  const workerDefaults = defaults.worker ?? {};
+  const presets: Record<string, CompiledPreset> = Object.fromEntries(
+    (factory.presets ?? []).map(({ id, settings }) => [
+      id,
+      {
+        name: settings.name,
+        description: settings.description ?? "",
+        ...(settings.model !== undefined ? { model: settings.model } : {}),
+        ...(settings.thinking !== undefined
+          ? { thinking: settings.thinking }
+          : {}),
+        delegation: settings.delegation ?? {},
+      },
+    ]),
+  );
+  const workerDefaults = flattenLevel(defaults.worker ?? {}, presets);
   const pm = factory.pm.settings;
   // Project > pipeline > pm > standard.
   const pipelineAutonomy = (id: string | null | undefined) =>
@@ -331,7 +384,7 @@ export function compileFactory(
       a.id.localeCompare(b.id),
   );
   for (const worker of sorted) {
-    const own = worker.settings;
+    const own = flattenLevel(worker.settings, presets);
     let projectId: string | null = null;
     let autonomy = boardAutonomy;
     if (own.project) {
@@ -511,12 +564,13 @@ export function compileFactory(
         start: pipeline.start,
         autonomy: pipeline.autonomy ?? null,
         stages: Object.entries(pipeline.stages).map(([stageId, stage]) =>
-          compileStage(stageId, stage, prompts[stageId] ?? ""),
+          compileStage(stageId, stage, prompts[stageId] ?? "", presets),
         ),
         layout: pipeline.layout ?? {},
       })),
       sharedSkills: factory.skills.map((skill) => skill.name),
       defaultDelegation: workerDefaults.delegation ?? {},
+      presets,
     },
     errors,
     warnings,
@@ -559,9 +613,11 @@ function compilePms(
 
 function compileStage(
   id: string,
-  stage: PipelineStage,
+  declared: PipelineStage,
   prompt: string,
+  presets: Readonly<Record<string, CompiledPreset>>,
 ): CompiledStage {
+  const stage = flattenLevel(declared, presets);
   return {
     id,
     role: stage.role,

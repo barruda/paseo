@@ -48,7 +48,7 @@ export type FactoryIssue = {
   message: string;
 };
 
-const providerModel = z
+export const factoryModelSchema = z
   .string()
   .trim()
   .min(3)
@@ -87,7 +87,9 @@ export const factorySkillsSchema = z.union([
 
 /** Agent settings a worker may set and `defaults.worker` may give every worker. */
 const workerSettingsShape = {
-  model: providerModel.optional(),
+  /** Id of presets/*.yaml: model, thinking and delegation this level takes unless it sets its own. */
+  preset: factoryIdSchema.optional(),
+  model: factoryModelSchema.optional(),
   thinking: z.string().trim().min(1).nullable().optional(),
   permission: permission.optional(),
   /** Feature providers (OpenCode, Cursor...). */
@@ -121,6 +123,16 @@ export const factoryFileSchema = z.strictObject({
     .optional(),
 });
 export type FactoryFile = z.infer<typeof factoryFileSchema>;
+
+/** presets/<id>.yaml: a named model, thinking and delegation that workers and stages can take. */
+export const presetFileSchema = z.strictObject({
+  name: z.string().trim().min(1).max(80),
+  description: z.string().optional(),
+  model: factoryModelSchema.optional(),
+  thinking: z.string().trim().min(1).nullable().optional(),
+  delegation: factoryDelegationSchema.optional(),
+});
+export type PresetFile = z.infer<typeof presetFileSchema>;
 
 export const factoryColumnSchema = z.strictObject({
   id: stageSchema,
@@ -213,7 +225,7 @@ export type WorkerFrontmatter = z.infer<typeof workerFrontmatterSchema>;
 export const pmFrontmatterSchema = z.strictObject({
   role: z.literal("foreman").optional(),
   enabled: z.boolean().optional(),
-  model: providerModel.optional(),
+  model: factoryModelSchema.optional(),
   thinking: z.string().trim().min(1).nullable().optional(),
   permission: permission.optional(),
   autoAccept: z.boolean().optional(),
@@ -290,7 +302,7 @@ export const scopedPmFileSchema = z.strictObject({
   /** Where the chat runs; defaults to `home`. */
   cwd: z.string().trim().min(1).optional(),
   /** Overrides of the global Project Manager chat's settings. */
-  model: providerModel.optional(),
+  model: factoryModelSchema.optional(),
   thinking: z.string().trim().min(1).nullable().optional(),
 });
 export type ScopedPmFile = z.infer<typeof scopedPmFileSchema>;
@@ -313,7 +325,8 @@ export const pipelineStageSchema = z.strictObject({
   /** Pins one worker; otherwise the project's worker with the role, else its implement worker. */
   worker: factoryIdSchema.optional(),
   /** Agent overrides of this stage (not `pm`): they win over the worker's and the defaults'. */
-  model: providerModel.optional(),
+  preset: factoryIdSchema.optional(),
+  model: factoryModelSchema.optional(),
   thinking: z.string().trim().min(1).nullable().optional(),
   delegation: factoryDelegationSchema.optional(),
   /** The stage procedure. Defaults to roles/<role>.md. */
@@ -391,6 +404,7 @@ export const FACTORY_JSON_SCHEMAS = {
   "worker.json": workerFrontmatterSchema,
   "pm.json": pmFrontmatterSchema,
   "pipeline.json": pipelineFileSchema,
+  "preset.json": presetFileSchema,
   "scoped-pm.json": scopedPmFileSchema, // CUSTOM(scoped-pm)
 } as const;
 
@@ -430,6 +444,8 @@ export type LoadedFactory = {
     /** Each stage's procedure: its `prompt`, its `file`'s text, else roles/<role>.md. */
     prompts: Record<string, string>;
   }>;
+  /** presets/*.yaml. */
+  presets: Array<{ id: string; file: string; settings: PresetFile }>;
   /**
    * CUSTOM(scoped-pm): pms/*.yaml. A PM with a problem (unknown project, a project another PM
    * already owns, a missing folder) is listed with `problems` and stays inactive.

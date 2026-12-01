@@ -14,7 +14,11 @@ import {
   type CompiledFactory,
 } from "../../shared/factory/compile";
 import { diffFactory, type LiveIds } from "../../shared/factory/diff";
-import type { FactoryIssue, PipelineFile } from "../../shared/factory/schema";
+import type {
+  FactoryDelegation,
+  FactoryIssue,
+  PipelineFile,
+} from "../../shared/factory/schema";
 import {
   FACTORY_DIFFERENCE_LIMIT,
   formatFactoryIssue,
@@ -41,6 +45,14 @@ import {
   type FieldEdit,
   type FileEdit,
 } from "../../shared/factory/edits";
+import {
+  agentOwnOf,
+  presetReferrers,
+  presetTargetKey,
+  type AgentOwn,
+  type Preset,
+  type PresetTarget,
+} from "../../shared/factory/presets";
 import { renameStageKeys } from "../../shared/factory/pipeline-edit";
 import type { AutonomyPresetId } from "../../shared/autonomy";
 import type { Data } from "../../shared/model";
@@ -82,6 +94,31 @@ export const FACTORY_RENAME_COLLISION_ERROR =
 /** The project autonomy combobox named a project Paseo no longer has. */
 export const FACTORY_PROJECT_MISSING_ERROR =
   "This project is no longer in Paseo";
+
+/** An agent-settings or preset write named a worker the factory no longer has. */
+export const FACTORY_WORKER_MISSING_ERROR =
+  "This worker is no longer in the factory";
+/** A write named a preset the factory does not have. */
+export const FACTORY_PRESET_MISSING_ERROR =
+  "This preset is no longer in the factory";
+/** Applying a preset to a pm stage: it runs in the PM chat, which takes no preset. */
+export const FACTORY_PM_STAGE_PRESET_ERROR =
+  "A pm stage runs in the PM chat and takes no preset";
+/** A preset target names a stage the factory no longer has. */
+export const FACTORY_STAGE_MISSING_ERROR =
+  "This stage is no longer in the factory";
+
+const hasKeys = (value: unknown) =>
+  typeof value === "object" && value !== null && Object.keys(value).length > 0;
+
+/** The agent keys a level may carry; `null` in a save removes the key. */
+export type AgentSettingsChange = {
+  preset?: string | null;
+  model?: string | null;
+  thinking?: string | null;
+  delegation?: FactoryDelegation | null;
+};
+const AGENT_KEYS = ["preset", "model", "thinking", "delegation"] as const;
 
 export type Unwatch = () => void;
 /** Calls `changed` on any change of the folder's direct entries. */
@@ -269,9 +306,18 @@ export class FactoryShadow {
   /** The loaded pipeline files and default of the compile above. */
   private pipelines: Pick<
     AppliedFactory,
-    "pipelines" | "defaultPipeline" | "pmAutonomy" | "projectAutonomy"
+    | "pipelines"
+    | "defaultPipeline"
+    | "pmAutonomy"
+    | "projectAutonomy"
+    | "presets"
+    | "defaultsOwn"
+    | "workersOwn"
   > = {
     pipelines: {},
+    presets: {},
+    defaultsOwn: {},
+    workersOwn: {},
     defaultPipeline: null,
     pmAutonomy: null,
     projectAutonomy: {},
@@ -576,6 +622,162 @@ export class FactoryShadow {
   }
 
   /**
+   * Active mode: sets (a value) or removes (null) the preset, model, thinking and delegation of
+   * `defaults.worker` or of one worker; an omitted key stays. An empty delegation removes the key.
+   */
+  async saveAgentSettings(
+    target: { kind: "defaults" } | { kind: "worker"; id: string },
+    change: AgentSettingsChange,
+  ): Promise<void> {
+    const keys: Record<string, unknown> = {};
+    for (const key of AGENT_KEYS) {
+      const value = change[key];
+      if (value === undefined) continue;
+      keys[key] =
+        value === null || (key === "delegation" && !hasKeys(value))
+          ? null
+          : value;
+    }
+    await this.edit(
+      (applied) => {
+        if (
+          typeof keys.preset === "string" &&
+          !Object.hasOwn(applied.presets, keys.preset)
+        )
+          throw new Error(FACTORY_PRESET_MISSING_ERROR);
+        if (target.kind === "worker") {
+          if (!Object.hasOwn(applied.workersOwn, target.id))
+            throw new Error(FACTORY_WORKER_MISSING_ERROR);
+          return [
+            {
+              file: `workers/${target.id}/worker.md`,
+              fields: keyEdits(keys),
+            },
+          ];
+        }
+        return [
+          {
+            file: "factory.yaml",
+            fields: keyEdits(keys).map((field) => ({
+              ...field,
+              path: ["defaults", "worker", ...field.path],
+            })),
+          },
+        ];
+      },
+      target.kind === "defaults"
+        ? `ui: factory defaults worker ${Object.keys(keys).join(", ")}`
+        : undefined,
+    );
+  }
+
+  /**
+   * Active mode: creates or updates `presets/<id>.yaml`. `base` is the preset the editor loaded
+   * (null for a new one); the write refuses when the file differs from it.
+   */
+  async savePreset(
+    id: string,
+    base: Preset | null,
+    preset: Preset,
+  ): Promise<void> {
+    await this.edit((applied) => {
+      const current = Object.hasOwn(applied.presets, id)
+        ? applied.presets[id]!
+        : null;
+      if (!sameConfig(current, base)) throw new Error(FACTORY_CHANGED_ERROR);
+      const ordered: Preset = {
+        name: preset.name,
+        ...(preset.description !== undefined
+          ? { description: preset.description }
+          : {}),
+        ...(preset.model !== undefined ? { model: preset.model } : {}),
+        ...(preset.thinking !== undefined ? { thinking: preset.thinking } : {}),
+        ...(preset.delegation !== undefined && hasKeys(preset.delegation)
+          ? { delegation: preset.delegation }
+          : {}),
+      };
+      const fields = diffFields(current ?? {}, ordered);
+      if (!fields.length) return [];
+      return [
+        {
+          file: `presets/${id}.yaml`,
+          fields,
+          target: ordered,
+          create: `# yaml-language-server: $schema=../.schema/preset.json\n`,
+        },
+      ];
+    });
+  }
+
+  /** Active mode: deletes `presets/<id>.yaml`; refuses while a stage, worker or the defaults use it. */
+  async deletePreset(id: string): Promise<void> {
+    await this.edit((applied) => {
+      if (!Object.hasOwn(applied.presets, id))
+        throw new Error(FACTORY_PRESET_MISSING_ERROR);
+      const users = presetReferrers(id, {
+        pipelines: applied.pipelines,
+        defaults: applied.defaultsOwn,
+        workers: applied.workersOwn,
+      });
+      if (users.length)
+        throw new Error(
+          `The preset "${id}" is still used by: ${users.map(presetTargetKey).join(", ")}`,
+        );
+      return [{ file: `presets/${id}.yaml`, text: null }];
+    });
+  }
+
+  /**
+   * Active mode: sets `preset: <id>` on every target in one commit. `clearOverrides` also removes
+   * the target's own model, thinking and delegation, so the preset's values take effect. A pm
+   * stage refuses the whole call.
+   */
+  async applyPreset(
+    id: string,
+    targets: readonly PresetTarget[],
+    clearOverrides: boolean,
+  ): Promise<void> {
+    await this.edit(
+      (applied) => {
+        if (!Object.hasOwn(applied.presets, id))
+          throw new Error(FACTORY_PRESET_MISSING_ERROR);
+        const files = new Map<string, FieldEdit[]>();
+        const add = (file: string, prefix: Array<string>) => {
+          const fields: FieldEdit[] = [
+            { path: [...prefix, "preset"], value: id },
+          ];
+          if (clearOverrides)
+            for (const key of ["model", "thinking", "delegation"])
+              fields.push({ path: [...prefix, key], remove: true });
+          files.set(file, [...(files.get(file) ?? []), ...fields]);
+        };
+        const seen = new Set<string>();
+        for (const target of targets) {
+          const key = presetTargetKey(target);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          if (target.kind === "defaults")
+            add("factory.yaml", ["defaults", "worker"]);
+          else if (target.kind === "worker") {
+            if (!Object.hasOwn(applied.workersOwn, target.id))
+              throw new Error(FACTORY_WORKER_MISSING_ERROR);
+            add(`workers/${target.id}/worker.md`, []);
+          } else {
+            const stage =
+              applied.pipelines[target.pipeline]?.stages[target.stage];
+            if (!stage) throw new Error(FACTORY_STAGE_MISSING_ERROR);
+            if (stage.role === "pm")
+              throw new Error(FACTORY_PM_STAGE_PRESET_ERROR);
+            add(`pipelines/${target.pipeline}.yaml`, ["stages", target.stage]);
+          }
+        }
+        return [...files].map(([file, fields]) => ({ file, fields }));
+      },
+      `ui: apply preset ${id} to ${targets.length} target${targets.length === 1 ? "" : "s"}${clearOverrides ? " (overrides cleared)" : ""}`,
+    );
+  }
+
+  /**
    * One factory edit: the loaded compile must be valid and current (a file changed on disk since
    * it was read loads it again and refuses the edit), the result must load and compile, then it
    * is committed `ui: <what changed>` and loaded at once, so the reply already shows it.
@@ -773,6 +975,16 @@ export class FactoryShadow {
       this.pipelines = {
         pipelines: Object.fromEntries(
           loaded.factory.pipelines.map(({ id, pipeline }) => [id, pipeline]),
+        ),
+        presets: Object.fromEntries(
+          loaded.factory.presets.map(({ id, settings }) => [id, settings]),
+        ),
+        defaultsOwn: agentOwnOf(loaded.factory.factory.defaults?.worker ?? {}),
+        workersOwn: Object.fromEntries(
+          loaded.factory.workers.map(({ id, settings }) => [
+            id,
+            agentOwnOf(settings),
+          ]),
         ),
         defaultPipeline: loaded.factory.factory.defaults?.pipeline ?? null,
         pmAutonomy: loaded.factory.pm.settings.autonomy ?? null,

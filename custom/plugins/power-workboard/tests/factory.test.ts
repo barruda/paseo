@@ -662,6 +662,7 @@ describe("JSON Schema", () => {
       "worker.json",
       "pm.json",
       "pipeline.json",
+      "preset.json",
       "scoped-pm.json", // CUSTOM(scoped-pm)
     ]);
     for (const schema of Object.values(schemas)) {
@@ -720,6 +721,7 @@ describe("bin/factory", () => {
       "worker.json",
       "pm.json",
       "pipeline.json",
+      "preset.json",
       "scoped-pm.json", // CUSTOM(scoped-pm)
     ]);
     const factory = JSON.parse(
@@ -731,5 +733,186 @@ describe("bin/factory", () => {
 
   it("rejects an unknown command", async () => {
     expect((await run(["frobnicate"])).code).toBe(2);
+  });
+});
+
+describe("presets", () => {
+  const presetFactory = (extra: FactoryFiles = {}): FactoryFiles => ({
+    "factory.yaml": `schemaVersion: pwb/v1alpha1
+name: presets
+defaults:
+  worker:
+    preset: base
+    thinking: t-defaults
+`,
+    "presets/base.yaml": `name: Base
+description: The shared base
+model: m/base
+thinking: t-base
+delegation: { enabled: false, when: conservative, review: true }
+`,
+    "presets/wp.yaml": `name: Worker preset
+model: m/worker
+delegation: { when: balanced, searchModel: haiku }
+`,
+    "presets/sp.yaml": `name: Stage preset
+thinking: t-stage
+delegation: { when: aggressive }
+`,
+    "roles/implement.md": "Implement.\n",
+    "workers/w/worker.md": `---
+preset: wp
+delegation: { review: false }
+---
+`,
+    "pipelines/flow.yaml": `start: a
+stages:
+  a:
+    role: implement
+    preset: sp
+    delegation: { searchModel: sonnet }
+    to: b
+  b:
+    role: implement
+    preset: sp
+    thinking: t-own
+    to: end
+`,
+    ...extra,
+  });
+  const compile = async (files: FactoryFiles) => {
+    const loaded = await loadFactory(await writeFactory(files));
+    expect(loaded.errors).toEqual([]);
+    return compileFactory(loaded.factory!, { projectIdForPath: () => null })
+      .compiled!;
+  };
+
+  it("flattens each level, then stage > worker > defaults, own over preset", async () => {
+    const compiled = await compile(presetFactory());
+    const worker = compiled.workers[0]!;
+    // Worker preset beats the defaults' (own and preset); thinking comes from defaults' own.
+    expect(worker.config.provider).toBe("m/worker");
+    expect(worker.config.thinkingOptionId).toBe("t-defaults");
+    expect(worker.config.delegation).toEqual({
+      enabled: false,
+      when: "balanced",
+      review: false,
+      searchModel: "haiku",
+    });
+    expect(worker.ownDelegation).toEqual({
+      when: "balanced",
+      review: false,
+      searchModel: "haiku",
+    });
+    expect(compiled.defaultDelegation).toEqual({
+      enabled: false,
+      when: "conservative",
+      review: true,
+    });
+    const [a, b] = compiled.pipelines[0]!.stages;
+    // Stage preset over the worker; the stage's own over its preset.
+    expect(effectiveAgent(worker.config, a)).toMatchObject({
+      provider: "m/worker",
+      thinkingOptionId: "t-stage",
+      delegation: {
+        enabled: false,
+        when: "aggressive",
+        review: false,
+        searchModel: "sonnet",
+      },
+    });
+    expect(effectiveAgent(worker.config, b).thinkingOptionId).toBe("t-own");
+    // Only flattened values reach the compiled stage: no preset id anywhere.
+    expect(JSON.stringify(compiled.pipelines)).not.toContain("preset");
+    expect(JSON.stringify(compiled.workers)).not.toContain("preset");
+  });
+
+  it("a preset's null thinking is the provider's default; the level's own thinking still wins", async () => {
+    const compiled = await compile(
+      presetFactory({
+        "presets/base.yaml": "name: Base\nthinking: null\n",
+        "factory.yaml": `schemaVersion: pwb/v1alpha1
+name: presets
+defaults:
+  worker:
+    preset: base
+`,
+      }),
+    );
+    expect(compiled.workers[0]!.config.thinkingOptionId).toBeNull();
+  });
+
+  it("compiles presets by id", async () => {
+    const compiled = await compile(presetFactory());
+    expect(compiled.presets.base).toEqual({
+      name: "Base",
+      description: "The shared base",
+      model: "m/base",
+      thinking: "t-base",
+      delegation: { enabled: false, when: "conservative", review: true },
+    });
+    expect(compiled.presets.sp).toEqual({
+      name: "Stage preset",
+      description: "",
+      thinking: "t-stage",
+      delegation: { when: "aggressive" },
+    });
+  });
+
+  it("an unknown preset id is a reference issue with its line, at every level", async () => {
+    const loaded = await loadFactory(
+      await writeFactory(
+        presetFactory({
+          "factory.yaml": `schemaVersion: pwb/v1alpha1
+name: presets
+defaults:
+  worker:
+    preset: nope-defaults
+`,
+          "workers/w/worker.md": "---\nname: W\npreset: nope-worker\n---\n",
+          "pipelines/flow.yaml": `start: a
+stages:
+  a:
+    role: implement
+    preset: nope-stage
+    to: end
+`,
+        }),
+      ),
+    );
+    expect(loaded.factory).toBeNull();
+    expect(
+      loaded.errors.map(
+        (issue) => `${issue.kind} ${issue.file}:${issue.line} ${issue.message}`,
+      ),
+    ).toEqual([
+      "reference workers/w/worker.md:3 preset: no presets/nope-worker.yaml",
+      "reference factory.yaml:5 defaults.worker.preset: no presets/nope-defaults.yaml",
+      "reference pipelines/flow.yaml:5 stages.a.preset: no presets/nope-stage.yaml",
+    ]);
+  });
+
+  it("presets/ is a known folder; its files are strict and need an id and a name", async () => {
+    const loaded = await loadFactory(
+      await writeFactory({
+        ...MINIMAL_FACTORY,
+        "presets/ok.yaml": "name: Ok\n",
+        "presets/Bad_Id.yaml": "name: Bad\n",
+        "presets/typo.yaml": "name: Typo\nmodle: m/x\n",
+        "presets/nameless.yaml": "model: m/x\n",
+        "presets/notes.txt": "x\n",
+      }),
+    );
+    const found = loaded.errors.map((issue) => `${issue.kind} ${issue.file}`);
+    expect(found).toContain("invalid-id presets/Bad_Id.yaml");
+    expect(found).toContain("schema presets/typo.yaml");
+    expect(found).toContain("schema presets/nameless.yaml");
+    expect(found).toContain("unknown-file presets/notes.txt");
+    expect(found).not.toContain("unknown-file presets");
+    expect(found).not.toContain("unknown-file presets/ok.yaml");
+  });
+
+  it("the JSON Schemas include preset.json", () => {
+    expect(Object.keys(factoryJsonSchemas())).toContain("preset.json");
   });
 });

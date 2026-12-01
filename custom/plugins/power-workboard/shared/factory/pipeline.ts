@@ -62,11 +62,14 @@ export function pipelineProblems(pipeline: PipelineFile): PipelineProblem[] {
         message: `"${id}" is a built-in stage; pick another id`,
       });
     if (stage.role === "pm")
-      for (const key of ["model", "thinking", "delegation"] as const)
+      for (const key of ["preset", "model", "thinking", "delegation"] as const)
         if (stage[key] !== undefined)
           problems.push({
             path: at(key),
-            message: `A pm stage runs in the PM chat: set ${key} in pm/worker.md`,
+            message:
+              key === "preset"
+                ? "A pm stage runs in the PM chat: it takes no preset; set model, thinking and delegation in pm/worker.md"
+                : `A pm stage runs in the PM chat: set ${key} in pm/worker.md`,
           });
     if (stage.prompt !== undefined && stage.file !== undefined)
       problems.push({

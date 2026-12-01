@@ -1,5 +1,8 @@
 // CUSTOM(factory): the revision stamp's worker config hash (docs/factory.md, ticket 5).
 import { describe, expect, it } from "vitest";
+import { compileFactory } from "../shared/factory/compile";
+import { loadFactory } from "../server/factory/loader";
+import { writeFactory } from "./factory-fixtures";
 import {
   compiledWorkerConfigHash,
   workerConfigHash,
@@ -205,5 +208,82 @@ describe("stamp fields on stored data", () => {
       workerId: null,
       workerConfigHash: null,
     });
+  });
+});
+
+// CUSTOM(factory): presets flatten in the compiler; only effective values are hashed.
+describe("presets and the hash", () => {
+  const hashes = async (files: Record<string, string>) => {
+    const loaded = await loadFactory(
+      await writeFactory({
+        "factory.yaml": "schemaVersion: pwb/v1alpha1\nname: x\n",
+        "roles/implement.md": "Implement.\n",
+        ...files,
+      }),
+    );
+    expect(loaded.errors).toEqual([]);
+    const { compiled } = compileFactory(loaded.factory!, {
+      projectIdForPath: () => null,
+    });
+    const worker = compiled!.workers[0]!;
+    return {
+      worker: compiledWorkerConfigHash(worker),
+      stage: compiledWorkerConfigHash(
+        worker,
+        compiled!.pipelines[0]!.stages[0],
+      ),
+    };
+  };
+  const INLINE = {
+    "workers/w/worker.md": `---
+model: m/x
+thinking: high
+delegation: { when: aggressive }
+---
+`,
+    "pipelines/flow.yaml": `start: a
+stages:
+  a:
+    role: implement
+    model: m/y
+    delegation: { review: true }
+    to: end
+`,
+  };
+  const PRESETS = {
+    "presets/w.yaml":
+      "name: W\nmodel: m/x\nthinking: high\ndelegation: { when: aggressive }\n",
+    "presets/s.yaml": "name: S\nmodel: m/y\ndelegation: { review: true }\n",
+    "workers/w/worker.md": "---\npreset: w\n---\n",
+    "pipelines/flow.yaml": `start: a
+stages:
+  a:
+    role: implement
+    preset: s
+    to: end
+`,
+  };
+
+  it("a worker and stage with no presets keep their hash, and an unused preset changes nothing", async () => {
+    const plain = await hashes(INLINE);
+    expect(
+      await hashes({
+        ...INLINE,
+        "presets/unused.yaml": "name: Unused\nmodel: m/z\nthinking: low\n",
+      }),
+    ).toEqual(plain);
+    expect(plain.worker).not.toBe(plain.stage);
+  });
+
+  it("the same effective values hash the same through a preset or inline; the id is not hashed", async () => {
+    const inline = await hashes(INLINE);
+    expect(await hashes(PRESETS)).toEqual(inline);
+    expect(
+      await hashes({
+        ...PRESETS,
+        "presets/renamed.yaml": PRESETS["presets/w.yaml"],
+        "workers/w/worker.md": "---\npreset: renamed\n---\n",
+      }),
+    ).toEqual(inline);
   });
 });

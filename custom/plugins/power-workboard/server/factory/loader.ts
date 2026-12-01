@@ -18,6 +18,7 @@ import {
   factoryIdSchema,
   pipelineFileSchema,
   pmFrontmatterSchema,
+  presetFileSchema,
   projectFileSchema,
   scopedPmFileSchema, // CUSTOM(scoped-pm)
   skillFrontmatterSchema,
@@ -52,6 +53,7 @@ const ROOT_ENTRIES = new Set([
   "projects",
   "pms", // CUSTOM(scoped-pm)
   "pipelines",
+  "presets",
   "roles",
   "skills",
   "templates",
@@ -320,7 +322,15 @@ export async function loadFactory(
         line: null,
         message: `${problem}; the scoped PM stays inactive`,
       });
-    pms.push({ id, file, settings: pm.data, home: pmHome, shared, cwd, problems });
+    pms.push({
+      id,
+      file,
+      settings: pm.data,
+      home: pmHome,
+      shared,
+      cwd,
+      problems,
+    });
   }
 
   const pipelines: Array<
@@ -348,6 +358,25 @@ export async function loadFactory(
         source: pipeline.source,
       });
   }
+
+  const presets: LoadedFactory["presets"] = [];
+  for (const entry of await checkEntries(
+    "presets",
+    (entry) => entry.isFile() && entry.name.endsWith(".yaml"),
+    "presets/ holds one <id>.yaml per preset",
+  )) {
+    const file = `presets/${entry.name}`;
+    const id = entry.name.slice(0, -".yaml".length);
+    if (!validId(id, file)) continue;
+    const preset = await yamlFile(file, presetFileSchema);
+    if (!preset) continue;
+    presets.push({ id, file, settings: preset.data });
+  }
+  const presetIds = new Set(presets.map((preset) => preset.id));
+  /** Every preset file with a valid id, so a broken one is not also reported as missing. */
+  for (const entry of (await list("presets")) ?? [])
+    if (entry.isFile() && entry.name.endsWith(".yaml"))
+      presetIds.add(entry.name.slice(0, -".yaml".length));
 
   const roleNames = new Set<string>(STAGE_ROLES);
   const roles: LoadedFactory["roles"] = {};
@@ -378,6 +407,13 @@ export async function loadFactory(
         `project: no projects/${project}.yaml`,
         source.lineOf(["project"]),
       );
+    if (worker.settings.preset && !presetIds.has(worker.settings.preset))
+      issue(
+        "reference",
+        worker.file,
+        `preset: no presets/${worker.settings.preset}.yaml`,
+        source.lineOf(["preset"]),
+      );
     if (boardFile && pool && !poolIds.has(pool))
       issue(
         "reference",
@@ -393,6 +429,14 @@ export async function loadFactory(
       "factory.yaml",
       `defaults.worker.pool: no pool "${defaultPool}" in board.yaml`,
       factoryFile!.source.lineOf(["defaults", "worker", "pool"]),
+    );
+  const defaultPreset = factoryFile?.data.defaults?.worker?.preset;
+  if (defaultPreset && !presetIds.has(defaultPreset))
+    issue(
+      "reference",
+      "factory.yaml",
+      `defaults.worker.preset: no presets/${defaultPreset}.yaml`,
+      factoryFile!.source.lineOf(["defaults", "worker", "preset"]),
     );
   const byPath = new Map<string, string>();
   for (const project of projects) {
@@ -435,6 +479,13 @@ export async function loadFactory(
           file,
           `stages.${stageId}.worker: no workers/${stage.worker}/worker.md`,
           line("worker"),
+        );
+      if (stage.preset && !presetIds.has(stage.preset))
+        issue(
+          "reference",
+          file,
+          `stages.${stageId}.preset: no presets/${stage.preset}.yaml`,
+          line("preset"),
         );
       if (stage.prompt !== undefined) prompts[stageId] = stage.prompt;
       else if (stage.file !== undefined) {
@@ -523,6 +574,7 @@ export async function loadFactory(
       projects,
       pms, // CUSTOM(scoped-pm)
       pipelines: loadedPipelines,
+      presets,
       roles,
       skills,
     },

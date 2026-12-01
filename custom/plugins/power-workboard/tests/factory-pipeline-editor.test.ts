@@ -16,6 +16,9 @@ import { pipelineStrings } from "../client/pipeline-strings";
 import {
   FACTORY_CHANGED_ERROR,
   FACTORY_PIPELINE_MISSING_ERROR,
+  FACTORY_PM_STAGE_PRESET_ERROR,
+  FACTORY_PRESET_MISSING_ERROR,
+  FACTORY_WORKER_MISSING_ERROR,
   FACTORY_RENAME_COLLISION_ERROR,
   renameCollides,
 } from "../server/factory/shadow";
@@ -27,7 +30,14 @@ import {
   updateStage,
   type PipelineDraft,
 } from "../shared/factory/pipeline-edit";
-import { factoryPipelineSaveRpc, factoryPipelinesRpc } from "../shared/rpc";
+import {
+  factoryAgentSettingsSaveRpc,
+  factoryPipelineSaveRpc,
+  factoryPipelinesRpc,
+  factoryPresetApplyRpc,
+  factoryPresetDeleteRpc,
+  factoryPresetSaveRpc,
+} from "../shared/rpc";
 import {
   boot,
   disposeBooted,
@@ -227,6 +237,10 @@ Work at night, from the factory.
         model: "claude/claude-sonnet-5-5",
         thinking: "medium",
         delegation: { review: false },
+        own: {
+          model: "claude/claude-sonnet-5-5",
+          delegation: { review: false },
+        },
       },
     });
     expect(current.defaultDelegation).toEqual({ enabled: true, review: true });
@@ -430,5 +444,315 @@ describe("pipeline editor: autonomy", () => {
     expect(autonomySummary("standard", pipelineStrings("en"))).toBe(
       "The user decides: the merge ok of a critical project; product decisions; actions with no backup and no revert. Breaker: 15 min.",
     );
+  });
+});
+
+// CUSTOM(factory): presets and the agent settings of workers and defaults.
+describe("presets: writes and view", () => {
+  const FAST = `name: Fast
+description: Cheap and quick
+model: claude/claude-haiku-4-5
+thinking: low
+delegation: { when: aggressive }
+`;
+  const PM_FLOW = `start: review
+stages:
+  review:
+    role: pm
+    prompt: Review it.
+    to: deliver
+`;
+  const bootPresets = () =>
+    boot({
+      files: {
+        "pipelines/flow.yaml": FLOW,
+        "pipelines/pmflow.yaml": PM_FLOW,
+        "pm/worker.md": PM_STANDARD,
+        "roles/verify.md": "Verify it, with evidence.\n",
+        "presets/fast.yaml": FAST,
+        "presets/deep.yaml": "name: Deep\nthinking: high\n",
+      },
+    });
+  const agent = (s: Booted, input: unknown) => {
+    const { target, ...change } =
+      factoryAgentSettingsSaveRpc.input.parse(input);
+    return s.factory.saveAgentSettings(target, change);
+  };
+  const apply = (s: Booted, input: unknown) => {
+    const parsed = factoryPresetApplyRpc.input.parse(input);
+    return s.factory.applyPreset(
+      parsed.id,
+      parsed.targets,
+      parsed.clearOverrides,
+    );
+  };
+
+  it("the view lists presets with who uses them, the defaults' and workers' own values, and no host delegation", async () => {
+    const s = await bootPresets();
+    await agent(s, {
+      target: { kind: "worker", id: "night" },
+      preset: "fast",
+    });
+    await apply(s, {
+      id: "deep",
+      targets: [
+        { kind: "stage", pipeline: "flow", stage: "check" },
+        { kind: "defaults" },
+      ],
+      clearOverrides: false,
+    });
+    const current = view(s);
+    expect(current.hostDelegation).toBeNull();
+    expect(current.presets!.fast).toEqual({
+      name: "Fast",
+      description: "Cheap and quick",
+      model: "claude/claude-haiku-4-5",
+      thinking: "low",
+      delegation: { when: "aggressive" },
+      usedBy: [{ kind: "worker", id: "night" }],
+    });
+    expect(current.presets!.deep!.usedBy).toEqual([
+      { kind: "defaults" },
+      { kind: "stage", pipeline: "flow", stage: "check" },
+    ]);
+    expect(current.defaults).toEqual({
+      preset: "deep",
+      model: "claude/claude-opus-5-5",
+      thinking: "medium",
+    });
+    expect(current.workerAgents!.night!.own).toMatchObject({ preset: "fast" });
+    // Effective: the worker's own model and thinking beat its preset's.
+    expect(current.workerAgents!.night).toMatchObject({
+      model: "claude/claude-sonnet-5-5",
+      thinking: "high",
+      delegation: { when: "aggressive" },
+    });
+  });
+
+  it("agentSettings.save sets and removes keys of a worker, one commit each, other keys kept", async () => {
+    const s = await bootPresets();
+    await agent(s, {
+      target: { kind: "worker", id: "night" },
+      preset: "fast",
+      delegation: { enabled: true },
+    });
+    const written = await readRoot(s.root, "workers/night/worker.md");
+    expect(written).toContain("preset: fast");
+    expect(written).toMatch(/delegation:\s+enabled: true|delegation: \{/);
+    expect(written).toContain("# The night shift runs on Sonnet.");
+    expect(gitLog(s.root)).toEqual([
+      "ui: workers/night preset, delegation",
+      "fixture",
+    ]);
+    // Omitted keys stay; null removes; an empty delegation removes too.
+    await agent(s, {
+      target: { kind: "worker", id: "night" },
+      model: null,
+      delegation: {},
+    });
+    const after = await readRoot(s.root, "workers/night/worker.md");
+    expect(after).toContain("preset: fast");
+    expect(after).not.toMatch(/delegation|model:/);
+    expect(after).toContain("thinking: high");
+    expect(gitOut(s.root, "status", "--porcelain")).toBe("");
+  });
+
+  it("agentSettings.save writes defaults.worker keeping its other keys", async () => {
+    const s = await bootPresets();
+    await agent(s, {
+      target: { kind: "defaults" },
+      preset: "deep",
+      thinking: null,
+      delegation: { review: false },
+    });
+    const text = await readRoot(s.root, "factory.yaml");
+    expect(text).toContain("preset: deep");
+    expect(text).toContain("model: claude/claude-opus-5-5");
+    expect(text).not.toContain("thinking:");
+    expect(text).toContain("action: notify");
+    expect(view(s).defaults).toEqual({
+      preset: "deep",
+      model: "claude/claude-opus-5-5",
+      delegation: { review: false },
+    });
+    expect(gitLog(s.root)).toHaveLength(2);
+  });
+
+  it("agentSettings.save refuses an unknown preset or worker and writes nothing", async () => {
+    const s = await bootPresets();
+    await expect(
+      agent(s, { target: { kind: "defaults" }, preset: "nope" }),
+    ).rejects.toThrow(FACTORY_PRESET_MISSING_ERROR);
+    await expect(
+      agent(s, { target: { kind: "worker", id: "ghost" }, model: null }),
+    ).rejects.toThrow(FACTORY_WORKER_MISSING_ERROR);
+    expect(gitLog(s.root)).toEqual(["fixture"]);
+    expect(gitOut(s.root, "status", "--porcelain")).toBe("");
+  });
+
+  it("presets.save creates, updates, and refuses a stale base", async () => {
+    const s = await bootPresets();
+    const save = (input: unknown) => {
+      const parsed = factoryPresetSaveRpc.input.parse(input);
+      return s.factory.savePreset(parsed.id, parsed.base, parsed.preset);
+    };
+    await save({
+      id: "new-one",
+      base: null,
+      preset: { name: "New", model: "codex/gpt-5" },
+    });
+    expect(await readRoot(s.root, "presets/new-one.yaml")).toBe(
+      "# yaml-language-server: $schema=../.schema/preset.json\n\nname: New\nmodel: codex/gpt-5\n",
+    );
+    expect(gitLog(s.root)[0]).toBe("ui: add presets/new-one");
+    // Update keeps comments of untouched keys.
+    const base = view(s).presets!.fast!;
+    const { usedBy: _usedBy, ...baseFile } = base;
+    await save({
+      id: "fast",
+      base: {
+        name: baseFile.name,
+        description: baseFile.description,
+        model: baseFile.model,
+        thinking: baseFile.thinking,
+        delegation: baseFile.delegation,
+      },
+      preset: {
+        name: "Fast!",
+        model: "claude/claude-haiku-4-5",
+        thinking: "low",
+        delegation: { when: "aggressive" },
+        description: "Cheap and quick",
+      },
+    });
+    const updated = await readRoot(s.root, "presets/fast.yaml");
+    expect(updated).toContain("name: Fast!");
+    expect(gitLog(s.root)[0]).toBe("ui: presets/fast name");
+    // A base that is not what the file holds is a conflict; so is "new" over an existing file.
+    await expect(
+      save({ id: "fast", base: { name: "Old" }, preset: { name: "X" } }),
+    ).rejects.toThrow(FACTORY_CHANGED_ERROR);
+    await expect(
+      save({ id: "deep", base: null, preset: { name: "X" } }),
+    ).rejects.toThrow(FACTORY_CHANGED_ERROR);
+    expect(await readRoot(s.root, "presets/fast.yaml")).toBe(updated);
+    expect(gitOut(s.root, "status", "--porcelain")).toBe("");
+  });
+
+  it("presets.delete refuses while anything uses the preset, naming the users, then deletes it", async () => {
+    const s = await bootPresets();
+    await apply(s, {
+      id: "fast",
+      targets: [
+        { kind: "worker", id: "night" },
+        { kind: "stage", pipeline: "flow", stage: "implement" },
+        { kind: "defaults" },
+      ],
+      clearOverrides: false,
+    });
+    const del = (id: string) =>
+      s.factory.deletePreset(factoryPresetDeleteRpc.input.parse({ id }).id);
+    await expect(del("fast")).rejects.toThrow(
+      'The preset "fast" is still used by: defaults, worker night, stage flow/implement',
+    );
+    expect(await readRoot(s.root, "presets/fast.yaml")).toBe(FAST);
+    await expect(del("ghost")).rejects.toThrow(FACTORY_PRESET_MISSING_ERROR);
+    const commits = gitLog(s.root).length;
+    await del("deep");
+    expect(gitLog(s.root)).toHaveLength(commits + 1);
+    expect(gitLog(s.root)[0]).toBe("ui: remove presets/deep");
+    expect(Object.keys(view(s).presets!)).toEqual(["fast"]);
+    expect(gitOut(s.root, "status", "--porcelain")).toBe("");
+  });
+
+  it("presets.apply sets preset on every target in one commit and keeps their own values", async () => {
+    const s = await bootPresets();
+    await apply(s, {
+      id: "fast",
+      targets: [
+        { kind: "worker", id: "night" },
+        { kind: "stage", pipeline: "flow", stage: "implement" },
+        { kind: "stage", pipeline: "flow", stage: "check" },
+        { kind: "stage", pipeline: "flow", stage: "check" },
+        { kind: "defaults" },
+      ],
+      clearOverrides: false,
+    });
+    expect(gitLog(s.root)).toEqual([
+      "ui: apply preset fast to 5 targets",
+      "fixture",
+    ]);
+    const worker = await readRoot(s.root, "workers/night/worker.md");
+    expect(worker).toContain("preset: fast");
+    expect(worker).toContain("model: claude/claude-sonnet-5-5");
+    const flow = await readRoot(s.root, "pipelines/flow.yaml");
+    expect(flow.match(/preset: fast/g)).toHaveLength(2);
+    expect(await readRoot(s.root, "factory.yaml")).toContain("preset: fast");
+    expect(gitOut(s.root, "status", "--porcelain")).toBe("");
+  });
+
+  it("presets.apply with clearOverrides removes the targets' own model, thinking and delegation", async () => {
+    const s = await bootPresets();
+    await agent(s, {
+      target: { kind: "worker", id: "night" },
+      delegation: { review: false },
+    });
+    const before = gitLog(s.root).length;
+    await apply(s, {
+      id: "fast",
+      targets: [
+        { kind: "worker", id: "night" },
+        { kind: "defaults" },
+        { kind: "stage", pipeline: "flow", stage: "implement" },
+      ],
+      clearOverrides: true,
+    });
+    expect(gitLog(s.root)).toHaveLength(before + 1);
+    expect(gitLog(s.root)[0]).toBe(
+      "ui: apply preset fast to 3 targets (overrides cleared)",
+    );
+    const worker = await readRoot(s.root, "workers/night/worker.md");
+    expect(worker).toContain("preset: fast");
+    expect(worker).not.toMatch(/model:|thinking:|delegation/);
+    const defaults = await readRoot(s.root, "factory.yaml");
+    expect(defaults).toContain("preset: fast");
+    expect(defaults).not.toMatch(/model:|thinking:/);
+    expect(defaults).toContain("action: notify");
+    // The preset's values now take effect.
+    expect(view(s).workerAgents!.night).toMatchObject({
+      model: "claude/claude-haiku-4-5",
+      thinking: "low",
+      delegation: { when: "aggressive" },
+    });
+  });
+
+  it("presets.apply refuses a pm stage, an unknown preset or target, and writes nothing", async () => {
+    const s = await bootPresets();
+    await expect(
+      apply(s, {
+        id: "fast",
+        targets: [
+          { kind: "worker", id: "night" },
+          { kind: "stage", pipeline: "pmflow", stage: "review" },
+        ],
+        clearOverrides: false,
+      }),
+    ).rejects.toThrow(FACTORY_PM_STAGE_PRESET_ERROR);
+    await expect(
+      apply(s, {
+        id: "nope",
+        targets: [{ kind: "defaults" }],
+        clearOverrides: false,
+      }),
+    ).rejects.toThrow(FACTORY_PRESET_MISSING_ERROR);
+    await expect(
+      apply(s, {
+        id: "fast",
+        targets: [{ kind: "stage", pipeline: "flow", stage: "ghost" }],
+        clearOverrides: false,
+      }),
+    ).rejects.toThrow("no longer in the factory");
+    expect(gitLog(s.root)).toEqual(["fixture"]);
+    expect(gitOut(s.root, "status", "--porcelain")).toBe("");
   });
 });

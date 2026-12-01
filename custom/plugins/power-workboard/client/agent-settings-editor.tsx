@@ -1,0 +1,278 @@
+// CUSTOM(factory): the "Stage model" and "Code delegation" editors. They take the values being
+// edited, what each field inherits (with where it comes from) and an onChange, so the same editors
+// serve a pipeline stage today and `defaults.worker`, a worker or a preset next.
+import { useState } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
+import type { FactoryDelegation } from "../shared/factory/delegation";
+import {
+  CompactInput,
+  CompactSelect,
+  Field,
+  FieldGrid,
+  GridItem,
+  Section,
+} from "./compact-fields";
+import type { PipelineStrings } from "./pipeline-strings";
+import { usePaseoLanguage } from "./paseo-language";
+import { StageAgentFields, splitProvider } from "./Profiles";
+import { profileStrings } from "./profiles-strings";
+import {
+  DELEGATION_FIELDS,
+  delegationApplies,
+  delegationSummary,
+  inheritLabel,
+  visibleDelegationFields,
+  withDelegationField,
+  type InheritedDelegation,
+  type InheritedValue,
+} from "./stage-agent";
+
+type Theme = PluginSurfaceProps["theme"];
+
+/** The model settings being edited; undefined fields inherit. `thinking` null is the default. */
+export type ModelSettingsValue = {
+  model?: string;
+  thinking?: string | null;
+};
+export type ModelSettingsInherited = {
+  model?: InheritedValue<string>;
+  thinking?: InheritedValue<string | null>;
+};
+
+export function ModelSettingsEditor({
+  value,
+  inherited,
+  onChange,
+  title,
+  theme,
+  s,
+}: {
+  value: ModelSettingsValue;
+  inherited: ModelSettingsInherited;
+  onChange(next: ModelSettingsValue): void;
+  title: string;
+  theme: Theme;
+  s: PipelineStrings;
+}) {
+  const text = profileStrings(usePaseoLanguage());
+  const inheritedProvider = inherited.model
+    ? splitProvider(inherited.model.value).provider
+    : undefined;
+  return (
+    <Section title={title} theme={theme}>
+      <StageAgentFields
+        model={value.model}
+        thinking={value.thinking}
+        inheritedModel={inherited.model?.value}
+        inheritProviderLabel={
+          inherited.model
+            ? inheritLabel(
+                s.inheritValueFrom,
+                inheritedProvider ?? "",
+                inherited.model.source,
+                s,
+              )
+            : s.inherit.replace(" ({preset})", "")
+        }
+        inheritThinkingLabel={
+          inherited.thinking
+            ? inheritLabel(
+                s.inheritValueFrom,
+                inherited.thinking.value ?? text.providerDefault,
+                inherited.thinking.source,
+                s,
+              )
+            : s.inherit.replace(" ({preset})", "")
+        }
+        onChange={(next) => onChange(next)}
+        theme={theme}
+        s={text}
+      />
+    </Section>
+  );
+}
+
+const INHERIT = "__inherit";
+
+const formatValue = (s: PipelineStrings, value: unknown): string => {
+  if (typeof value === "boolean") return value ? s.on : s.off;
+  const text = String(value ?? "");
+  return text.length > 40 ? `${text.slice(0, 40)}...` : text || "—";
+};
+
+/**
+ * Code delegation: Delegate and Implementer, the fields of the effective implementer type, When
+ * and Review, and Advanced. `value` is this level's own partial; `inherited` what each field would
+ * take instead; `model` the effective model, for the "does not apply" hint.
+ */
+export function CodeDelegationEditor({
+  value,
+  inherited,
+  onChange,
+  model,
+  theme,
+  s,
+}: {
+  value: FactoryDelegation | undefined;
+  inherited: InheritedDelegation;
+  onChange(next: FactoryDelegation | undefined): void;
+  model: string | undefined;
+  theme: Theme;
+  s: PipelineStrings;
+}) {
+  const [open, setOpen] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
+  const muted = { color: theme.colors.foregroundMuted };
+  const set = (
+    key: keyof FactoryDelegation,
+    next: FactoryDelegation[keyof FactoryDelegation],
+  ) => onChange(withDelegationField(value, key, next));
+  const effective = {
+    ...Object.fromEntries(
+      Object.entries(inherited).map(([key, entry]) => [key, entry.value]),
+    ),
+    ...value,
+  } as FactoryDelegation;
+  const visible = visibleDelegationFields(effective);
+  const enumLabel = (key: keyof FactoryDelegation, option: string) =>
+    key === "implementerRunner"
+      ? s.delegationRunners[option as "claude" | "paseo"]
+      : option;
+  const inheritText = (key: keyof FactoryDelegation) => {
+    const entry = inherited[key];
+    return inheritLabel(
+      s.inheritValueFrom,
+      key === "implementerRunner"
+        ? enumLabel(key, String(entry.value))
+        : formatValue(s, entry.value),
+      entry.source,
+      s,
+    );
+  };
+  const explicit =
+    Object.keys(value ?? {}).length > 0 ||
+    Object.values(inherited).some((entry) => entry.source.kind !== "host");
+  const parts = delegationSummary(effective, s);
+  const summary = `${explicit ? "" : `${s.inheritHostShort} · `}${parts.join(" · ")}`;
+
+  const cell = (key: keyof FactoryDelegation) => {
+    const field = DELEGATION_FIELDS.find((entry) => entry.key === key)!;
+    const label = s.delegationFields[key];
+    const own = value?.[key];
+    if (field.kind === "text") {
+      const long = field.max > 1000;
+      return (
+        <GridItem key={key} span={long}>
+          <Field label={label} theme={theme}>
+            <CompactInput
+              theme={theme}
+              accessibilityLabel={label}
+              value={typeof own === "string" ? own : ""}
+              onChangeText={(next) => set(key, next || undefined)}
+              placeholder={inheritText(key)}
+              maxLength={field.max}
+              grow={long}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+          </Field>
+        </GridItem>
+      );
+    }
+    const options =
+      field.kind === "boolean"
+        ? [
+            { value: "true", label: s.on },
+            { value: "false", label: s.off },
+          ]
+        : field.options.map((option) => ({
+            value: option,
+            label: enumLabel(key, option),
+          }));
+    const inheritedOption = { value: INHERIT, label: inheritText(key) };
+    return (
+      <GridItem key={key}>
+        <Field label={label} theme={theme}>
+          <CompactSelect<string>
+            label={label}
+            theme={theme}
+            value={own === undefined ? INHERIT : String(own)}
+            options={[inheritedOption, ...options]}
+            onValueChange={(next) =>
+              set(
+                key,
+                next === INHERIT
+                  ? undefined
+                  : field.kind === "boolean"
+                    ? next === "true"
+                    : (next as never),
+              )
+            }
+          />
+        </Field>
+      </GridItem>
+    );
+  };
+
+  return (
+    <View style={styles.block}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={s.delegation}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        style={styles.header}
+      >
+        <Text style={[styles.title, { color: theme.colors.foreground }]}>
+          {`${open ? "▾" : "▸"} ${s.delegation}`}
+        </Text>
+        <Text numberOfLines={1} style={[styles.summary, muted]}>
+          {summary}
+        </Text>
+      </Pressable>
+      {open ? (
+        <>
+          {delegationApplies(model) ? null : (
+            <Text style={[styles.hint, { color: theme.colors.statusWarning }]}>
+              {s.delegationNotApplied}
+            </Text>
+          )}
+          <FieldGrid>{visible.top.map(cell)}</FieldGrid>
+          {visible.implementer.length ? (
+            <FieldGrid>{visible.implementer.map(cell)}</FieldGrid>
+          ) : null}
+          {visible.when.length ? (
+            <FieldGrid>{visible.when.map(cell)}</FieldGrid>
+          ) : null}
+          {visible.advanced.length ? (
+            <>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={s.delegationAdvanced}
+                accessibilityState={{ expanded: advanced }}
+                onPress={() => setAdvanced(!advanced)}
+                style={styles.header}
+              >
+                <Text style={[styles.hint, muted]}>
+                  {`${advanced ? "▾" : "▸"} ${s.delegationAdvanced}`}
+                </Text>
+              </Pressable>
+              {advanced ? (
+                <FieldGrid>{visible.advanced.map(cell)}</FieldGrid>
+              ) : null}
+            </>
+          ) : null}
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  block: { gap: 8 },
+  header: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 28 },
+  title: { fontSize: 12, fontWeight: "600" },
+  summary: { flex: 1, fontSize: 12 },
+  hint: { fontSize: 12, lineHeight: 16 },
+});

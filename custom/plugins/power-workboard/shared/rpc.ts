@@ -28,8 +28,15 @@ import {
 import {
   factoryDelegationSchema,
   factoryIdSchema,
+  factoryModelSchema,
   pipelineFileSchema,
 } from "./factory/schema"; // CUSTOM(factory)
+import {
+  agentOwnSchema,
+  presetSchema,
+  presetTargetSchema,
+  presetViewSchema,
+} from "./factory/presets"; // CUSTOM(factory)
 import { autonomyPresetIdSchema } from "./autonomy"; // CUSTOM(factory)
 
 // CUSTOM(factory): shadow mode's full report (docs/factory.md, "Loading and revisions").
@@ -66,11 +73,19 @@ const factoryPipelinesViewSchema = z.object({
         model: z.string(),
         thinking: z.string().nullable(),
         delegation: factoryDelegationSchema,
+        /** What the worker's file sets itself: preset, model, thinking, delegation. */
+        own: agentOwnSchema,
       }),
     )
     .optional(),
   /** Active mode: `defaults.worker.delegation`. */
   defaultDelegation: factoryDelegationSchema.optional(),
+  /** Active mode: presets/*.yaml by id, with the targets that reference each. */
+  presets: z.record(z.string(), presetViewSchema).optional(),
+  /** Active mode: `defaults.worker`'s own preset, model, thinking and delegation. */
+  defaults: agentOwnSchema.optional(),
+  /** The delegation plugin's host settings; null while a plugin cannot read them. */
+  hostDelegation: factoryDelegationSchema.nullable().optional(),
 });
 export type FactoryPipelinesView = z.infer<typeof factoryPipelinesViewSchema>;
 export const factoryPipelinesRpc = defineRpc({
@@ -98,6 +113,46 @@ export const factoryAutonomySetRpc = defineRpc({
     target: z.enum(["pipeline", "project"]),
     id: z.string(),
     autonomy: autonomyPresetIdSchema.nullable(),
+  }),
+  output: factoryPipelinesViewSchema,
+});
+// CUSTOM(factory): presets and the agent settings of workers and defaults (active mode). In
+// `agentSettings.save`, an omitted key stays and null removes it.
+export const factoryAgentSettingsSaveRpc = defineRpc({
+  name: "workboard.factory.agent-settings.save",
+  input: z.object({
+    target: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("defaults") }),
+      z.object({ kind: z.literal("worker"), id: factoryIdSchema }),
+    ]),
+    preset: factoryIdSchema.nullable().optional(),
+    model: factoryModelSchema.nullable().optional(),
+    thinking: z.string().trim().min(1).nullable().optional(),
+    delegation: factoryDelegationSchema.nullable().optional(),
+  }),
+  output: factoryPipelinesViewSchema,
+});
+// `base` is the preset the editor loaded (null: a new one); the write refuses when the file differs.
+export const factoryPresetSaveRpc = defineRpc({
+  name: "workboard.factory.presets.save",
+  input: z.object({
+    id: factoryIdSchema,
+    base: presetSchema.nullable(),
+    preset: presetSchema,
+  }),
+  output: factoryPipelinesViewSchema,
+});
+export const factoryPresetDeleteRpc = defineRpc({
+  name: "workboard.factory.presets.delete",
+  input: z.object({ id: factoryIdSchema }),
+  output: factoryPipelinesViewSchema,
+});
+export const factoryPresetApplyRpc = defineRpc({
+  name: "workboard.factory.presets.apply",
+  input: z.object({
+    id: factoryIdSchema,
+    targets: z.array(presetTargetSchema),
+    clearOverrides: z.boolean(),
   }),
   output: factoryPipelinesViewSchema,
 });

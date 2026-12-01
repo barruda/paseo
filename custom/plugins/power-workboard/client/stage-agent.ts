@@ -1,8 +1,15 @@
 // CUSTOM(factory): what the stage panel shows of a stage's agent settings: whose value an
 // "Inherit" choice takes (worker, factory default, host setting) and whether delegation applies.
-import type { WorkerAgentView } from "../shared/factory/active";
 import type { FactoryDelegation } from "../shared/factory/delegation";
 import type { PipelineStage } from "../shared/factory/schema";
+
+/** A worker as the pipelines view gives it (`workerAgents`): the client reads only these fields. */
+export type WorkerAgentView = {
+  role: string;
+  model: string;
+  thinking: string | null;
+  delegation: FactoryDelegation;
+};
 
 export type StageAgentView = {
   workerAgents?: Record<string, WorkerAgentView>;
@@ -11,38 +18,143 @@ export type StageAgentView = {
 
 /** The worker a stage most likely runs: the pinned one, else the first with its role, else the
  * first implement worker (the project's own choice is not known to a pipeline). */
-export function stageWorkerAgent(
+export function stageWorker(
   view: StageAgentView,
   stage: Pick<PipelineStage, "role" | "worker">,
-): WorkerAgentView | null {
-  const agents = view.workerAgents ?? {};
-  if (stage.worker) return agents[stage.worker] ?? null;
-  const all = Object.values(agents);
-  return (
-    all.find((agent) => agent.role === stage.role) ??
-    all.find((agent) => agent.role === "implement") ??
-    null
-  );
+): { id: string; agent: WorkerAgentView } | null {
+  const entries = Object.entries(view.workerAgents ?? {});
+  const found = stage.worker
+    ? entries.find(([id]) => id === stage.worker)
+    : (entries.find(([, agent]) => agent.role === stage.role) ??
+      entries.find(([, agent]) => agent.role === "implement"));
+  return found ? { id: found[0], agent: found[1] } : null;
 }
 
-export type DelegationSource = "worker" | "default" | "host";
+/** Where an inherited value comes from. */
+export type InheritSource =
+  | { kind: "worker"; name: string }
+  | { kind: "default" }
+  | { kind: "host" };
+export type InheritedValue<T = unknown> = { value: T; source: InheritSource };
+/** For each delegation field, the value the level below would give it. */
 export type InheritedDelegation = {
-  source: DelegationSource;
-  /** Undefined for `host`: the delegation plugin's own settings decide. */
-  value?: FactoryDelegation[keyof FactoryDelegation];
+  [K in keyof FactoryDelegation]-?: InheritedValue<
+    NonNullable<FactoryDelegation[K]>
+  >;
 };
 
-/** Where an unset stage field gets its value: the worker's own, the defaults', else the host's. */
+/**
+ * The delegation plugin's defaults (`DEFAULT_DELEGATION` in packages/protocol/src/delegation.ts),
+ * shown for a value no factory level sets. The view does not carry the host's real settings yet;
+ * when it does, pass them as `host` to `inheritedDelegation` and nothing else changes.
+ */
+export const HOST_DELEGATION_DEFAULTS: Required<FactoryDelegation> = {
+  enabled: false,
+  implementerRunner: "claude",
+  implementerModel: "sonnet",
+  implementerEffort: "medium",
+  paseoProvider: "claude",
+  paseoModel: "",
+  paseoThinkingOptionId: "",
+  implementerUnattended: true,
+  when: "balanced",
+  review: true,
+  searchModel: "off",
+  extraInstructions: "",
+  subagentContext: "full",
+  subagentInstructions: "",
+  subagentCacheTtl: "5m",
+};
+
+/**
+ * What every delegation field inherits: the worker's own value, else the factory default's, else
+ * the host's. `worker` is null when no worker is known.
+ */
 export function inheritedDelegation(
-  key: keyof FactoryDelegation,
-  worker: WorkerAgentView | null,
+  worker: { name: string; delegation: FactoryDelegation } | null,
   defaults: FactoryDelegation | undefined,
+  host: Required<FactoryDelegation> = HOST_DELEGATION_DEFAULTS,
 ): InheritedDelegation {
-  const own = worker?.delegation[key];
-  if (own !== undefined) return { source: "worker", value: own };
-  const fallback = defaults?.[key];
-  if (fallback !== undefined) return { source: "default", value: fallback };
-  return { source: "host" };
+  const out: Record<string, InheritedValue> = {};
+  for (const key of Object.keys(host) as Array<keyof FactoryDelegation>) {
+    const own = worker?.delegation[key];
+    const fallback = defaults?.[key];
+    out[key] =
+      own !== undefined
+        ? { value: own, source: { kind: "worker", name: worker!.name } }
+        : fallback !== undefined
+          ? { value: fallback, source: { kind: "default" } }
+          : { value: host[key], source: { kind: "host" } };
+  }
+  return out as InheritedDelegation;
+}
+
+/** The source in words: "worker paseo", "factory default" or "host". */
+export function sourceLabel(
+  source: InheritSource,
+  words: { sourceWorker: string; sourceDefault: string; sourceHost: string },
+): string {
+  return source.kind === "worker"
+    ? `${words.sourceWorker} ${source.name}`
+    : source.kind === "default"
+      ? words.sourceDefault
+      : words.sourceHost;
+}
+
+/** `Inherit · value (source)` from the template `Inherit · {value} ({source})`. */
+export function inheritLabel(
+  template: string,
+  value: string,
+  source: InheritSource,
+  words: { sourceWorker: string; sourceDefault: string; sourceHost: string },
+): string {
+  return template
+    .replace("{value}", value)
+    .replace("{source}", sourceLabel(source, words));
+}
+
+export type VisibleDelegationFields = {
+  /** Delegate and Implementer, always. */
+  top: Array<keyof FactoryDelegation>;
+  /** The fields of the effective implementer type. */
+  implementer: Array<keyof FactoryDelegation>;
+  when: Array<keyof FactoryDelegation>;
+  /** Behind "Advanced". */
+  advanced: Array<keyof FactoryDelegation>;
+};
+
+/**
+ * Which delegation fields the editor shows, from the effective values (the stage's own, else the
+ * inherited). Delegation off hides everything but the top row; the other implementer type's
+ * fields are hidden, never cleared. All five advanced fields apply to both implementer types
+ * (see docs: custom/plugins/delegation `buildImplementerAgent`, `sessionOpenEnv`, `subagentEnv`).
+ */
+export function visibleDelegationFields(
+  effective: Pick<FactoryDelegation, "enabled" | "implementerRunner">,
+): VisibleDelegationFields {
+  const top: VisibleDelegationFields["top"] = ["enabled", "implementerRunner"];
+  if (!effective.enabled)
+    return { top, implementer: [], when: [], advanced: [] };
+  return {
+    top,
+    implementer:
+      effective.implementerRunner === "paseo"
+        ? [
+            "paseoProvider",
+            "paseoModel",
+            "paseoThinkingOptionId",
+            "implementerUnattended",
+          ]
+        : ["implementerModel", "implementerEffort"],
+    when: ["when", "review"],
+    advanced: [
+      "searchModel",
+      "extraInstructions",
+      "subagentInstructions",
+      "subagentContext",
+      "subagentCacheTtl",
+    ],
+  };
 }
 
 /** Delegation applies to Claude Opus and Fable sessions only. */

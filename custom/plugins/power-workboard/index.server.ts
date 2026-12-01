@@ -22,7 +22,11 @@ import {
   redeployPaseoRpc,
   factoryPipelinesRpc, // CUSTOM(factory)
   factoryPipelineSaveRpc, // CUSTOM(factory)
-  factoryAutonomySetRpc, // CUSTOM(factory)
+  factoryAutonomySetRpc,
+  factoryAgentSettingsSaveRpc,
+  factoryPresetSaveRpc,
+  factoryPresetDeleteRpc,
+  factoryPresetApplyRpc, // CUSTOM(factory)
   factoryStatusRpc, // CUSTOM(factory)
 } from "./shared/rpc";
 // CUSTOM(projects-assistant)
@@ -352,6 +356,23 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(factoryAutonomySetRpc, async (input) => {
     await factory.setAutonomy(input.target, input.id, input.autonomy);
+    return pipelinesView();
+  });
+  server.handle(factoryAgentSettingsSaveRpc, async (input) => {
+    const { target, ...change } = input;
+    await factory.saveAgentSettings(target, change);
+    return pipelinesView();
+  });
+  server.handle(factoryPresetSaveRpc, async (input) => {
+    await factory.savePreset(input.id, input.base, input.preset);
+    return pipelinesView();
+  });
+  server.handle(factoryPresetDeleteRpc, async (input) => {
+    await factory.deletePreset(input.id);
+    return pipelinesView();
+  });
+  server.handle(factoryPresetApplyRpc, async (input) => {
+    await factory.applyPreset(input.id, input.targets, input.clearOverrides);
     return pipelinesView();
   });
   server.handle(assistantOverviewRpc, () =>

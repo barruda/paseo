@@ -724,25 +724,25 @@ export function StageAgentFields({
   model,
   thinking,
   inheritedModel,
-  inheritedThinking,
   onChange,
   theme,
   s,
-  inheritLabel,
+  inheritProviderLabel,
+  inheritThinkingLabel,
 }: {
   model: string | undefined;
   thinking: string | null | undefined;
-  /** The worker's effective values, for the Inherit labels; undefined when no worker is known. */
+  /** The inherited `provider/model`, to show its model and thinking options; undefined: none known. */
   inheritedModel: string | undefined;
-  inheritedThinking: string | null | undefined;
   onChange(next: {
     model: string | undefined;
     thinking: string | null | undefined;
   }): void;
   theme: Theme;
   s: ProfileStrings;
-  /** `Inherit · {value}` with the value filled in; the value alone when none is known. */
-  inheritLabel(value: string | null): string;
+  /** The Inherit choices' texts, with the inherited value and its source filled in. */
+  inheritProviderLabel: string;
+  inheritThinkingLabel: string;
 }) {
   const { providers } = usePaseo();
   const effective = model ?? inheritedModel ?? "";
@@ -835,7 +835,7 @@ export function StageAgentFields({
             value={model ? provider : INHERIT}
             options={withCurrent(
               [
-                { value: INHERIT, label: inheritLabel(inheritedModel ?? null) },
+                { value: INHERIT, label: inheritProviderLabel },
                 ...(catalog.data ?? []).map((entry) => ({
                   value: entry.provider,
                   label: entry.provider,
@@ -890,7 +890,7 @@ export function StageAgentFields({
               [
                 {
                   value: INHERIT,
-                  label: inheritLabel(inheritedThinking ?? null),
+                  label: inheritThinkingLabel,
                 },
                 { value: DEFAULT, label: s.providerDefault },
                 ...thinkingOptions.map((option) => ({
