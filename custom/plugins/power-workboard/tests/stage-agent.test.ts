@@ -122,7 +122,7 @@ describe("inheritChain", () => {
 });
 
 describe("source labels", () => {
-  it("puts the value first: high (inherit DreamMMO), on (inherit host)", () => {
+  it("puts the value first: high (inherit DreamMMO), on (inherit global)", () => {
     expect(
       inheritLabel(
         words.inheritValueFrom,
@@ -133,13 +133,13 @@ describe("source labels", () => {
     ).toBe("sonnet (inherit DreamMMO · preset Deep)");
     expect(
       inheritLabel(words.inheritValueFrom, "on", { kind: "host" }, words),
-    ).toBe("on (inherit host)");
+    ).toBe("on (inherit global)");
   });
 
   it("names the worker, the factory default and the host", () => {
     expect(sourceLabel({ kind: "worker", name: "paseo" }, words)).toBe("paseo");
     expect(sourceLabel({ kind: "default" }, words)).toBe("factory defaults");
-    expect(sourceLabel({ kind: "host" }, words)).toBe("host");
+    expect(sourceLabel({ kind: "host" }, words)).toBe("global");
     expect(
       sourceLabel({ kind: "worker", name: "paseo", preset: "Deep" }, words),
     ).toBe("paseo · preset Deep");

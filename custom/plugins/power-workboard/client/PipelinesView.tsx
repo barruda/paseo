@@ -540,6 +540,7 @@ export function PipelinesView({
         onOpenCard={onOpenCard}
         selected={selectedId}
         onSelect={setSelected}
+        onClear={() => setSelected(null)}
         scrollEnabled
       />
     );
@@ -558,6 +559,10 @@ export function PipelinesView({
       onSelect={(id) => {
         setShowFactory(false);
         setSelected(id);
+      }}
+      onClear={() => {
+        setShowFactory(false);
+        setSelected(null);
       }}
       scrollEnabled={!dragging}
       editor={{
@@ -622,6 +627,7 @@ function WideLayout({
   onOpenCard,
   selected,
   onSelect,
+  onClear,
   scrollEnabled,
   editor,
 }: {
@@ -635,6 +641,8 @@ function WideLayout({
   onOpenCard(cardId: string): void;
   selected: string | null;
   onSelect(id: string): void;
+  /** A press on the graph's empty background: back to the project's panel. */
+  onClear(): void;
   scrollEnabled: boolean;
   editor?: EditorProps;
 }) {
@@ -673,20 +681,31 @@ function WideLayout({
     >
       <View style={styles.graphColumn}>
         <View style={styles.headerPad}>{header}</View>
-        <ScrollView scrollEnabled={scrollEnabled}>
-          <ScrollView horizontal scrollEnabled={scrollEnabled}>
-            <Graph
-              pipeline={pipeline}
-              projectId={projectId}
-              board={board}
-              theme={theme}
-              s={s}
-              overlay={overlay}
-              selected={selected}
-              onSelect={onSelect}
-              editor={editor}
-            />
-          </ScrollView>
+        <ScrollView
+          scrollEnabled={scrollEnabled}
+          contentContainerStyle={styles.graphFill}
+        >
+          {/* A press on the empty background (nodes and handles take their own presses) clears
+              the stage selection, so the panel shows the project again. */}
+          <Pressable
+            accessible={false}
+            onPress={onClear}
+            style={[styles.graphFill, { cursor: "default" } as object]}
+          >
+            <ScrollView horizontal scrollEnabled={scrollEnabled}>
+              <Graph
+                pipeline={pipeline}
+                projectId={projectId}
+                board={board}
+                theme={theme}
+                s={s}
+                overlay={overlay}
+                selected={selected}
+                onSelect={onSelect}
+                editor={editor}
+              />
+            </ScrollView>
+          </Pressable>
         </ScrollView>
       </View>
       <View
@@ -2313,6 +2332,7 @@ const styles = StyleSheet.create({
   wide: { flex: 1, flexDirection: "row" },
   graphColumn: { flex: 1 },
   panel: {},
+  graphFill: { flexGrow: 1 },
   templateSelect: { minWidth: 200, flexShrink: 1 },
   divider: { width: 7, alignItems: "center" },
   dividerLine: { width: 1, flex: 1 },

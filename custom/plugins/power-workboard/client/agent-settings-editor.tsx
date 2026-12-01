@@ -364,6 +364,7 @@ export function CodeDelegationEditor({
               ) : null}
             </>
           ) : null}
+          <Text style={[styles.hint, muted]}>{s.delegationGlobalWhere}</Text>
         </>
       ) : null}
     </View>

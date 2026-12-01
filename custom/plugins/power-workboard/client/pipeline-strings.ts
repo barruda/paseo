@@ -82,6 +82,8 @@ export interface PipelineStrings {
   inheritValueFrom: string;
   inheritHostShort: string;
   sourceHost: string;
+  /** Where the global (host) delegation settings are edited. */
+  delegationGlobalWhere: string;
   sessionHint: string;
   workerHint: string;
   delegationAdvanced: string;
@@ -239,8 +241,10 @@ const en: PipelineStrings = {
   agentThinking: "Thinking",
   inheritValue: "Inherit · {value}",
   inheritValueFrom: "{value} (inherit {source})",
-  inheritHostShort: "Inherit (host)",
-  sourceHost: "host",
+  inheritHostShort: "Inherit (global)",
+  sourceHost: "global",
+  delegationGlobalWhere:
+    "Global: Settings → Bruno's Customizations → Delegation (or the caret of the composer's Delegation icon)",
   sessionHint:
     "Reuse: the agent that last ran this role on the task continues. New: a fresh agent.",
   workerHint: "The profile that runs the stage",
@@ -403,8 +407,10 @@ const pt: PipelineStrings = {
   agentThinking: "Raciocínio",
   inheritValue: "Herdar · {value}",
   inheritValueFrom: "{value} (herda {source})",
-  inheritHostShort: "Herdar (host)",
-  sourceHost: "host",
+  inheritHostShort: "Herdar (global)",
+  sourceHost: "global",
+  delegationGlobalWhere:
+    "Global: Settings → Bruno's Customizations → Delegation (ou a seta do ícone de Delegation no composer)",
   sessionHint:
     "Reusar: continua o agente que rodou esse papel por último na tarefa. Novo: um agente novo.",
   workerHint: "O perfil que roda a etapa",
@@ -567,8 +573,10 @@ const zh: PipelineStrings = {
   agentThinking: "思考强度",
   inheritValue: "继承 · {value}",
   inheritValueFrom: "{value}（继承{source}）",
-  inheritHostShort: "继承（主机）",
-  sourceHost: "主机",
+  inheritHostShort: "继承（全局）",
+  sourceHost: "全局",
+  delegationGlobalWhere:
+    "全局：Settings → Bruno's Customizations → Delegation（或输入框 Delegation 图标旁的下拉箭头）",
   sessionHint: "复用：该任务上最近运行此角色的代理继续工作。新建：全新的代理。",
   workerHint: "运行该阶段的配置",
   delegationAdvanced: "高级",
