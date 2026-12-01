@@ -209,6 +209,60 @@ layout:
     ]);
   });
 
+  it("compiles a stage's model, thinking and delegation like a worker's", async () => {
+    const loaded = await load({
+      ...pipeline(`start: a
+stages:
+  a:
+    role: implement
+    model: codex/gpt-5
+    thinking: null
+    delegation: { enabled: true, when: aggressive }
+    to: b
+  b: { role: review, file: roles/review.md, to: end }
+`),
+    });
+    expect(loaded.errors).toEqual([]);
+    const { compiled } = compileFactory(loaded.factory!, {
+      projectIdForPath: (realPath) => realPath,
+    });
+    const [a, b] = compiled!.pipelines[0]!.stages;
+    expect(a).toMatchObject({
+      provider: "codex/gpt-5",
+      thinkingOptionId: null,
+      delegation: { enabled: true, when: "aggressive" },
+    });
+    expect(b).not.toHaveProperty("provider");
+    expect(b).not.toHaveProperty("thinkingOptionId");
+    expect(b).not.toHaveProperty("delegation");
+  });
+
+  it("a pm stage with model, thinking or delegation is a pipeline problem", async () => {
+    expect(
+      await errorsOf(
+        pipeline(`start: a
+stages:
+  a:
+    role: pm
+    model: claude/claude-opus-5-5
+    thinking: high
+    delegation: { enabled: true }
+    to: deliver
+`),
+      ),
+    ).toEqual([
+      "schema pipelines/flow.yaml:5 stages.a.model: A pm stage runs in the PM chat: set model in pm/worker.md",
+      "schema pipelines/flow.yaml:6 stages.a.thinking: A pm stage runs in the PM chat: set thinking in pm/worker.md",
+      "schema pipelines/flow.yaml:7 stages.a.delegation: A pm stage runs in the PM chat: set delegation in pm/worker.md",
+    ]);
+    expect(
+      pipelineFileSchema.safeParse({
+        start: "a",
+        stages: { a: { role: "pm", to: "deliver" } },
+      }).success,
+    ).toBe(true);
+  });
+
   it("unknown stage: in start, to, a to condition, a gate option and the layout", async () => {
     expect(
       await errorsOf(

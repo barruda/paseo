@@ -61,6 +61,13 @@ export function pipelineProblems(pipeline: PipelineFile): PipelineProblem[] {
         path: at(),
         message: `"${id}" is a built-in stage; pick another id`,
       });
+    if (stage.role === "pm")
+      for (const key of ["model", "thinking", "delegation"] as const)
+        if (stage[key] !== undefined)
+          problems.push({
+            path: at(key),
+            message: `A pm stage runs in the PM chat: set ${key} in pm/worker.md`,
+          });
     if (stage.prompt !== undefined && stage.file !== undefined)
       problems.push({
         path: at("file"),

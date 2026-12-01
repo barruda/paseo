@@ -129,6 +129,8 @@ export interface AgentStart {
   systemPrompt?: string;
   /** CUSTOM(agent-profiles): provider options (Claude: plugins, skills, memory folder). */
   providerOptions?: Record<string, unknown>;
+  /** CUSTOM(factory): environment of the agent's process (PASEO_DELEGATION_OVERRIDE). */
+  env?: Record<string, string>;
 }
 // CUSTOM(agent-profiles): the plugin compiles against its pinned @getpaseo/client, whose create
 // config may lack these fields; the daemon accepts them.
@@ -875,6 +877,7 @@ export class PaseoHost implements Host {
       },
       title: start.title,
       prompt: start.prompt,
+      ...(start.env ? { env: { ...start.env } } : {}), // CUSTOM(factory)
       ...(start.labels ? { labels: { ...start.labels } } : {}), // CUSTOM(hidden-board-agents)
       // CUSTOM(unattended-automation): the pinned @getpaseo/client predates the field; the
       // daemon accepts it and resolves the provider's full-access mode.
@@ -897,6 +900,7 @@ export class PaseoHost implements Host {
       },
       title: start.title,
       prompt: start.prompt,
+      ...(start.env ? { env: { ...start.env } } : {}), // CUSTOM(factory)
       ...(start.labels ? { labels: start.labels } : {}), // CUSTOM(projects-assistant)
       // CUSTOM(unattended-automation)
       ...(start.unattended !== undefined

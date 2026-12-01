@@ -705,6 +705,216 @@ export function AgentFields({
   );
 }
 
+const INHERIT = "__inherit";
+
+/**
+ * CUSTOM(factory): a pipeline stage's model and thinking over its worker's. The same catalog
+ * queries, model picker and selects as AgentFields; every choice has an "Inherit" that removes the
+ * key. `model` and `thinking` undefined mean inherit; `thinking` null is the provider's default.
+ */
+export function StageAgentFields({
+  model,
+  thinking,
+  inheritedModel,
+  inheritedThinking,
+  onChange,
+  theme,
+  s,
+  inheritLabel,
+}: {
+  model: string | undefined;
+  thinking: string | null | undefined;
+  /** The worker's effective values, for the Inherit labels; undefined when no worker is known. */
+  inheritedModel: string | undefined;
+  inheritedThinking: string | null | undefined;
+  onChange(next: {
+    model: string | undefined;
+    thinking: string | null | undefined;
+  }): void;
+  theme: Theme;
+  s: ProfileStrings;
+  /** `Inherit · {value}` with the value filled in; the value alone when none is known. */
+  inheritLabel(value: string | null): string;
+}) {
+  const { providers } = usePaseo();
+  const effective = model ?? inheritedModel ?? "";
+  const { provider, model: modelId } = splitProvider(effective);
+  const catalog = useQuery({
+    queryKey: ["pwb-catalog"],
+    gcTime: 0,
+    retry: false,
+    queryFn: async () => {
+      const result = await providers.listAvailable();
+      if (result.error) throw new Error(result.error);
+      return result.providers.filter((entry) => entry.available);
+    },
+  });
+  const models = useQuery({
+    queryKey: ["pwb-catalog", provider, "models"],
+    enabled: catalog.isSuccess && !!provider,
+    gcTime: 0,
+    retry: false,
+    queryFn: async () => {
+      const result = await providers.listModels(provider);
+      if (result.error) throw new Error(result.error);
+      return result.models ?? [];
+    },
+  });
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const modelList = models.data ?? [];
+  const chosen = modelList.find((entry) => entry.id === modelId);
+  const thinkingOptions = chosen?.thinkingOptions ?? [];
+  const opencode = provider === "opencode";
+  const modelChoices = modelList.filter(
+    (entry) => entry.isSelectable !== false,
+  );
+  const keepThinking = (next: CatalogModel | undefined) =>
+    thinking === undefined ||
+    thinking === null ||
+    !next ||
+    next.thinkingOptions?.some((option) => option.id === thinking)
+      ? thinking
+      : undefined;
+  if (catalog.isError || models.isError)
+    return (
+      <SettingsCard>
+        <SettingsRow label={s.freeProvider}>
+          <TextInput
+            accessibilityLabel={s.freeProvider}
+            value={model ?? ""}
+            onChangeText={(text) =>
+              onChange({ model: text.trim() || undefined, thinking })
+            }
+            placeholder={inheritedModel ?? "claude/claude-opus-5-5"}
+            placeholderTextColor={theme.colors.foregroundMuted}
+            style={[
+              styles.input,
+              {
+                color: theme.colors.foreground,
+                borderColor: theme.colors.border,
+              },
+            ]}
+          />
+        </SettingsRow>
+      </SettingsCard>
+    );
+  if (!catalog.isSuccess)
+    return (
+      <Text style={[styles.meta, { color: theme.colors.foregroundMuted }]}>
+        {s.catalogLoading}
+      </Text>
+    );
+  const pickProvider = async (next: string) => {
+    if (next === INHERIT) return onChange({ model: undefined, thinking });
+    let nextModels: typeof modelList = [];
+    try {
+      nextModels = (await providers.listModels(next)).models ?? [];
+    } catch {
+      // Left empty: the provider default is used.
+    }
+    const nextModel =
+      nextModels.find(
+        (entry) => entry.isDefault && entry.isSelectable !== false,
+      ) ?? nextModels.find((entry) => entry.isSelectable !== false);
+    onChange({
+      model: `${next}/${nextModel?.id ?? ""}`,
+      thinking: keepThinking(nextModel),
+    });
+  };
+  const modelLabel = chosen?.label ?? (modelId || s.providerDefault);
+  return (
+    <SettingsCard>
+      <SettingsSelect<string>
+        label={s.provider}
+        value={model ? provider : INHERIT}
+        options={withCurrent(
+          [
+            { value: INHERIT, label: inheritLabel(inheritedModel ?? null) },
+            ...(catalog.data ?? []).map((entry) => ({
+              value: entry.provider,
+              label: entry.provider,
+            })),
+          ],
+          model ? provider : "",
+        )}
+        onValueChange={(next) => void pickProvider(next)}
+      />
+      <SettingsRow label={s.model}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${s.model}: ${modelLabel}`}
+          disabled={!modelChoices.length}
+          onPress={() => setPickerOpen(true)}
+          style={({ pressed }) => [
+            styles.modelButton,
+            {
+              borderColor: theme.colors.border,
+              backgroundColor: theme.colors.surface1,
+              opacity: !modelChoices.length ? 0.5 : pressed ? 0.8 : 1,
+            },
+          ]}
+        >
+          <Text
+            numberOfLines={1}
+            style={[styles.modelButtonText, { color: theme.colors.foreground }]}
+          >
+            {modelLabel}
+          </Text>
+          <Icon
+            name="ChevronDown"
+            size={16}
+            color={theme.colors.foregroundMuted}
+          />
+        </Pressable>
+      </SettingsRow>
+      {pickerOpen && (
+        <ModelPickerModal
+          models={modelChoices}
+          opencode={opencode}
+          selectedId={modelId}
+          onPick={(next) =>
+            onChange({
+              model: `${provider}/${next.id}`,
+              thinking: keepThinking(next),
+            })
+          }
+          onClose={() => setPickerOpen(false)}
+          theme={theme}
+          s={s}
+        />
+      )}
+      <SettingsSelect<string>
+        label={s.thinking}
+        value={
+          thinking === undefined
+            ? INHERIT
+            : thinking === null
+              ? DEFAULT
+              : thinking
+        }
+        options={withCurrent(
+          [
+            { value: INHERIT, label: inheritLabel(inheritedThinking ?? null) },
+            { value: DEFAULT, label: s.providerDefault },
+            ...thinkingOptions.map((option) => ({
+              value: option.id,
+              label: option.label,
+            })),
+          ],
+          thinking ?? "",
+        )}
+        onValueChange={(next) =>
+          onChange({
+            model,
+            thinking:
+              next === INHERIT ? undefined : next === DEFAULT ? null : next,
+          })
+        }
+      />
+    </SettingsCard>
+  );
+}
+
 /** "Skills · All" or "Skills · N": opens the picker, like the composer's Skills/MCPs pill. */
 export function SkillsChip({
   profile,

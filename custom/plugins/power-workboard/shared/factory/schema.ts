@@ -15,7 +15,10 @@ import {
   tmpCleanupSchema,
 } from "../model";
 import { timeOfDaySchema } from "../schedule";
+import { factoryDelegationSchema } from "./delegation";
 import { pipelineProblems } from "./pipeline";
+
+export { factoryDelegationSchema, type FactoryDelegation } from "./delegation";
 
 export const FACTORY_SCHEMA_VERSION = "pwb/v1alpha1";
 
@@ -98,6 +101,8 @@ const workerSettingsShape = {
   schedule: factoryScheduleSchema.optional(),
   skills: factorySkillsSchema.optional(),
   memory: z.boolean().optional(),
+  /** Delegation settings passed to the agent (PASEO_DELEGATION_OVERRIDE); see delegation.ts. */
+  delegation: factoryDelegationSchema.optional(),
 };
 
 export const factoryFileSchema = z.strictObject({
@@ -307,6 +312,10 @@ export const pipelineStageSchema = z.strictObject({
   role: z.enum(STAGE_ROLES),
   /** Pins one worker; otherwise the project's worker with the role, else its implement worker. */
   worker: factoryIdSchema.optional(),
+  /** Agent overrides of this stage (not `pm`): they win over the worker's and the defaults'. */
+  model: providerModel.optional(),
+  thinking: z.string().trim().min(1).nullable().optional(),
+  delegation: factoryDelegationSchema.optional(),
   /** The stage procedure. Defaults to roles/<role>.md. */
   prompt: z.string().trim().min(1).max(TASK_PROMPT_LIMIT).optional(),
   /** A file under the factory root holding the stage procedure. */

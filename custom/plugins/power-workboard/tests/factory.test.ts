@@ -8,6 +8,11 @@ import {
   projectPolicySchema,
 } from "../shared/assistant";
 import { compileFactory } from "../shared/factory/compile";
+import {
+  DELEGATION_OVERRIDE_ENV,
+  factoryDelegationSchema,
+} from "../shared/factory/delegation";
+import { effectiveAgent } from "../shared/factory/resolve";
 import { splitFrontmatter } from "../shared/factory/frontmatter";
 import type { FactoryIssue } from "../shared/factory/schema";
 import {
@@ -300,6 +305,166 @@ describe("loadFactory and compileFactory", () => {
       "pwb:backlog",
       "pwb:ideas",
     ]);
+  });
+});
+
+describe("delegation settings", () => {
+  const workerFactory = (defaults: string, worker: string) => ({
+    ...MINIMAL_FACTORY,
+    "factory.yaml": `schemaVersion: pwb/v1alpha1
+name: minimal
+defaults:
+  worker:
+    model: claude/claude-opus-5-5
+${defaults}`,
+    "workers/w/worker.md": `---\n${worker}---\n`,
+  });
+
+  it("the schema mirrors the delegation plugin: strict, enums and limits", () => {
+    expect(factoryDelegationSchema.safeParse({}).success).toBe(true);
+    expect(
+      factoryDelegationSchema.safeParse({
+        enabled: true,
+        implementerRunner: "paseo",
+        implementerModel: "haiku",
+        implementerEffort: "xhigh",
+        paseoProvider: "codex",
+        paseoModel: "gpt",
+        paseoThinkingOptionId: "high",
+        implementerUnattended: false,
+        when: "aggressive",
+        review: false,
+        searchModel: "sonnet",
+        extraInstructions: "x".repeat(4000),
+        subagentContext: "none",
+        subagentInstructions: "y",
+        subagentCacheTtl: "1h",
+      }).success,
+    ).toBe(true);
+    for (const bad of [
+      { unknown: 1 },
+      { implementerModel: "gpt" },
+      { implementerEffort: "max" },
+      { when: "never" },
+      { subagentCacheTtl: "2h" },
+      { extraInstructions: "x".repeat(4001) },
+      { paseoProvider: "x".repeat(101) },
+    ])
+      expect(factoryDelegationSchema.safeParse(bad).success).toBe(false);
+  });
+
+  it("a worker's delegation goes over defaults.worker's, field by field", async () => {
+    const root = await writeFactory(
+      workerFactory(
+        "    delegation: { enabled: true, when: balanced, review: true }\n",
+        "delegation: { when: aggressive, review: false }\n",
+      ),
+    );
+    const loaded = await loadFactory(root);
+    expect(loaded.errors).toEqual([]);
+    const { compiled } = compileFactory(loaded.factory!, {
+      projectIdForPath: () => null,
+    });
+    expect(compiled!.orchestrators[0]!.delegation).toEqual({
+      enabled: true,
+      when: "aggressive",
+      review: false,
+    });
+    expect(compiled!.workers[0]!.ownDelegation).toEqual({
+      when: "aggressive",
+      review: false,
+    });
+    expect(compiled!.defaultDelegation).toEqual({
+      enabled: true,
+      when: "balanced",
+      review: true,
+    });
+  });
+
+  it("a worker with none keeps the defaults'; with none anywhere there is no key", async () => {
+    const inherits = compileFactory(
+      (
+        await loadFactory(
+          await writeFactory(
+            workerFactory("    delegation: { enabled: true }\n", ""),
+          ),
+        )
+      ).factory!,
+      { projectIdForPath: () => null },
+    );
+    expect(inherits.compiled!.orchestrators[0]!.delegation).toEqual({
+      enabled: true,
+    });
+    const none = compileFactory(
+      (await loadFactory(await writeFactory(workerFactory("", "")))).factory!,
+      { projectIdForPath: () => null },
+    );
+    expect(none.compiled!.orchestrators[0]).not.toHaveProperty("delegation");
+  });
+
+  it("a typo in delegation is an error with its line", async () => {
+    const loaded = await loadFactory(
+      await writeFactory(
+        workerFactory("", "delegation: { whn: aggressive }\n"),
+      ),
+    );
+    expect(loaded.factory).toBeNull();
+    expect(loaded.errors[0]).toMatchObject({
+      kind: "schema",
+      file: "workers/w/worker.md",
+    });
+  });
+
+  it("an old data file's orchestrator parses without delegation", () => {
+    expect(
+      orchestratorConfigSchema.parse({ id: "a", name: "A" }),
+    ).not.toHaveProperty("delegation");
+  });
+
+  it("effectiveAgent: stage over worker, field by field; env only for a non-empty partial", () => {
+    const worker = {
+      provider: "claude/claude-sonnet-5-5",
+      thinkingOptionId: "low" as string | null,
+      delegation: { when: "balanced" as const, review: true },
+    };
+    // No stage: the worker's own.
+    expect(effectiveAgent(worker)).toEqual({
+      provider: "claude/claude-sonnet-5-5",
+      thinkingOptionId: "low",
+      delegation: { when: "balanced", review: true },
+      env: {
+        [DELEGATION_OVERRIDE_ENV]: JSON.stringify({
+          when: "balanced",
+          review: true,
+        }),
+      },
+    });
+    // A stage sets some fields; the rest stay the worker's. `thinking: null` is a real value.
+    const over = effectiveAgent(worker, {
+      provider: "claude/claude-opus-5-5",
+      thinkingOptionId: null,
+      delegation: { when: "aggressive", enabled: true },
+    });
+    expect(over).toMatchObject({
+      provider: "claude/claude-opus-5-5",
+      thinkingOptionId: null,
+      delegation: { when: "aggressive", review: true, enabled: true },
+    });
+    // A stage that sets nothing is the worker.
+    expect(effectiveAgent(worker, {})).toEqual(effectiveAgent(worker));
+    // Nothing anywhere: no env at all, so the host settings rule.
+    const bare = effectiveAgent({
+      provider: "claude/claude-opus-5-5",
+      thinkingOptionId: "medium",
+    });
+    expect(bare.delegation).toEqual({});
+    expect(bare).not.toHaveProperty("env");
+    expect(
+      effectiveAgent(
+        { provider: "claude/x", thinkingOptionId: null, delegation: {} },
+        { delegation: {} },
+      ),
+    ).not.toHaveProperty("env");
   });
 });
 

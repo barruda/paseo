@@ -11,6 +11,7 @@ import {
 import type { AssistantSettings } from "../assistant";
 import type { AutonomyPresetId } from "../autonomy";
 import type { CompiledFactory, CompiledWorker } from "./compile";
+import type { FactoryDelegation } from "./delegation";
 import type { PipelineFile } from "./schema";
 
 /** Live id → factory id, as `.factory-ids.json` and `data.factoryIds` keep them. */
@@ -36,6 +37,16 @@ export type AppliedFactory = {
   projectAutonomy: Record<string, AutonomyPresetId>;
 };
 
+/** A worker's agent as the stage editor shows it: effective model and thinking (worker over
+ * defaults), and the worker's own delegation (the defaults' come apart in `defaultDelegation`). */
+export type WorkerAgentView = {
+  /** The worker's factory role (implement when it has none). */
+  role: string;
+  model: string;
+  thinking: string | null;
+  delegation: FactoryDelegation;
+};
+
 /** The Pipelines tab's source in active mode: the factory's pipelines and each project's. */
 export function factoryPipelinesView(applied: AppliedFactory): {
   source: "factory";
@@ -45,6 +56,8 @@ export function factoryPipelinesView(applied: AppliedFactory): {
   pmAutonomy: AutonomyPresetId | null;
   projectAutonomy: Record<string, AutonomyPresetId>;
   workers: Record<string, string>;
+  workerAgents: Record<string, WorkerAgentView>;
+  defaultDelegation: FactoryDelegation;
 } {
   const projects: Record<string, string> = {};
   const projectAutonomy: Record<string, AutonomyPresetId> = {};
@@ -63,6 +76,18 @@ export function factoryPipelinesView(applied: AppliedFactory): {
     workers: Object.fromEntries(
       applied.compiled.workers.map((worker) => [worker.id, worker.config.name]),
     ),
+    workerAgents: Object.fromEntries(
+      applied.compiled.workers.map((worker) => [
+        worker.id,
+        {
+          role: worker.role,
+          model: worker.config.provider,
+          thinking: worker.config.thinkingOptionId,
+          delegation: worker.ownDelegation ?? {},
+        },
+      ]),
+    ),
+    defaultDelegation: applied.compiled.defaultDelegation ?? {},
   };
 }
 

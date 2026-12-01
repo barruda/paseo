@@ -7,6 +7,7 @@ import {
 } from "./assistant"; // CUSTOM(projects-assistant), CUSTOM(task-checkpoints)
 import { skillSelectionSchema } from "./profiles"; // CUSTOM(agent-profiles)
 import { orchestratorHoldSchema, type OrchestratorHold } from "./hold"; // CUSTOM(resource-pools)
+import { factoryDelegationSchema } from "./factory/delegation"; // CUSTOM(factory)
 import { factorySummarySchema } from "./factory/status"; // CUSTOM(factory)
 import { taskPipelineSchema } from "./factory/engine"; // CUSTOM(factory)
 
@@ -778,6 +779,8 @@ export const orchestratorConfigSchema = z.object({
   poolId: z.string().nullable().default(null),
   /** CUSTOM(task-checkpoints): automatic resumes per task before it goes to the user as stalled. */
   maxCheckpoints: z.number().int().min(0).max(50).default(5),
+  /** CUSTOM(factory): delegation settings of the worker's agents; absent in older data files. */
+  delegation: factoryDelegationSchema.optional(),
 });
 export type OrchestratorConfig = z.infer<typeof orchestratorConfigSchema>;
 /** What a run still may start, and when the schedule last fired. */

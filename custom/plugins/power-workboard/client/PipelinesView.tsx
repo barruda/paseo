@@ -68,6 +68,18 @@ import {
   type GraphEdge,
   type GraphNode,
 } from "./pipeline-layout";
+import type { FactoryDelegation } from "../shared/factory/delegation";
+import { StageAgentFields } from "./Profiles";
+import { profileStrings } from "./profiles-strings";
+import { usePaseoLanguage } from "./paseo-language";
+import {
+  DELEGATION_FIELDS,
+  delegationApplies,
+  inheritedDelegation,
+  stageWorkerAgent,
+  withDelegationField,
+  type StageAgentView,
+} from "./stage-agent";
 import { usePipelineStrings, type PipelineStrings } from "./pipeline-strings";
 import {
   autonomyOfChoice,
@@ -390,6 +402,7 @@ export function PipelinesView({
             draft={draft}
             issues={issues}
             workers={view.workers ?? {}}
+            agents={view}
             theme={theme}
             s={s}
             apply={apply}
@@ -1308,6 +1321,7 @@ function StageEditor({
   draft,
   issues,
   workers,
+  agents,
   theme,
   s,
   apply,
@@ -1318,6 +1332,7 @@ function StageEditor({
   draft: PipelineDraft;
   issues: PipelineIssue[];
   workers: Record<string, string>;
+  agents: StageAgentView;
   theme: Theme;
   s: PipelineStrings;
   apply: ApplyEdit;
@@ -1410,6 +1425,26 @@ function StageEditor({
           }
         />
       </SettingsCard>
+      {stage.role === "pm" ? (
+        <Text style={[styles.small, muted]}>{s.pmStageAgent}</Text>
+      ) : (
+        <>
+          <StageAgentEditor
+            stage={stage}
+            agents={agents}
+            theme={theme}
+            s={s}
+            patch={patch}
+          />
+          <DelegationEditor
+            stage={stage}
+            agents={agents}
+            theme={theme}
+            s={s}
+            patch={patch}
+          />
+        </>
+      )}
       <ProcedureEditor stage={stage} theme={theme} s={s} patch={patch} />
       <Text style={[styles.label, muted]}>{s.maxVisits}</Text>
       <TextInput
@@ -1536,6 +1571,184 @@ function WorkerSelect({
     />
   );
 }
+
+/** "Inherit · {value}"; just "Inherit" when the value is not known. */
+function inheritText(
+  s: PipelineStrings,
+  value: string | null | undefined,
+): string {
+  return value
+    ? s.inheritValue.replace("{value}", value)
+    : s.inherit.replace(" ({preset})", "");
+}
+
+function StageAgentEditor({
+  stage,
+  agents,
+  theme,
+  s,
+  patch,
+}: {
+  stage: PipelineStage;
+  agents: StageAgentView;
+  theme: Theme;
+  s: PipelineStrings;
+  patch: Patch;
+}) {
+  const worker = stageWorkerAgent(agents, stage);
+  const text = profileStrings(usePaseoLanguage());
+  return (
+    <>
+      <Text style={[styles.label, { color: theme.colors.foregroundMuted }]}>
+        {s.agent}
+      </Text>
+      <StageAgentFields
+        model={stage.model}
+        thinking={stage.thinking}
+        inheritedModel={worker?.model}
+        inheritedThinking={worker?.thinking}
+        inheritLabel={(value) => inheritText(s, value)}
+        onChange={(next) => patch(next)}
+        theme={theme}
+        s={text}
+      />
+    </>
+  );
+}
+
+const formatDelegationValue = (
+  s: PipelineStrings,
+  value: unknown,
+): string | null => {
+  if (value === undefined) return null;
+  if (typeof value === "boolean") return value ? s.on : s.off;
+  const text = String(value);
+  return text.length > 40 ? `${text.slice(0, 40)}...` : text || "—";
+};
+
+function DelegationEditor({
+  stage,
+  agents,
+  theme,
+  s,
+  patch,
+}: {
+  stage: PipelineStage;
+  agents: StageAgentView;
+  theme: Theme;
+  s: PipelineStrings;
+  patch: Patch;
+}) {
+  const [open, setOpen] = useState(false);
+  const worker = stageWorkerAgent(agents, stage);
+  const muted = { color: theme.colors.foregroundMuted };
+  const count = Object.keys(stage.delegation ?? {}).length;
+  const set = (
+    key: keyof FactoryDelegation,
+    value: FactoryDelegation[keyof FactoryDelegation],
+  ) => patch({ delegation: withDelegationField(stage.delegation, key, value) });
+  const inheritLabel = (key: keyof FactoryDelegation) => {
+    const inherited = inheritedDelegation(
+      key,
+      worker,
+      agents.defaultDelegation,
+    );
+    if (inherited.source === "host") return s.inheritHost;
+    return s.inheritValueFrom
+      .replace("{value}", formatDelegationValue(s, inherited.value) ?? "")
+      .replace(
+        "{source}",
+        inherited.source === "worker" ? s.sourceWorker : s.sourceDefault,
+      );
+  };
+  const model = stage.model ?? worker?.model;
+  return (
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={s.delegation}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        style={styles.row}
+      >
+        <Text style={[styles.label, muted]}>
+          {`${open ? "▾" : "▸"} ${s.delegation}${count ? ` (${count})` : ""}`}
+        </Text>
+      </Pressable>
+      {open ? (
+        <>
+          {delegationApplies(model) ? null : (
+            <Text style={[styles.small, { color: theme.colors.statusWarning }]}>
+              {s.delegationNotApplied}
+            </Text>
+          )}
+          <SettingsCard>
+            {DELEGATION_FIELDS.map((field) => {
+              const label = s.delegationFields[field.key];
+              const value = stage.delegation?.[field.key];
+              if (field.kind === "text")
+                return (
+                  <View key={field.key}>
+                    <Text style={[styles.label, muted]}>{label}</Text>
+                    <TextInput
+                      accessibilityLabel={label}
+                      value={typeof value === "string" ? value : ""}
+                      onChangeText={(next) => set(field.key, next || undefined)}
+                      placeholder={inheritLabel(field.key)}
+                      placeholderTextColor={theme.colors.foregroundMuted}
+                      maxLength={field.max}
+                      multiline={field.max > 1000}
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                      style={inputStyle(theme)}
+                    />
+                  </View>
+                );
+              const options =
+                field.kind === "boolean"
+                  ? [
+                      { value: "true", label: s.on },
+                      { value: "false", label: s.off },
+                    ]
+                  : field.options.map((option) => ({
+                      value: option,
+                      label: option,
+                    }));
+              return (
+                <SettingsSelect<string>
+                  key={field.key}
+                  label={label}
+                  value={
+                    value === undefined ? INHERIT_DELEGATION : String(value)
+                  }
+                  options={[
+                    {
+                      value: INHERIT_DELEGATION,
+                      label: inheritLabel(field.key),
+                    },
+                    ...options,
+                  ]}
+                  onValueChange={(next) =>
+                    set(
+                      field.key,
+                      next === INHERIT_DELEGATION
+                        ? undefined
+                        : field.kind === "boolean"
+                          ? next === "true"
+                          : (next as never),
+                    )
+                  }
+                />
+              );
+            })}
+          </SettingsCard>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+const INHERIT_DELEGATION = "__inherit";
 
 function ProcedureEditor({
   stage,

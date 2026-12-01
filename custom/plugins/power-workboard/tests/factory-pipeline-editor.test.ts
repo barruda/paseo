@@ -151,6 +151,88 @@ layout:
     });
   });
 
+  it("writes a stage's model, thinking and nested delegation, and removes them when emptied", async () => {
+    const s = await bootFlow();
+    let draft = updateStage(draftOf(s), "implement", {
+      model: "claude/claude-opus-5-5",
+      thinking: "high",
+      delegation: { enabled: true, when: "aggressive" },
+    });
+    await save(s, draft);
+    const written = await readRoot(s.root, "pipelines/flow.yaml");
+    expect(written).toContain("model: claude/claude-opus-5-5");
+    expect(written).toContain("thinking: high");
+    expect(written).toMatch(
+      /delegation:\s+enabled: true\s+when: aggressive|delegation: \{/,
+    );
+    expect(view(s).pipelines.flow!.stages.implement).toMatchObject({
+      model: "claude/claude-opus-5-5",
+      thinking: "high",
+      delegation: { enabled: true, when: "aggressive" },
+    });
+    // One field removed, then every field: the key leaves the file, and Inherit removes the rest.
+    draft = draftOf(s);
+    draft = updateStage(draft, "implement", {
+      delegation: { enabled: true },
+    });
+    await save(s, draft);
+    expect(view(s).pipelines.flow!.stages.implement.delegation).toEqual({
+      enabled: true,
+    });
+    draft = updateStage(draftOf(s), "implement", {
+      delegation: undefined,
+      model: undefined,
+      thinking: undefined,
+    });
+    await save(s, draft);
+    const cleared = await readRoot(s.root, "pipelines/flow.yaml");
+    expect(cleared).not.toMatch(/delegation|model:|thinking:/);
+    expect(view(s).pipelines.flow!.stages.implement).toEqual({
+      role: "implement",
+      prompt: "Implement it.",
+      to: "check",
+    });
+    expect(gitOut(s.root, "status", "--porcelain")).toBe("");
+  });
+
+  it("the view carries each worker's model, thinking and own delegation, and the defaults'", async () => {
+    const s = await boot({
+      files: {
+        "pipelines/flow.yaml": FLOW,
+        "roles/verify.md": "Verify it, with evidence.\n",
+        "factory.yaml": `schemaVersion: pwb/v1alpha1
+name: active-fixture
+defaults:
+  worker:
+    model: claude/claude-opus-5-5
+    thinking: medium
+    delegation: { enabled: true, review: true }
+`,
+        "workers/night/worker.md": `---
+name: Night
+project: proj
+model: claude/claude-sonnet-5-5
+schedule: automatic
+delegation: { review: false }
+---
+
+Work at night, from the factory.
+`,
+      },
+    });
+    const current = view(s);
+    expect(current.workerAgents).toEqual({
+      night: {
+        role: "implement",
+        model: "claude/claude-sonnet-5-5",
+        thinking: "medium",
+        delegation: { review: false },
+      },
+    });
+    expect(current.defaultDelegation).toEqual({ enabled: true, review: true });
+    expect(current.workers).toEqual({ night: "Night" });
+  });
+
   it("writes nothing and commits nothing when the draft is unchanged", async () => {
     const s = await bootFlow();
     await save(s, draftOf(s));

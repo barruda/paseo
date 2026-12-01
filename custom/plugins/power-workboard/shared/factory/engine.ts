@@ -43,6 +43,11 @@ export const taskPipelineSchema = z.object({
   visits: z.record(z.string(), z.number().int().min(0)).default({}),
   /** Per role, the agent that last ran a stage of that role here, for `session: continue`. */
   agents: z.record(z.string(), z.string()).default({}),
+  /**
+   * Per role, the effective config hash of that agent when it started. A `continue` stage whose
+   * hash differs starts a fresh agent. Missing (runs from before it): treated as matching.
+   */
+  agentConfigs: z.record(z.string(), z.string()).optional(),
   /** A transition entered `stage` and the next pass starts its run. */
   pending: z.boolean().default(false),
   /** What the pending run gets besides the stage procedure: the user's answer at a gate. */

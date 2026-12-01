@@ -464,6 +464,105 @@ Check things.
     expect(t.card().stage).toBe("review");
   });
 
+  // CUSTOM(factory): a stage's model, thinking and delegation over its worker's.
+  it("a stage starts its agent with its own model, thinking and delegation env; a continue stage whose config differs starts a fresh agent", async () => {
+    const s = await bootWith(
+      `start: build
+stages:
+  build:
+    role: implement
+    prompt: Build it.
+    model: claude/claude-opus-5-5
+    thinking: high
+    delegation: { enabled: true, when: aggressive }
+    to: again
+  again:
+    role: implement
+    prompt: Again.
+    delegation: { enabled: true, when: conservative }
+    to: same
+  same:
+    role: implement
+    prompt: Same config.
+    delegation: { enabled: true, when: conservative }
+    to: deliver
+`,
+      {
+        "workers/night/worker.md": `---
+name: Night
+project: proj
+model: claude/claude-sonnet-5-5
+thinking: low
+schedule: automatic
+delegation: { review: false, when: balanced }
+---
+
+Work at night, from the factory.
+`,
+      },
+    );
+    const taskId = await startTask(s);
+    const t = helpers(s, taskId);
+    // Stage over worker, field by field: model and thinking from the stage, `review` from the
+    // worker, `when` from the stage.
+    expect(t.starts()).toHaveLength(1);
+    expect(t.starts()[0][1]).toMatchObject({
+      provider: "claude/claude-opus-5-5",
+      thinkingOptionId: "high",
+    });
+    expect(JSON.parse(t.starts()[0][1].env.PASEO_DELEGATION_OVERRIDE)).toEqual({
+      review: false,
+      enabled: true,
+      when: "aggressive",
+    });
+    const first = t.record().agentId;
+    // build → again: same role, `continue`, but another effective config: a new agent.
+    await t.finish(done("Built"));
+    expect(t.starts()).toHaveLength(2);
+    expect(t.starts()[1][1]).toMatchObject({
+      provider: "claude/claude-sonnet-5-5",
+      thinkingOptionId: "low",
+    });
+    expect(JSON.parse(t.starts()[1][1].env.PASEO_DELEGATION_OVERRIDE)).toEqual({
+      review: false,
+      enabled: true,
+      when: "conservative",
+    });
+    expect(t.record().agentId).not.toBe(first);
+    expect(
+      s.store.current.orchestratorLogs[t.record().orchestratorId!]!.some(
+        (entry) => /starts a new agent/.test(entry.text),
+      ),
+    ).toBe(true);
+    const second = t.record().agentId;
+    expect(t.task().pipeline?.agentConfigs?.implement).toBeTruthy();
+    // again → same: the same config, so the live agent continues.
+    await t.finish(done("Again"));
+    expect(t.starts()).toHaveLength(2);
+    expect(t.record().agentId).toBe(second);
+    expect(t.sends().at(-1)[0]).toBe(second);
+  });
+
+  it("a run whose state has no recorded config keeps continuing, and no delegation means no env", async () => {
+    const s = await bootWith(`start: build
+stages:
+  build: { role: implement, prompt: Build it., to: again }
+  again: { role: implement, prompt: Again., model: claude/claude-opus-5-5, to: deliver }
+`);
+    const taskId = await startTask(s);
+    const t = helpers(s, taskId);
+    expect(t.starts()[0][1]).not.toHaveProperty("env");
+    const first = t.record().agentId;
+    // A run from before the hashes: no `agentConfigs`.
+    await s.store.update((data) => {
+      delete data.tasks.find((task) => task.id === taskId)!.pipeline!
+        .agentConfigs;
+    });
+    await t.finish(done("Built"));
+    expect(t.starts()).toHaveLength(1);
+    expect(t.record().agentId).toBe(first);
+  });
+
   it("a gate waits in Needs you on a Decisões proposal and advances with no PM turn", async () => {
     const s = await bootWith(
       `start: spec

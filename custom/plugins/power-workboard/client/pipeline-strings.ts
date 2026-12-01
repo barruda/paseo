@@ -74,6 +74,38 @@ export interface PipelineStrings {
   deleteStage: string;
   confirmDelete: string;
   saving: string;
+  /** The stage's agent (not `pm`): model, thinking, delegation. `{value}`/`{source}` fill the Inherit labels. */
+  agent: string;
+  agentProvider: string;
+  agentThinking: string;
+  inheritValue: string;
+  inheritValueFrom: string;
+  inheritHost: string;
+  sourceWorker: string;
+  sourceDefault: string;
+  delegation: string;
+  delegationNotApplied: string;
+  on: string;
+  off: string;
+  delegationFields: Record<
+    | "enabled"
+    | "implementerRunner"
+    | "implementerModel"
+    | "implementerEffort"
+    | "paseoProvider"
+    | "paseoModel"
+    | "paseoThinkingOptionId"
+    | "implementerUnattended"
+    | "when"
+    | "review"
+    | "searchModel"
+    | "extraInstructions"
+    | "subagentContext"
+    | "subagentInstructions"
+    | "subagentCacheTtl",
+    string
+  >;
+  pmStageAgent: string;
 }
 
 const en: PipelineStrings = {
@@ -155,6 +187,38 @@ const en: PipelineStrings = {
   deleteStage: "Delete stage",
   confirmDelete: "Confirm delete",
   saving: "Saving...",
+  agent: "Agent",
+  agentProvider: "Provider",
+  agentThinking: "Thinking",
+  inheritValue: "Inherit · {value}",
+  inheritValueFrom: "Inherit · {value} ({source})",
+  inheritHost: "Inherit · host setting",
+  sourceWorker: "worker",
+  sourceDefault: "factory default",
+  delegation: "Delegation",
+  delegationNotApplied:
+    "Delegation only applies to Claude Opus and Fable sessions; this stage's model will not use it.",
+  on: "on",
+  off: "off",
+  delegationFields: {
+    enabled: "Enabled",
+    implementerRunner: "Implementer runner",
+    implementerModel: "Implementer model",
+    implementerEffort: "Implementer effort",
+    paseoProvider: "Paseo provider",
+    paseoModel: "Paseo model",
+    paseoThinkingOptionId: "Paseo thinking option",
+    implementerUnattended: "Implementer unattended",
+    when: "When to delegate",
+    review: "Review the diff",
+    searchModel: "Search model",
+    extraInstructions: "Extra instructions",
+    subagentContext: "Subagent context",
+    subagentInstructions: "Subagent instructions",
+    subagentCacheTtl: "Subagent cache TTL",
+  },
+  pmStageAgent:
+    "A pm stage runs in the PM chat: set its agent in pm/worker.md.",
 };
 
 const pt: PipelineStrings = {
@@ -236,6 +300,38 @@ const pt: PipelineStrings = {
   deleteStage: "Excluir etapa",
   confirmDelete: "Confirmar exclusão",
   saving: "Salvando...",
+  agent: "Agente",
+  agentProvider: "Provedor",
+  agentThinking: "Raciocínio",
+  inheritValue: "Herdar · {value}",
+  inheritValueFrom: "Herdar · {value} ({source})",
+  inheritHost: "Herdar · configuração do host",
+  sourceWorker: "worker",
+  sourceDefault: "padrão da fábrica",
+  delegation: "Delegação",
+  delegationNotApplied:
+    "A delegação só vale para sessões Claude Opus e Fable; o modelo desta etapa não vai usá-la.",
+  on: "ligado",
+  off: "desligado",
+  delegationFields: {
+    enabled: "Ativada",
+    implementerRunner: "Executor da implementação",
+    implementerModel: "Modelo do implementador",
+    implementerEffort: "Esforço do implementador",
+    paseoProvider: "Provedor do Paseo",
+    paseoModel: "Modelo do Paseo",
+    paseoThinkingOptionId: "Raciocínio do Paseo",
+    implementerUnattended: "Implementador sem supervisão",
+    when: "Quando delegar",
+    review: "Revisar o diff",
+    searchModel: "Modelo de busca",
+    extraInstructions: "Instruções extras",
+    subagentContext: "Contexto do subagente",
+    subagentInstructions: "Instruções do subagente",
+    subagentCacheTtl: "TTL do cache do subagente",
+  },
+  pmStageAgent:
+    "Uma etapa pm roda no chat do PM: configure o agente em pm/worker.md.",
 };
 
 const zh: PipelineStrings = {
@@ -317,6 +413,37 @@ const zh: PipelineStrings = {
   deleteStage: "删除阶段",
   confirmDelete: "确认删除",
   saving: "正在保存...",
+  agent: "代理",
+  agentProvider: "提供方",
+  agentThinking: "思考强度",
+  inheritValue: "继承 · {value}",
+  inheritValueFrom: "继承 · {value}（{source}）",
+  inheritHost: "继承 · 主机设置",
+  sourceWorker: "worker",
+  sourceDefault: "工厂默认",
+  delegation: "委派",
+  delegationNotApplied:
+    "委派仅对 Claude Opus 和 Fable 会话生效；此阶段的模型不会使用它。",
+  on: "开",
+  off: "关",
+  delegationFields: {
+    enabled: "启用",
+    implementerRunner: "实现者运行方式",
+    implementerModel: "实现者模型",
+    implementerEffort: "实现者强度",
+    paseoProvider: "Paseo 提供方",
+    paseoModel: "Paseo 模型",
+    paseoThinkingOptionId: "Paseo 思考选项",
+    implementerUnattended: "实现者无人值守",
+    when: "何时委派",
+    review: "审查差异",
+    searchModel: "搜索模型",
+    extraInstructions: "额外说明",
+    subagentContext: "子代理上下文",
+    subagentInstructions: "子代理说明",
+    subagentCacheTtl: "子代理缓存 TTL",
+  },
+  pmStageAgent: "pm 阶段在 PM 聊天中运行：请在 pm/worker.md 中设置其代理。",
 };
 
 export function pipelineStrings(locale: PageLocale): PipelineStrings {

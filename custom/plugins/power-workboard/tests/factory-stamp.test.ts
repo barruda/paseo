@@ -113,6 +113,51 @@ describe("workerConfigHash", () => {
     ).toBe(workerConfigHash({ config: config(), systemPrompt: PROMPT }));
   });
 
+  // CUSTOM(factory): delegation and stage overrides join the hash only when set.
+  it("a worker with no delegation keeps its previous hash; delegation and stage overrides change it", () => {
+    const worker = {
+      id: "paseo",
+      config: config({ id: "paseo" }),
+      role: "implement" as const,
+      priority: 0,
+      description: "",
+      systemPrompt: PROMPT,
+      ownSkills: [],
+      autonomy: "standard" as const,
+    };
+    // Pinned from before delegation existed: the same config, prompt and the v1 payload.
+    const before = workerConfigHash({ config: config(), systemPrompt: PROMPT });
+    expect(before).toBe(
+      workerConfigHash({
+        config: config({ delegation: {} }),
+        systemPrompt: PROMPT,
+      }),
+    );
+    expect(compiledWorkerConfigHash(worker)).toBe(before);
+    // A stage that overrides nothing is the worker.
+    expect(compiledWorkerConfigHash(worker, {})).toBe(before);
+    expect(compiledWorkerConfigHash(worker, { delegation: {} })).toBe(before);
+    const withDelegation = compiledWorkerConfigHash({
+      ...worker,
+      config: config({ id: "paseo", delegation: { enabled: true } }),
+    });
+    expect(withDelegation).not.toBe(before);
+    expect(
+      compiledWorkerConfigHash(worker, { delegation: { enabled: true } }),
+    ).toBe(withDelegation);
+    expect(
+      compiledWorkerConfigHash(worker, {
+        provider: "claude/claude-sonnet-5-5",
+      }),
+    ).not.toBe(before);
+    expect(
+      compiledWorkerConfigHash(worker, { thinkingOptionId: "high" }),
+    ).not.toBe(before);
+    expect(
+      compiledWorkerConfigHash(worker, { thinkingOptionId: null }),
+    ).not.toBe(before);
+  });
+
   // CUSTOM(factory): ticket 12. The resolved preset is in the hash; `standard` hashes as before.
   it("the resolved autonomy preset changes the hash, except standard", () => {
     const base = workerConfigHash({ config: config(), systemPrompt: PROMPT });

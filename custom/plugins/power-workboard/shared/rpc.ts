@@ -25,7 +25,11 @@ import {
   taskTimingSchema,
   testTierSchema, // CUSTOM(packages)
 } from "./model";
-import { factoryIdSchema, pipelineFileSchema } from "./factory/schema"; // CUSTOM(factory)
+import {
+  factoryDelegationSchema,
+  factoryIdSchema,
+  pipelineFileSchema,
+} from "./factory/schema"; // CUSTOM(factory)
 import { autonomyPresetIdSchema } from "./autonomy"; // CUSTOM(factory)
 
 // CUSTOM(factory): shadow mode's full report (docs/factory.md, "Loading and revisions").
@@ -53,6 +57,20 @@ const factoryPipelinesViewSchema = z.object({
   projectAutonomy: z.record(z.string(), autonomyPresetIdSchema).optional(),
   /** Active mode: factory worker id → name, for a stage's pinned `worker`. */
   workers: z.record(z.string(), z.string()).optional(),
+  /** Active mode: each worker's effective model and thinking and its own delegation. */
+  workerAgents: z
+    .record(
+      z.string(),
+      z.object({
+        role: z.string(),
+        model: z.string(),
+        thinking: z.string().nullable(),
+        delegation: factoryDelegationSchema,
+      }),
+    )
+    .optional(),
+  /** Active mode: `defaults.worker.delegation`. */
+  defaultDelegation: factoryDelegationSchema.optional(),
 });
 export type FactoryPipelinesView = z.infer<typeof factoryPipelinesViewSchema>;
 export const factoryPipelinesRpc = defineRpc({

@@ -3,6 +3,10 @@
 import { createHash } from "node:crypto";
 import { DEFAULT_AUTONOMY } from "../../shared/autonomy";
 import type { CompiledWorker } from "../../shared/factory/compile";
+import {
+  effectiveAgent,
+  type StageAgentOverrides,
+} from "../../shared/factory/resolve";
 import { DEFAULT_WORKER_ROLE } from "../../shared/factory/pipeline";
 import type { OrchestratorConfig } from "../../shared/model";
 
@@ -33,7 +37,10 @@ export type WorkerHashInput = {
     | "skills"
     | "memory"
     | "maxCheckpoints"
-  >;
+  > & {
+    /** CUSTOM(factory): the effective delegation partial; hashed only when non-empty. */
+    delegation?: OrchestratorConfig["delegation"];
+  };
   /** The worker's system prompt (`system-prompt.md` or the body of `worker.md`). */
   systemPrompt: string;
   /** The factory role; null on the live board, whose orchestrators are all implement workers. */
@@ -76,6 +83,11 @@ export function workerConfigHash(input: WorkerHashInput): string {
     },
     memory: config.memory,
     maxCheckpoints: config.maxCheckpoints,
+    // Left out when empty, so the hashes of workers without delegation stay as they were.
+    delegation:
+      config.delegation && Object.keys(config.delegation).length
+        ? config.delegation
+        : undefined,
     // A live orchestrator (null) and a factory implement worker are the same worker: hash both as
     // null, so their hashes match and the hashes recorded before roles existed stay valid.
     role: input.role && input.role !== DEFAULT_WORKER_ROLE ? input.role : null,
@@ -91,10 +103,22 @@ export function workerConfigHash(input: WorkerHashInput): string {
     .slice(0, 16);
 }
 
-/** The hash of a worker compiled from the factory (active mode). */
-export function compiledWorkerConfigHash(worker: CompiledWorker): string {
+/**
+ * The hash of a worker compiled from the factory (active mode). With a stage, the hash of the
+ * agent that stage runs: the stage's model, thinking and delegation over the worker's.
+ */
+export function compiledWorkerConfigHash(
+  worker: CompiledWorker,
+  stage?: StageAgentOverrides | null,
+): string {
+  const effective = effectiveAgent(worker.config, stage);
   return workerConfigHash({
-    config: worker.config,
+    config: {
+      ...worker.config,
+      provider: effective.provider,
+      thinkingOptionId: effective.thinkingOptionId,
+      delegation: effective.delegation,
+    },
     systemPrompt: worker.systemPrompt,
     role: worker.role,
     autonomy: worker.autonomy,

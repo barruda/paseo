@@ -26,6 +26,7 @@ import type { SkillSelection } from "../profiles";
 import { AUTOMATIC_SCHEDULE, type Schedule } from "../schedule";
 import { DEFAULT_MAX_VISITS, DEFAULT_WORKER_ROLE } from "./pipeline";
 import type {
+  FactoryDelegation,
   FactoryIssue,
   FactorySchedule,
   LoadedFactory,
@@ -48,6 +49,8 @@ export type CompiledWorker = {
   ownSkills: string[];
   /** The resolved autonomy preset of its project (the board's for a worker of no project). */
   autonomy: AutonomyPresetId;
+  /** The worker's own `delegation` (without the defaults'), for the editor's "Inherit" labels. */
+  ownDelegation?: FactoryDelegation;
 };
 
 export type CompiledProject = {
@@ -103,6 +106,10 @@ export type CompiledStage = {
   } | null;
   /** One stage (the board advances), conditions (the Project Manager chooses), or null with a gate. */
   to: string | Array<{ stage: string; when: string }> | null;
+  /** Agent overrides of the stage, in the orchestrator config's terms; absent: the worker's. */
+  provider?: string;
+  thinkingOptionId?: string | null;
+  delegation?: FactoryDelegation;
 };
 
 export type CompiledPipeline = {
@@ -144,6 +151,8 @@ export type CompiledFactory = {
   pipelines: CompiledPipeline[];
   /** Names of skills/*, for every worker. */
   sharedSkills: string[];
+  /** `defaults.worker.delegation`, for the editor's "Inherit" labels. */
+  defaultDelegation: FactoryDelegation;
 };
 
 export type CompileOptions = {
@@ -162,6 +171,15 @@ function defined<T extends Record<string, unknown>>(value: T): Partial<T> {
   return Object.fromEntries(
     Object.entries(value).filter(([, entry]) => entry !== undefined),
   ) as Partial<T>;
+}
+
+/** `base` with `over`'s set fields on top; undefined when neither sets any (nothing to pass on). */
+export function mergeDelegation(
+  base: FactoryDelegation | undefined,
+  over: FactoryDelegation | undefined,
+): FactoryDelegation | undefined {
+  const merged = { ...defined(base ?? {}), ...defined(over ?? {}) };
+  return Object.keys(merged).length ? merged : undefined;
 }
 
 /** The first value that is not undefined (null counts as set). */
@@ -356,6 +374,8 @@ export function compileFactory(
         memory: setting("memory"),
         poolId: setting("pool"),
         maxCheckpoints: setting("maxCheckpoints"),
+        // CUSTOM(factory): the worker's delegation over the defaults', field by field.
+        delegation: mergeDelegation(workerDefaults.delegation, own.delegation),
       }),
       worker.file,
       "worker",
@@ -371,6 +391,7 @@ export function compileFactory(
       systemPrompt: worker.systemPrompt,
       ownSkills: worker.skills.map((skill) => skill.name),
       autonomy,
+      ownDelegation: own.delegation ?? {},
     });
   }
 
@@ -495,6 +516,7 @@ export function compileFactory(
         layout: pipeline.layout ?? {},
       })),
       sharedSkills: factory.skills.map((skill) => skill.name),
+      defaultDelegation: workerDefaults.delegation ?? {},
     },
     errors,
     warnings,
@@ -559,5 +581,11 @@ function compileStage(
         }
       : null,
     to: stage.to ?? null,
+    // The same mapping as a worker's `model` and `thinking` (see the worker config above).
+    ...defined({
+      provider: stage.model,
+      thinkingOptionId: stage.thinking,
+      delegation: mergeDelegation(undefined, stage.delegation),
+    }),
   };
 }

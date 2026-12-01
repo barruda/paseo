@@ -231,6 +231,10 @@ import {
 } from "../shared/factory/engine";
 import { projectWorkers, stageRunner } from "../shared/factory/pipeline";
 import {
+  effectiveAgent,
+  type StageAgentOverrides,
+} from "../shared/factory/resolve"; // CUSTOM(factory)
+import {
   DEFAULT_AUTONOMY,
   PM_DECIDES_TEXT,
   approvedMergeRefusal,
@@ -790,13 +794,14 @@ export class Workboard {
    */
   private async workerStamp(
     config: OrchestratorConfig,
+    stage?: StageAgentOverrides | null,
   ): Promise<RevisionStamp> {
     const found = this.factoryWorker(config.id);
     if (found)
       return {
         factoryRevision: found.applied.revision,
         workerId: found.worker.id,
-        workerConfigHash: compiledWorkerConfigHash(found.worker),
+        workerConfigHash: compiledWorkerConfigHash(found.worker, stage),
       };
     const systemPrompt = await this.profiles
       .read({ id: config.id, label: config.name })
@@ -8937,10 +8942,19 @@ export class Workboard {
         .gitStatusLines(project.directory)
         .catch(() => []);
     }
+    // CUSTOM(factory): the task enters its pipeline at `start` (a `pm` start runs today's way).
+    const entry = this.projectPipeline(project.id);
+    const startStage = entry && findStage(entry.pipeline, entry.pipeline.start);
+    const pipelineStart =
+      entry && startStage && startStage.role !== "pm"
+        ? { ...entry, stage: startStage }
+        : null;
+    const startAgent = effectiveAgent(config, pipelineStart?.stage);
+    const startStamp = await this.workerStamp(config, pipelineStart?.stage);
     await this.setOrchestration(card.id, {
       status: "starting",
       orchestratorId: config.id,
-      ...(await this.workerStamp(config)), // CUSTOM(factory)
+      ...startStamp, // CUSTOM(factory)
       night,
       inPlace,
       baseHead,
@@ -8978,19 +8992,12 @@ export class Workboard {
       await this.setOrchestration(card.id, {
         workspaceId: task.workspaceId,
       });
-      // CUSTOM(factory): the task enters its pipeline at `start` (a `pm` start runs today's way).
-      const entry = this.projectPipeline(project.id);
-      const startStage =
-        entry && findStage(entry.pipeline, entry.pipeline.start);
-      const pipelineStart =
-        entry && startStage && startStage.role !== "pm"
-          ? { ...entry, stage: startStage }
-          : null;
       const agentId = await this.host.startAgent(task.workspaceId, {
         ...(await this.orchestratorProfile(config)), // CUSTOM(agent-profiles)
-        provider: config.provider,
+        provider: startAgent.provider,
         modeId: config.modeId,
-        thinkingOptionId: config.thinkingOptionId,
+        thinkingOptionId: startAgent.thinkingOptionId,
+        ...(startAgent.env ? { env: startAgent.env } : {}), // CUSTOM(factory)
         // CUSTOM(unattended-automation)
         unattended: runsUnattended(config),
         title: task.title,
@@ -9021,6 +9028,10 @@ export class Workboard {
       if (pipelineStart) {
         const state = startPipeline(pipelineStart.pipeline, this.stamp());
         state.agents[pipelineStart.stage.role] = agentId;
+        if (startStamp.workerConfigHash)
+          state.agentConfigs = {
+            [pipelineStart.stage.role]: startStamp.workerConfigHash,
+          };
         await this.setTaskPipeline(card.id, state);
       } else if (task.pipeline) await this.setTaskPipeline(card.id, null);
       // CUSTOM(projects-assistant)
@@ -9136,6 +9147,9 @@ export class Workboard {
       // A continuation of the current stage goes to that stage's role agent: after a rework
       // from `deliver`, the implement agent, not the reviewer that ran last.
       const liveStage = live && findStage(live.pipeline, live.state.stage);
+      // The stage whose settings a new agent here gets (a `pm` stage has none).
+      const runStage =
+        stageRun ?? (liveStage && liveStage.role !== "pm" ? liveStage : null);
       let agentId = stageRun
         ? stageRun.session === "fresh"
           ? null
@@ -9145,16 +9159,37 @@ export class Workboard {
           : record.agentId;
       // CUSTOM(factory): a new agent starts from the current config; a live one keeps its stamp.
       let stamp: RevisionStamp | null = null;
+      // `session: continue` cannot change a live agent's model or system prompt: when the stage's
+      // effective config differs from the one the agent started with, start a new agent.
+      const wanted = await this.workerStamp(settings, runStage);
+      if (stageRun && agentId) {
+        const recorded = live!.state.agentConfigs?.[stageRun.role];
+        if (
+          recorded !== undefined &&
+          wanted.workerConfigHash !== null &&
+          recorded !== wanted.workerConfigHash
+        ) {
+          await this.log(
+            settings.id,
+            "info",
+            `Stage "${stageRun.id}" of "${task.title}" starts a new agent: its model, thinking, delegation or worker differs from the ${stageRun.role} agent that was running (config ${recorded} -> ${wanted.workerConfigHash})`,
+            taskId,
+          );
+          agentId = null;
+        }
+      }
       if (agentId && (await this.host.agentAlive(agentId)))
         await this.host.sendAgent(agentId, nextPrompt);
       else {
         fresh = true;
-        stamp = await this.workerStamp(settings);
+        stamp = wanted;
+        const effective = effectiveAgent(settings, runStage);
         agentId = await this.host.startAgent(task.workspaceId!, {
           ...(await this.orchestratorProfile(settings)), // CUSTOM(agent-profiles)
-          provider: settings.provider,
+          provider: effective.provider,
           modeId: settings.modeId,
-          thinkingOptionId: settings.thinkingOptionId,
+          thinkingOptionId: effective.thinkingOptionId,
+          ...(effective.env ? { env: effective.env } : {}), // CUSTOM(factory)
           // CUSTOM(unattended-automation)
           unattended: runsUnattended(settings),
           title: task.title,
@@ -9212,6 +9247,15 @@ export class Workboard {
           agents: stageRun
             ? { ...pipelineNow.agents, [stageRun.role]: agentId! }
             : pipelineNow.agents,
+          // A new agent records its config; a continued one keeps the config it started with.
+          ...(stageRun && fresh && stamp?.workerConfigHash
+            ? {
+                agentConfigs: {
+                  ...pipelineNow.agentConfigs,
+                  [stageRun.role]: stamp.workerConfigHash,
+                },
+              }
+            : {}),
         });
       const stageText = stageRun
         ? `Started stage "${stageRun.id}" of "${task.title}"${fresh ? " with a new agent" : ""}`

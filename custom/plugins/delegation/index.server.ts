@@ -22,6 +22,12 @@ import {
   CODEX_AGENTS_MD_ENV,
   buildClaudeMdExcludes,
 } from "./server/claude-md-excludes";
+import {
+  DELEGATION_OVERRIDE_ENV,
+  type DelegationOverride,
+  effectiveDelegation,
+  parseDelegationOverride,
+} from "./shared/override";
 import { delegationSettings, reportRpc } from "./shared/settings";
 import { buildReport } from "./server/report";
 import { logDelegatedSession } from "./server/session-log";
@@ -49,6 +55,24 @@ export default function contribute(server: PluginServerContext) {
   const settings = server.registerSettings(delegationSettings);
   const tracker = new DelegationTracker();
 
+  // CUSTOM(delegation-factory-override): the effective settings of agents whose launch env carried
+  // a valid `PASEO_DELEGATION_OVERRIDE`, so their Paseo subagents (which don't inherit the env)
+  // can use them. After a daemon restart a child may open before its parent and then falls back
+  // to the host settings.
+  const overrideByAgent = new Map<string, DelegationSettings>();
+  const MAX_OVERRIDES = 500;
+  const warnedOverrides = new Set<string>();
+  function overrideFrom(
+    env: Record<string, string | undefined> | undefined,
+  ): DelegationOverride | null {
+    return parseDelegationOverride(env, (reason) => {
+      const raw = env?.[DELEGATION_OVERRIDE_ENV] ?? "";
+      if (warnedOverrides.has(raw) || warnedOverrides.size >= MAX_OVERRIDES) return;
+      warnedOverrides.add(raw);
+      console.warn(`[delegation] ignoring PASEO_DELEGATION_OVERRIDE (${reason})`);
+    });
+  }
+
   // The sheet's Reports tab.
   server.handle(reportRpc, (input) => buildReport({ days: input.days }));
 
@@ -57,8 +81,13 @@ export default function contribute(server: PluginServerContext) {
     if (request.labels?.[PARENT_AGENT_ID_LABEL]) return undefined;
     if (!isDelegationEligible(request.config)) return undefined;
     const state = await settings.read();
-    if (state.status !== "ready" || !state.values.enabled) return undefined;
-    const values = state.values;
+    // CUSTOM(delegation-factory-override): the override env stays in the env on purpose; the daemon
+    // replays it on resume and session_open reads it again.
+    const values = effectiveDelegation(
+      state.status === "ready" ? state.values : null,
+      overrideFrom(request.env),
+    );
+    if (!values.enabled) return undefined;
     const id = tracker.begin(delegationCardData(values), request.config.model ?? null);
     return {
       ...request,
@@ -84,10 +113,26 @@ export default function contribute(server: PluginServerContext) {
     const isSubagent = Boolean(request.labels[PARENT_AGENT_ID_LABEL]);
     if (!isSubagent && request.provider !== "claude") return undefined;
     const state = await settings.read();
-    if (state.status !== "ready") return undefined;
+    const host = state.status === "ready" ? state.values : null;
+    // CUSTOM(delegation-factory-override): a session's own override, or its parent's for a subagent.
+    let values: DelegationSettings | null = host;
+    if (isSubagent) {
+      values = overrideByAgent.get(request.labels[PARENT_AGENT_ID_LABEL] ?? "") ?? host;
+    } else {
+      const override = overrideFrom(request.env);
+      if (override) {
+        values = effectiveDelegation(host, override);
+        if (overrideByAgent.size >= MAX_OVERRIDES) {
+          const oldest = overrideByAgent.keys().next().value;
+          if (oldest !== undefined) overrideByAgent.delete(oldest);
+        }
+        overrideByAgent.set(request.agentId, values);
+      }
+    }
+    if (!values) return undefined;
     const added = {
-      ...sessionOpenEnv({ provider: request.provider, isSubagent, values: state.values }),
-      ...(isSubagent ? await subagentEnv(request, state.values) : {}),
+      ...sessionOpenEnv({ provider: request.provider, isSubagent, values }),
+      ...(isSubagent ? await subagentEnv(request, values) : {}),
     };
     if (Object.keys(added).length === 0) return undefined;
     return { ...request, env: { ...request.env, ...added } };
@@ -137,7 +182,15 @@ export default function contribute(server: PluginServerContext) {
     );
   });
 
+  const forget = (event: { agent: { id: string } }) => {
+    overrideByAgent.delete(event.agent.id);
+  };
+  const removeClosed = server.on("agent.closed", forget);
+  const removeArchived = server.on("agent.archived", forget);
+
   return () => {
+    removeClosed();
+    removeArchived();
     removeCreate();
     removeOpen();
     removeCreated();
