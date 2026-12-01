@@ -647,6 +647,7 @@ function WideLayout({
   editor?: EditorProps;
 }) {
   const [layoutWidth, setLayoutWidth] = useState(0);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [stored, setStored] = useState(loadPanelWidth);
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const [hovered, setHovered] = useState(false);
@@ -683,29 +684,30 @@ function WideLayout({
         <View style={styles.headerPad}>{header}</View>
         <ScrollView
           scrollEnabled={scrollEnabled}
-          contentContainerStyle={styles.graphFill}
+          onLayout={(event) => {
+            const { width, height } = event.nativeEvent.layout;
+            setViewport((current) =>
+              current.width === width && current.height === height
+                ? current
+                : { width, height },
+            );
+          }}
         >
-          {/* A press on the empty background (nodes and handles take their own presses) clears
-              the stage selection, so the panel shows the project again. */}
-          <Pressable
-            accessible={false}
-            onPress={onClear}
-            style={[styles.graphFill, { cursor: "default" } as object]}
-          >
-            <ScrollView horizontal scrollEnabled={scrollEnabled}>
-              <Graph
-                pipeline={pipeline}
-                projectId={projectId}
-                board={board}
-                theme={theme}
-                s={s}
-                overlay={overlay}
-                selected={selected}
-                onSelect={onSelect}
-                editor={editor}
-              />
-            </ScrollView>
-          </Pressable>
+          <ScrollView horizontal scrollEnabled={scrollEnabled}>
+            <Graph
+              pipeline={pipeline}
+              projectId={projectId}
+              board={board}
+              theme={theme}
+              s={s}
+              overlay={overlay}
+              selected={selected}
+              onSelect={onSelect}
+              onClear={onClear}
+              minSize={viewport}
+              editor={editor}
+            />
+          </ScrollView>
         </ScrollView>
       </View>
       <View
@@ -1018,6 +1020,8 @@ function Graph({
   overlay,
   selected,
   onSelect,
+  onClear,
+  minSize,
   editor,
 }: {
   pipeline: PipelineFile;
@@ -1028,6 +1032,10 @@ function Graph({
   overlay: Record<string, StageOverlay>;
   selected: string | null;
   onSelect(id: string): void;
+  /** A press on the empty background. */
+  onClear(): void;
+  /** The scroll viewport: the background fills at least this much. */
+  minSize: { width: number; height: number };
   editor?: EditorProps;
 }) {
   const graph = useMemo(() => layoutPipeline(pipeline), [pipeline]);
@@ -1067,7 +1075,19 @@ function Graph({
     [graph, onConnect],
   );
   return (
-    <View style={{ width: graph.width, height: graph.height }}>
+    <View
+      style={{
+        width: Math.max(graph.width, minSize.width),
+        height: Math.max(graph.height, minSize.height),
+      }}
+    >
+      {/* Behind the nodes, not around them: a node's press never reaches it, while a press on
+          the empty background clears the stage selection and the panel shows the project. */}
+      <Pressable
+        accessible={false}
+        onPress={onClear}
+        style={[StyleSheet.absoluteFill, { cursor: "default" } as object]}
+      />
       {graph.edges.map((edge) => (
         <Edge key={edge.id} edge={edge} theme={theme} />
       ))}
@@ -2332,7 +2352,6 @@ const styles = StyleSheet.create({
   wide: { flex: 1, flexDirection: "row" },
   graphColumn: { flex: 1 },
   panel: {},
-  graphFill: { flexGrow: 1 },
   templateSelect: { minWidth: 200, flexShrink: 1 },
   divider: { width: 7, alignItems: "center" },
   dividerLine: { width: 1, flex: 1 },
