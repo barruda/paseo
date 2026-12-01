@@ -13,6 +13,7 @@ import type { AutonomyPresetId } from "../autonomy";
 import type { CompiledFactory, CompiledWorker } from "./compile";
 import type { FactoryDelegation } from "./delegation";
 import { presetReferrers, type AgentOwn, type PresetView } from "./presets";
+import { projectWorkers } from "./pipeline";
 import type { PipelineFile, PresetFile } from "./schema";
 
 /** Live id → factory id, as `.factory-ids.json` and `data.factoryIds` keep them. */
@@ -56,8 +57,47 @@ export type WorkerAgentView = {
   own: AgentOwn;
 };
 
-/** The Pipelines tab's source in active mode: the factory's pipelines and each project's. */
-export function factoryPipelinesView(applied: AppliedFactory): {
+/** The workers that run a project's stages: its implement worker and the first one per role. */
+export type ProjectWorkersView = {
+  implement: string | null;
+  byRole: Record<string, string>;
+};
+
+/**
+ * The factory worker that runs each role for a Paseo project, as the engine resolves it
+ * (`stageOrchestrator`): the project's own workers, else those with no project, in priority order;
+ * the first with the role runs it, and a role with no worker falls back to `implement`.
+ */
+export function projectRoleWorkers(
+  workers: ReadonlyArray<
+    Pick<CompiledWorker, "id" | "role"> & {
+      config: { projectId: string | null };
+    }
+  >,
+  projectId: string,
+): ProjectWorkersView {
+  const byRole: Record<string, string> = {};
+  for (const worker of projectWorkers(
+    projectId,
+    workers.map((w) => ({
+      id: w.id,
+      project: w.config.projectId,
+      role: w.role,
+    })),
+  ))
+    byRole[worker.role] ??= worker.id;
+  return { implement: byRole["implement"] ?? null, byRole };
+}
+
+/**
+ * The Pipelines tab's source in active mode: the factory's pipelines and each project's.
+ * `projectIds`: the board's projects (Paseo ids); `projectWorkers` and `pipelineUsers` cover them,
+ * the projects the factory has a file for when omitted.
+ */
+export function factoryPipelinesView(
+  applied: AppliedFactory,
+  projectIds?: ReadonlyArray<string>,
+): {
   source: "factory";
   pipelines: Record<string, PipelineFile>;
   projects: Record<string, string>;
@@ -69,6 +109,10 @@ export function factoryPipelinesView(applied: AppliedFactory): {
   defaultDelegation: FactoryDelegation;
   presets: Record<string, PresetView>;
   defaults: AgentOwn;
+  /** Each board project's worker per role (see `projectRoleWorkers`), by Paseo project id. */
+  projectWorkers: Record<string, ProjectWorkersView>;
+  /** The projects that run each pipeline (own `pipeline:` or `defaults.pipeline`), by pipeline id. */
+  pipelineUsers: Record<string, string[]>;
   /** The host delegation plugin's settings; index.server.ts fills them from its settings file. */
   hostDelegation: FactoryDelegation | null;
 } {
@@ -79,11 +123,21 @@ export function factoryPipelinesView(applied: AppliedFactory): {
     const own = applied.projectAutonomy[project.id];
     if (own) projectAutonomy[project.projectId] = own;
   }
+  const defaultPipeline = applied.defaultPipeline ?? "default";
+  const everyProject = [
+    ...new Set([
+      ...(projectIds ?? []),
+      ...applied.compiled.projects.map((project) => project.projectId),
+    ]),
+  ];
+  const pipelineUsers: Record<string, string[]> = {};
+  for (const id of everyProject)
+    (pipelineUsers[projects[id] ?? defaultPipeline] ??= []).push(id);
   return {
     source: "factory",
     pipelines: applied.pipelines,
     projects,
-    defaultPipeline: applied.defaultPipeline ?? "default",
+    defaultPipeline,
     pmAutonomy: applied.pmAutonomy,
     projectAutonomy,
     workers: Object.fromEntries(
@@ -116,6 +170,13 @@ export function factoryPipelinesView(applied: AppliedFactory): {
       ]),
     ),
     defaults: applied.defaultsOwn,
+    projectWorkers: Object.fromEntries(
+      everyProject.map((id) => [
+        id,
+        projectRoleWorkers(applied.compiled.workers, id),
+      ]),
+    ),
+    pipelineUsers,
     hostDelegation: null, // filled by index.server.ts (server/factory/host-delegation.ts)
   };
 }

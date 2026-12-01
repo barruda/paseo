@@ -23,6 +23,8 @@ import {
   factoryPipelinesRpc, // CUSTOM(factory)
   factoryPipelineSaveRpc, // CUSTOM(factory)
   factoryAutonomySetRpc,
+  factoryPipelineCustomizeRpc,
+  factoryProjectPipelineSetRpc,
   factoryAgentSettingsSaveRpc,
   factoryPresetSaveRpc,
   factoryPresetDeleteRpc,
@@ -343,7 +345,12 @@ export default function contribute(server: PluginServerContext) {
     const applied = factory.applied();
     return applied
       ? {
-          ...factoryPipelinesView(applied),
+          ...factoryPipelinesView(
+            applied,
+            ready()
+              .assistantSettings()
+              .projects.map((project) => project.id),
+          ),
           hostDelegation: await readHostDelegation(),
         }
       : builtinPipelinesView(ready().assistantSettings().settings.reviews);
@@ -356,6 +363,14 @@ export default function contribute(server: PluginServerContext) {
       input.pipeline,
       input.renames,
     );
+    return pipelinesView();
+  });
+  server.handle(factoryPipelineCustomizeRpc, async (input) => {
+    await factory.customizePipeline(input);
+    return pipelinesView();
+  });
+  server.handle(factoryProjectPipelineSetRpc, async (input) => {
+    await factory.setProjectPipeline(input.projectId, input.pipeline);
     return pipelinesView();
   });
   server.handle(factoryAutonomySetRpc, async (input) => {

@@ -14,7 +14,6 @@ import {
 } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRpc, type PluginSurfaceProps } from "@getpaseo/plugin/client";
-import { SettingsCard, SettingsSelect } from "@getpaseo/plugin/client/ui";
 import {
   DEFAULT_MAX_VISITS,
   isBuiltinStage,
@@ -85,6 +84,7 @@ import {
 import {
   inheritChain,
   stageWorker,
+  workerSourceName,
   type BelowLevel,
   type StageAgentView,
 } from "./stage-agent";
@@ -95,21 +95,28 @@ import {
   stalePipelines,
 } from "./factory-presets";
 import { DefaultsAndPresets } from "./factory-defaults-panel";
+import { ProjectDefaultsPanel } from "./project-defaults-panel";
+import {
+  inheritedProjectAutonomy,
+  pipelineSharing,
+  pipelineUsers,
+  saveDecision,
+} from "./project-pipeline";
 import {
   FACTORY_VIEW_KEY,
   useFactoryPipelines,
   useFactoryWrites,
+  useProjectPipelineWrites,
 } from "./factory-view";
 import { usePipelineStrings, type PipelineStrings } from "./pipeline-strings";
 import {
   autonomyOfChoice,
-  autonomyOptions,
+  autonomyChoiceOptions,
   autonomySummary,
   INHERIT_AUTONOMY,
   pipelineForProject,
   pipelineInheritedAutonomy,
   pipelineOverlay,
-  projectInheritedAutonomy,
   stageRunnerLabel,
   type AutonomyChoice,
   type StageOverlay,
@@ -145,6 +152,9 @@ export function PipelinesView({
   const queryClient = useQueryClient();
   const callSave = useRpc(factoryPipelineSaveRpc);
   const callAutonomy = useRpc(factoryAutonomySetRpc);
+  const projectWrites = useProjectPipelineWrites();
+  const [showFactory, setShowFactory] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, PipelineDraft>>({});
@@ -161,7 +171,10 @@ export function PipelinesView({
       ? (view.pipelines[pipelineId] ?? view.pipelines[view.defaultPipeline])
       : undefined;
   const editing = view?.source === "factory" && !compact;
-  useEffect(() => setSelected(null), [projectId, pipelineId]);
+  useEffect(() => {
+    setSelected(null);
+    setConfirming(false);
+  }, [projectId, pipelineId]);
   const overlay = useMemo(
     () =>
       projectId && pipelineId
@@ -215,8 +228,18 @@ export function PipelinesView({
     setDrafts(({ [pipelineId]: _dropped, ...rest }) => rest);
     setSelected(null);
   };
-  const save = async () => {
+  const projectIds = board.projects.map((p) => p.id);
+  const nameOf = (id: string) =>
+    board.projects.find((p) => p.id === id)?.name ?? id;
+  const users =
+    view && pipelineId ? pipelineUsers(view, projectIds, pipelineId) : [];
+  const save = async (confirmed = false) => {
     if (!draft || !pipelineId || saving) return;
+    if (!confirmed && saveDecision(users).action === "confirm") {
+      setConfirming(true);
+      return;
+    }
+    setConfirming(false);
     setSaving(true);
     try {
       const fresh = await callSave({
@@ -231,6 +254,32 @@ export function PipelinesView({
       onError(error);
     } finally {
       setSaving(false);
+    }
+  };
+  /** Customize for this project only: the draft becomes the project's own pipeline. */
+  const customize = async (withDraft: boolean) => {
+    if (!pipelineId || !projectId || saving) return;
+    setSaving(true);
+    try {
+      await projectWrites.customize(
+        projectId,
+        pipelineId,
+        withDraft ? draft?.pipeline : undefined,
+      );
+      if (withDraft) setDrafts(({ [pipelineId]: _dropped, ...rest }) => rest);
+      setConfirming(false);
+    } catch (error) {
+      onError(error);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const switchTemplate = async (next: string) => {
+    if (!projectId) return;
+    try {
+      await projectWrites.setPipeline(projectId, next || null);
+    } catch (error) {
+      onError(error);
     }
   };
   const setAutonomy = async (
@@ -263,6 +312,14 @@ export function PipelinesView({
     selected && (shown.stages[selected] || isBuiltinStage(selected))
       ? selected
       : null;
+  const sharing = pipelineSharing(users, projectId);
+  const inheritedAutonomy = inheritedProjectAutonomy(
+    view,
+    projectId,
+    sharing.kind === "shared",
+  );
+  const projectName = nameOf(projectId);
+  const factoryMode = view.source === "factory";
   const header = (
     <View style={styles.header}>
       <Text style={[styles.label, muted]}>{s.project}</Text>
@@ -273,7 +330,11 @@ export function PipelinesView({
             <Pressable
               key={project.id}
               accessibilityRole="button"
-              onPress={() => setChosen(project.id)}
+              onPress={() => {
+                setChosen(project.id);
+                setSelected(null);
+                setShowFactory(false);
+              }}
               style={[
                 styles.chip,
                 { borderColor: on ? theme.colors.accent : theme.colors.border },
@@ -292,31 +353,94 @@ export function PipelinesView({
             </Pressable>
           );
         })}
+        {editing && factoryMode ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: showFactory }}
+            onPress={() => {
+              setSelected(null);
+              setShowFactory(true);
+            }}
+            style={[
+              styles.chip,
+              {
+                borderColor: showFactory
+                  ? theme.colors.accent
+                  : theme.colors.border,
+              },
+              showFactory && { backgroundColor: theme.colors.surface1 },
+            ]}
+          >
+            <Text style={{ color: theme.colors.foreground }}>
+              {s.defaultsAndPresets}
+            </Text>
+          </Pressable>
+        ) : null}
       </View>
-      {view.source === "factory" ? (
-        <AutonomySelect
-          label={s.projectAutonomy}
-          own={view.projectAutonomy?.[projectId]}
-          inherited={projectInheritedAutonomy(view, projectId)}
-          readOnly={!editing}
-          theme={theme}
-          s={s}
-          onChange={(choice) => setAutonomy("project", projectId, choice)}
-        />
-      ) : null}
-      <Text style={[styles.title, { color: theme.colors.foreground }]}>
-        {pipelineId}
-      </Text>
-      {view.source === "factory" ? (
-        <AutonomySelect
-          label={s.pipelineAutonomy}
-          own={pipeline.autonomy}
-          inherited={pipelineInheritedAutonomy(view)}
-          readOnly={!editing}
-          theme={theme}
-          s={s}
-          onChange={(choice) => setAutonomy("pipeline", pipelineId, choice)}
-        />
+      {factoryMode ? (
+        <>
+          <Text style={[styles.small, { color: theme.colors.foreground }]}>
+            {sharing.kind === "shared"
+              ? s.pipelineShared
+                  .replace("{id}", pipelineId)
+                  .replace("{others}", sharing.others.map(nameOf).join(", "))
+              : s.pipelineOwn.replace("{id}", pipelineId)}
+          </Text>
+          {editing ? (
+            <View style={styles.row}>
+              {sharing.kind === "shared" ? (
+                <CompactButton
+                  label={s.customizeFor.replace("{project}", projectName)}
+                  theme={theme}
+                  disabled={saving}
+                  onPress={() => void customize(false)}
+                />
+              ) : null}
+              <View style={styles.templateSelect}>
+                <CompactSelect<string>
+                  label={s.switchTemplate}
+                  theme={theme}
+                  value={view.projects[projectId] ?? ""}
+                  options={[
+                    {
+                      value: "",
+                      label: s.factoryDefaultOption.replace(
+                        "{id}",
+                        view.defaultPipeline,
+                      ),
+                    },
+                    ...Object.keys(view.pipelines).map((id) => ({
+                      value: id,
+                      label: id,
+                    })),
+                  ]}
+                  onValueChange={(next) => void switchTemplate(next)}
+                />
+              </View>
+            </View>
+          ) : null}
+          <AutonomySelect
+            label={s.autonomy}
+            own={view.projectAutonomy?.[projectId]}
+            inherited={inheritedAutonomy.preset}
+            options={autonomyChoiceOptions(inheritedAutonomy, s)}
+            readOnly={!editing}
+            theme={theme}
+            s={s}
+            onChange={(choice) => setAutonomy("project", projectId, choice)}
+          />
+          {sharing.kind === "shared" ? (
+            <TemplateSettings
+              label={s.pipelineAutonomy}
+              own={pipeline.autonomy}
+              inherited={pipelineInheritedAutonomy(view)}
+              readOnly={!editing}
+              theme={theme}
+              s={s}
+              onChange={(choice) => setAutonomy("pipeline", pipelineId, choice)}
+            />
+          ) : null}
+        </>
       ) : null}
       {pipeline.description ? (
         <Text style={{ color: theme.colors.foreground }}>
@@ -346,10 +470,36 @@ export function PipelinesView({
             });
             setSelected(added.id);
           }}
-          onSave={save}
+          onSave={() => void save()}
           onDiscard={discard}
-          onDefaults={() => setSelected(null)}
         />
+      ) : null}
+      {confirming && editing ? (
+        <View style={styles.details}>
+          <Text style={[styles.small, { color: theme.colors.foreground }]}>
+            {s.templateConfirm.replace(
+              "{projects}",
+              users.map(nameOf).join(", "),
+            )}
+          </Text>
+          <View style={styles.row}>
+            <CompactButton
+              label={s.applyToAll}
+              theme={theme}
+              onPress={() => void save(true)}
+            />
+            <CompactButton
+              label={s.customizeOnly.replace("{project}", projectName)}
+              theme={theme}
+              onPress={() => void customize(true)}
+            />
+            <CompactButton
+              label={s.cancel}
+              theme={theme}
+              onPress={() => setConfirming(false)}
+            />
+          </View>
+        </View>
       ) : null}
     </View>
   );
@@ -405,16 +555,27 @@ export function PipelinesView({
       overlay={overlay}
       onOpenCard={onOpenCard}
       selected={selectedId}
-      onSelect={setSelected}
+      onSelect={(id) => {
+        setShowFactory(false);
+        setSelected(id);
+      }}
       scrollEnabled={!dragging}
       editor={{
         issues,
         onActive: setDragging,
         onMove: (id, at, placed) => apply((d) => moveNode(d, id, at, placed)),
         onConnect: (from, to) => apply((d) => connectStages(d, from, to)),
-        panel: !selectedId ? (
+        panel: showFactory ? (
           <DefaultsAndPresets
             view={view}
+            theme={theme}
+            s={s}
+            onError={onError}
+          />
+        ) : !selectedId ? (
+          <ProjectDefaultsPanel
+            view={view}
+            projectId={projectId}
             theme={theme}
             s={s}
             onError={onError}
@@ -427,6 +588,8 @@ export function PipelinesView({
             issues={issues}
             workers={view.workers ?? {}}
             agents={view}
+            projectId={projectId}
+            projectName={projectName}
             theme={theme}
             s={s}
             apply={apply}
@@ -598,6 +761,7 @@ function AutonomySelect({
   label,
   own,
   inherited,
+  options,
   readOnly,
   theme,
   s,
@@ -606,6 +770,7 @@ function AutonomySelect({
   label: string;
   own: Preset | null | undefined;
   inherited: Preset;
+  options: Array<{ value: AutonomyChoice; label: string }>;
   readOnly: boolean;
   theme: Theme;
   s: PipelineStrings;
@@ -619,18 +784,72 @@ function AutonomySelect({
           {label}
         </Text>
       ) : (
-        <SettingsCard>
-          <SettingsSelect<AutonomyChoice>
+        <Field label={label} theme={theme}>
+          <CompactSelect<AutonomyChoice>
             label={label}
+            theme={theme}
             value={own ?? INHERIT_AUTONOMY}
-            options={autonomyOptions(inherited, s)}
+            options={options}
             onValueChange={onChange}
           />
-        </SettingsCard>
+        </Field>
       )}
       <Text style={[styles.small, { color: theme.colors.foregroundMuted }]}>
         {summary}
       </Text>
+    </View>
+  );
+}
+
+/** The shared template's own autonomy, collapsed: it is the project's inherited default. */
+function TemplateSettings({
+  label,
+  own,
+  inherited,
+  readOnly,
+  theme,
+  s,
+  onChange,
+}: {
+  label: string;
+  own: Preset | null | undefined;
+  inherited: Preset;
+  readOnly: boolean;
+  theme: Theme;
+  s: PipelineStrings;
+  onChange(choice: AutonomyChoice): void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={styles.autonomy}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={s.templateSettings}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+      >
+        <Text style={[styles.small, { color: theme.colors.foregroundMuted }]}>
+          {`${open ? "▾" : "▸"} ${s.templateSettings}`}
+        </Text>
+      </Pressable>
+      {open ? (
+        <AutonomySelect
+          label={label}
+          own={own}
+          inherited={inherited}
+          options={autonomyChoiceOptions(
+            {
+              preset: inherited,
+              source: { kind: "pm" },
+            },
+            s,
+          )}
+          readOnly={readOnly}
+          theme={theme}
+          s={s}
+          onChange={onChange}
+        />
+      ) : null}
     </View>
   );
 }
@@ -644,7 +863,6 @@ function Toolbar({
   onAdd,
   onSave,
   onDiscard,
-  onDefaults,
 }: {
   dirty: boolean;
   saving: boolean;
@@ -654,7 +872,6 @@ function Toolbar({
   onAdd(): void;
   onSave(): void;
   onDiscard(): void;
-  onDefaults(): void;
 }) {
   const canSave = dirty && issues.length === 0 && !saving;
   return (
@@ -673,11 +890,6 @@ function Toolbar({
           theme={theme}
           disabled={!dirty}
           onPress={onDiscard}
-        />
-        <ActionButton
-          label={s.defaultsAndPresets}
-          theme={theme}
-          onPress={onDefaults}
         />
         {dirty ? (
           <Text style={[styles.small, { color: theme.colors.foregroundMuted }]}>
@@ -1392,6 +1604,8 @@ function StageEditor({
   issues,
   workers,
   agents,
+  projectId,
+  projectName,
   theme,
   s,
   apply,
@@ -1404,6 +1618,8 @@ function StageEditor({
   issues: PipelineIssue[];
   workers: Record<string, string>;
   agents: StageAgentView;
+  projectId: string;
+  projectName: string;
   theme: Theme;
   s: PipelineStrings;
   apply: ApplyEdit;
@@ -1543,6 +1759,8 @@ function StageEditor({
             stage={stage}
             workers={workers}
             agents={agents}
+            projectId={projectId}
+            projectName={projectName}
             theme={theme}
             s={s}
             patch={patch}
@@ -1676,6 +1894,8 @@ function StageAgentSettings({
   stage,
   workers,
   agents,
+  projectId,
+  projectName,
   theme,
   s,
   patch,
@@ -1684,14 +1904,23 @@ function StageAgentSettings({
   stage: PipelineStage;
   workers: Record<string, string>;
   agents: StageAgentView;
+  projectId: string;
+  projectName: string;
   theme: Theme;
   s: PipelineStrings;
   patch: Patch;
   onError(error: unknown): void;
 }) {
   const writes = useFactoryWrites();
-  const found = stageWorker(agents, stage);
-  const name = found ? (workers[found.id] ?? found.id) : "";
+  const found = stageWorker(agents, stage, projectId);
+  const name = found
+    ? workerSourceName(
+        found.id,
+        workers[found.id] ?? found.id,
+        projectName,
+        agents.projectWorkers,
+      )
+    : "";
   const presets = agents.presets ?? {};
   const below: BelowLevel[] = [
     ...(found
@@ -2084,6 +2313,7 @@ const styles = StyleSheet.create({
   wide: { flex: 1, flexDirection: "row" },
   graphColumn: { flex: 1 },
   panel: {},
+  templateSelect: { minWidth: 200, flexShrink: 1 },
   divider: { width: 7, alignItems: "center" },
   dividerLine: { width: 1, flex: 1 },
   editor: { gap: 8 },

@@ -622,6 +622,115 @@ export class FactoryShadow {
   }
 
   /**
+   * The project's file for a write: the compiled project's own, else a new one named after the
+   * checkout (`create` set), or null with no checkout. Throws for a project Paseo lacks.
+   */
+  private async projectFileFor(
+    applied: AppliedFactory,
+    projectId: string,
+  ): Promise<{ id: string; file: string; create?: string }> {
+    const known = applied.compiled.projects.find(
+      (project) => project.projectId === projectId,
+    );
+    if (known) return { id: known.id, file: `projects/${known.id}.yaml` };
+    const directory = this.options
+      .live()
+      ?.projects()
+      .find((project) => project.id === projectId)?.directory;
+    if (!directory) throw new Error(FACTORY_PROJECT_MISSING_ERROR);
+    const taken = new Set(
+      [...(await folderNames(path.join(applied.root, "projects"), true))]
+        .filter((name) => name.endsWith(".yaml"))
+        .map((name) => name.slice(0, -".yaml".length)),
+    );
+    const { id, edit } = newProjectFile(directory, taken, (dir) =>
+      homePath(dir, this.home),
+    );
+    return { id, file: edit.file, create: edit.create };
+  }
+
+  /**
+   * Active mode, "Customize for <project>": copies pipeline `from` (or `pipeline`, the editor's
+   * draft) to a new `pipelines/<id>.yaml` and points the project at it, in one commit. `id`
+   * defaults to the project's factory id; a taken one gets `-2`, `-3`...
+   */
+  async customizePipeline(input: {
+    projectId: string;
+    from: string;
+    pipeline?: PipelineFile;
+    id?: string;
+  }): Promise<void> {
+    let label = input.projectId;
+    await this.edit(
+      async (applied) => {
+        if (!Object.hasOwn(applied.pipelines, input.from))
+          throw new Error(FACTORY_PIPELINE_MISSING_ERROR);
+        const project = await this.projectFileFor(applied, input.projectId);
+        label = project.id;
+        const content = input.pipeline ?? applied.pipelines[input.from]!;
+        const taken = new Set([
+          ...Object.keys(applied.pipelines),
+          ...[
+            ...(await folderNames(path.join(applied.root, "pipelines"), true)),
+          ]
+            .filter((name) => name.endsWith(".yaml"))
+            .map((name) => name.slice(0, -".yaml".length)),
+        ]);
+        const wanted = input.id ?? project.id;
+        factoryIdSchema.parse(wanted);
+        let id = wanted;
+        for (let n = 2; taken.has(id); n++) id = `${wanted}-${n}`;
+        factoryIdSchema.parse(id);
+        return [
+          {
+            file: `pipelines/${id}.yaml`,
+            fields: diffFields({}, content),
+            target: content,
+            create: `# yaml-language-server: $schema=../.schema/pipeline.json\n`,
+          },
+          {
+            file: project.file,
+            fields: keyEdits({ pipeline: id }),
+            ...(project.create !== undefined ? { create: project.create } : {}),
+          },
+        ];
+      },
+      () => `ui: customize pipeline ${input.from} for ${label}`,
+    );
+  }
+
+  /**
+   * Active mode: sets a project's `pipeline` (null removes it: the project follows
+   * `defaults.pipeline`). A project with no file gets one when `pipeline` is set.
+   */
+  async setProjectPipeline(
+    projectId: string,
+    pipeline: string | null,
+  ): Promise<void> {
+    let label = projectId;
+    await this.edit(
+      async (applied) => {
+        if (pipeline !== null && !Object.hasOwn(applied.pipelines, pipeline))
+          throw new Error(FACTORY_PIPELINE_MISSING_ERROR);
+        const known = applied.compiled.projects.some(
+          (project) => project.projectId === projectId,
+        );
+        if (!known && pipeline === null) return [];
+        const project = await this.projectFileFor(applied, projectId);
+        label = project.id;
+        return [
+          {
+            file: project.file,
+            fields: keyEdits({ pipeline }),
+            ...(project.create !== undefined ? { create: project.create } : {}),
+          },
+        ];
+      },
+      () => `ui: set pipeline ${pipeline ?? "(default)"} for ${label}`,
+    );
+  }
+
+  /**
    * Active mode: sets (a value) or removes (null) the preset, model, thinking and delegation of
    * `defaults.worker` or of one worker; an omitted key stays. An empty delegation removes the key.
    */
@@ -784,7 +893,7 @@ export class FactoryShadow {
    */
   private edit(
     build: (applied: AppliedFactory) => FileEdit[] | Promise<FileEdit[]>,
-    message?: string,
+    message?: string | (() => string),
   ): Promise<void> {
     const work = this.writing.then(async () => {
       if (this.timer) {
@@ -826,7 +935,8 @@ export class FactoryShadow {
         await commitFactory(
           root,
           written.files,
-          message ?? describeEdits(edits, written.created),
+          (typeof message === "function" ? message() : message) ??
+            describeEdits(edits, written.created),
         );
       } catch (error) {
         await written.undo();

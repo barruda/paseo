@@ -41,20 +41,62 @@ export type StageAgentView = {
   defaults?: OwnAgent;
   /** The delegation plugin's host settings; null or absent: the plugin's defaults are shown. */
   hostDelegation?: FactoryDelegation | null;
+  /** The server's resolution of which worker runs each role for a project (by Paseo project id). */
+  projectWorkers?: Record<
+    string,
+    { implement: string | null; byRole: Record<string, string> }
+  >;
 };
 
-/** The worker a stage most likely runs: the pinned one, else the first with its role, else the
- * first implement worker (the project's own choice is not known to a pipeline). */
+/**
+ * The worker a stage runs for a project: the pinned one, else the project's worker for the role,
+ * else its implement worker (the server's resolution, `projectWorkers`). Without a project or the
+ * server's answer: the first worker with the role, else the first implement worker.
+ */
 export function stageWorker(
   view: StageAgentView,
   stage: Pick<PipelineStage, "role" | "worker">,
+  projectId?: string | null,
 ): { id: string; agent: WorkerAgentView } | null {
-  const entries = Object.entries(view.workerAgents ?? {});
-  const found = stage.worker
-    ? entries.find(([id]) => id === stage.worker)
-    : (entries.find(([, agent]) => agent.role === stage.role) ??
-      entries.find(([, agent]) => agent.role === "implement"));
+  const agents = view.workerAgents ?? {};
+  const byId = (id: string | null | undefined) =>
+    id && agents[id] ? { id, agent: agents[id]! } : null;
+  if (stage.worker) return byId(stage.worker);
+  const project = projectId ? view.projectWorkers?.[projectId] : undefined;
+  if (project) return byId(project.byRole[stage.role] ?? project.implement);
+  const entries = Object.entries(agents);
+  const found =
+    entries.find(([, agent]) => agent.role === stage.role) ??
+    entries.find(([, agent]) => agent.role === "implement");
   return found ? { id: found[0], agent: found[1] } : null;
+}
+
+/**
+ * What the worker level is called in an Inherit label: the project's display name, since the
+ * worker is the project's defaults; the worker's own name when it serves several projects (one
+ * with no project of its own, like `Default`).
+ */
+export function workerSourceName(
+  workerId: string,
+  workerName: string,
+  projectName: string,
+  projectWorkers: StageAgentView["projectWorkers"],
+): string {
+  return projectsServedBy(workerId, projectWorkers) > 1
+    ? workerName
+    : projectName;
+}
+
+/** How many projects a worker runs tasks for (per the server's `projectWorkers`). */
+export function projectsServedBy(
+  workerId: string,
+  projectWorkers: StageAgentView["projectWorkers"],
+): number {
+  return Object.values(projectWorkers ?? {}).filter(
+    (entry) =>
+      entry.implement === workerId ||
+      Object.values(entry.byRole).includes(workerId),
+  ).length;
 }
 
 /** Where an inherited value comes from. */
@@ -179,7 +221,6 @@ export function inheritChain(input: {
 }
 
 export type SourceWords = {
-  sourceWorker: string;
   sourceDefault: string;
   sourceHost: string;
   sourcePreset: string;
@@ -187,8 +228,8 @@ export type SourceWords = {
 };
 
 /**
- * The source in words: "worker paseo", "worker paseo · preset Deep", "factory default",
- * "preset Fast" or "host".
+ * The source in words: the project's (or worker's) name, "DreamMMO · preset Deep", "factory
+ * defaults", "preset Fast" or "host".
  */
 export function sourceLabel(source: InheritSource, words: SourceWords): string {
   const preset = (name?: string) =>
@@ -197,7 +238,7 @@ export function sourceLabel(source: InheritSource, words: SourceWords): string {
     case "preset":
       return `${words.sourcePreset} ${source.preset}`;
     case "worker":
-      return `${words.sourceWorker} ${source.name}${preset(source.preset)}`;
+      return `${source.name}${preset(source.preset)}`;
     case "default":
       return `${words.sourceDefault}${preset(source.preset)}`;
     case "host":

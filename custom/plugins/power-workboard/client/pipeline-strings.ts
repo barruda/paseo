@@ -86,7 +86,6 @@ export interface PipelineStrings {
   workerHint: string;
   delegationAdvanced: string;
   delegationRunners: { claude: string; paseo: string };
-  sourceWorker: string;
   sourceDefault: string;
   delegation: string;
   delegationNotApplied: string;
@@ -112,6 +111,25 @@ export interface PipelineStrings {
   >;
   pmStageAgent: string;
   resizePanel: string;
+  pipelineOwn: string;
+  pipelineShared: string;
+  customizeFor: string;
+  switchTemplate: string;
+  factoryDefaultOption: string;
+  autonomy: string;
+  inheritAutonomy: string;
+  autonomySourceTemplate: string;
+  autonomySourcePipeline: string;
+  autonomySourcePm: string;
+  autonomySourceDefault: string;
+  templateSettings: string;
+  templateConfirm: string;
+  applyToAll: string;
+  customizeOnly: string;
+  projectDefaults: string;
+  projectDefaultsRuns: string;
+  projectDefaultsShared: string;
+  noProjectWorker: string;
   sourcePreset: string;
   inheritNone: string;
   preset: string;
@@ -220,7 +238,7 @@ const en: PipelineStrings = {
   agentProvider: "Provider",
   agentThinking: "Thinking",
   inheritValue: "Inherit · {value}",
-  inheritValueFrom: "Inherit · {value} ({source})",
+  inheritValueFrom: "{value} (inherit {source})",
   inheritHostShort: "Inherit (host)",
   sourceHost: "host",
   sessionHint:
@@ -231,8 +249,7 @@ const en: PipelineStrings = {
     claude: "Claude subagent (light)",
     paseo: "Paseo agent (full)",
   },
-  sourceWorker: "worker",
-  sourceDefault: "factory default",
+  sourceDefault: "factory defaults",
   delegation: "Code delegation",
   delegationNotApplied:
     "Delegation only applies to Claude Opus and Fable sessions; this stage's model will not use it.",
@@ -258,6 +275,25 @@ const en: PipelineStrings = {
   pmStageAgent:
     "A pm stage runs in the PM chat: set its agent in pm/worker.md.",
   resizePanel: "Resize the panel",
+  pipelineOwn: "Pipeline: {id} · own",
+  pipelineShared: "Pipeline: {id} · Template · shared with {others}",
+  customizeFor: "Customize for {project}",
+  switchTemplate: "Switch template",
+  factoryDefaultOption: "Factory default ({id})",
+  autonomy: "Autonomy",
+  inheritAutonomy: "{preset} (inherit {source})",
+  autonomySourceTemplate: "template {id}",
+  autonomySourcePipeline: "pipeline {id}",
+  autonomySourcePm: "PM",
+  autonomySourceDefault: "default",
+  templateSettings: "Template settings",
+  templateConfirm: "This template is used by {projects}.",
+  applyToAll: "Apply to all",
+  customizeOnly: "Customize for {project} only",
+  projectDefaults: "Project defaults",
+  projectDefaultsRuns: "Runs: {worker}",
+  projectDefaultsShared: "shared by projects without their own worker",
+  noProjectWorker: "No worker runs this project's tasks.",
   sourcePreset: "preset",
   inheritNone: "Not set",
   preset: "Preset",
@@ -267,7 +303,7 @@ const en: PipelineStrings = {
   create: "Create",
   cancel: "Cancel",
   defaultsTitle: "Factory defaults",
-  defaultsAndPresets: "Defaults & presets",
+  defaultsAndPresets: "Factory defaults & presets",
   presetsTitle: "Presets",
   newPreset: "New preset",
   usedByN: "used by {n}",
@@ -366,7 +402,7 @@ const pt: PipelineStrings = {
   agentProvider: "Provedor",
   agentThinking: "Raciocínio",
   inheritValue: "Herdar · {value}",
-  inheritValueFrom: "Herdar · {value} ({source})",
+  inheritValueFrom: "{value} (herda {source})",
   inheritHostShort: "Herdar (host)",
   sourceHost: "host",
   sessionHint:
@@ -377,8 +413,7 @@ const pt: PipelineStrings = {
     claude: "Subagente Claude (leve)",
     paseo: "Agente Paseo (completo)",
   },
-  sourceWorker: "worker",
-  sourceDefault: "padrão da fábrica",
+  sourceDefault: "padrões da fábrica",
   delegation: "Delegação de código",
   delegationNotApplied:
     "A delegação só vale para sessões Claude Opus e Fable; o modelo desta etapa não vai usá-la.",
@@ -404,6 +439,25 @@ const pt: PipelineStrings = {
   pmStageAgent:
     "Uma etapa pm roda no chat do PM: configure o agente em pm/worker.md.",
   resizePanel: "Redimensionar o painel",
+  pipelineOwn: "Pipeline: {id} · próprio",
+  pipelineShared: "Pipeline: {id} · Template · compartilhado com {others}",
+  customizeFor: "Personalizar para {project}",
+  switchTemplate: "Trocar de template",
+  factoryDefaultOption: "Padrão da fábrica ({id})",
+  autonomy: "Autonomia",
+  inheritAutonomy: "{preset} (herda {source})",
+  autonomySourceTemplate: "template {id}",
+  autonomySourcePipeline: "pipeline {id}",
+  autonomySourcePm: "PM",
+  autonomySourceDefault: "padrão",
+  templateSettings: "Configurações do template",
+  templateConfirm: "Este template é usado por {projects}.",
+  applyToAll: "Aplicar a todos",
+  customizeOnly: "Personalizar só para {project}",
+  projectDefaults: "Padrões do projeto",
+  projectDefaultsRuns: "Roda: {worker}",
+  projectDefaultsShared: "compartilhado por projetos sem worker próprio",
+  noProjectWorker: "Nenhum worker roda as tarefas deste projeto.",
   sourcePreset: "preset",
   inheritNone: "Não definido",
   preset: "Preset",
@@ -413,7 +467,7 @@ const pt: PipelineStrings = {
   create: "Criar",
   cancel: "Cancelar",
   defaultsTitle: "Padrões da fábrica",
-  defaultsAndPresets: "Padrões e presets",
+  defaultsAndPresets: "Padrões da fábrica e presets",
   presetsTitle: "Presets",
   newPreset: "Novo preset",
   usedByN: "usado por {n}",
@@ -512,7 +566,7 @@ const zh: PipelineStrings = {
   agentProvider: "提供方",
   agentThinking: "思考强度",
   inheritValue: "继承 · {value}",
-  inheritValueFrom: "继承 · {value}（{source}）",
+  inheritValueFrom: "{value}（继承{source}）",
   inheritHostShort: "继承（主机）",
   sourceHost: "主机",
   sessionHint: "复用：该任务上最近运行此角色的代理继续工作。新建：全新的代理。",
@@ -522,8 +576,7 @@ const zh: PipelineStrings = {
     claude: "Claude 子代理（轻量）",
     paseo: "Paseo 代理（完整）",
   },
-  sourceWorker: "worker",
-  sourceDefault: "工厂默认",
+  sourceDefault: "工厂默认值",
   delegation: "代码委派",
   delegationNotApplied:
     "委派仅对 Claude Opus 和 Fable 会话生效；此阶段的模型不会使用它。",
@@ -548,6 +601,25 @@ const zh: PipelineStrings = {
   },
   pmStageAgent: "pm 阶段在 PM 聊天中运行：请在 pm/worker.md 中设置其代理。",
   resizePanel: "调整面板宽度",
+  pipelineOwn: "流水线：{id} · 专属",
+  pipelineShared: "流水线：{id} · 模板 · 与 {others} 共享",
+  customizeFor: "为 {project} 定制",
+  switchTemplate: "切换模板",
+  factoryDefaultOption: "工厂默认（{id}）",
+  autonomy: "自主度",
+  inheritAutonomy: "{preset}（继承{source}）",
+  autonomySourceTemplate: "模板 {id}",
+  autonomySourcePipeline: "流水线 {id}",
+  autonomySourcePm: "PM",
+  autonomySourceDefault: "默认",
+  templateSettings: "模板设置",
+  templateConfirm: "此模板被 {projects} 使用。",
+  applyToAll: "应用到全部",
+  customizeOnly: "仅为 {project} 定制",
+  projectDefaults: "项目默认值",
+  projectDefaultsRuns: "运行者：{worker}",
+  projectDefaultsShared: "由没有专属 worker 的项目共享",
+  noProjectWorker: "没有 worker 运行此项目的任务。",
   sourcePreset: "预设",
   inheritNone: "未设置",
   preset: "预设",
@@ -557,7 +629,7 @@ const zh: PipelineStrings = {
   create: "创建",
   cancel: "取消",
   defaultsTitle: "工厂默认值",
-  defaultsAndPresets: "默认值与预设",
+  defaultsAndPresets: "工厂默认值与预设",
   presetsTitle: "预设",
   newPreset: "新建预设",
   usedByN: "被 {n} 处使用",

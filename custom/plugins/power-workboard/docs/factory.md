@@ -662,6 +662,15 @@ as a graph: stages as nodes (role, worker, gate marker), transitions as edges la
 `when`, built-in `deliver`/`end`/`cancel` as terminal nodes. On phones the tab shows the stages as a
 read-only list.
 
+A pipeline used by more than one project (or by every project that sets none, such as `default`) is a
+**template**: editing it edits it for all of them, and the tab lists who uses it. "Customize for
+<project>" (`workboard.factory.pipelines.customize`) copies the template, or the editor's draft, to
+`pipelines/<project>.yaml` (`-2`, `-3`... when taken) and sets `pipeline:` in the project's file,
+creating the file when the project has none, in one `ui:` commit. `workboard.factory.projects.pipeline.set`
+points a project at another pipeline, or (null) back at `defaults.pipeline`. `pipelines.get` also
+returns `pipelineUsers` (pipeline id → projects, file-less ones included) and `projectWorkers` (the
+worker per role for each project, `projectRoleWorkers` in `shared/factory/active.ts`).
+
 Live overlay (`pipelineOverlay` in `client/pipeline-view.ts`): each node shows how many of the
 project's tasks are in that stage and how many wait on its gate or `when` choice; the stage panel
 (the card on phones) lists them, and a task opens its ticket in the board's side panel, which

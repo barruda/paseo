@@ -84,6 +84,18 @@ const factoryPipelinesViewSchema = z.object({
   presets: z.record(z.string(), presetViewSchema).optional(),
   /** Active mode: `defaults.worker`'s own preset, model, thinking and delegation. */
   defaults: agentOwnSchema.optional(),
+  /** Active mode: the factory worker per role for each board project (engine resolution). */
+  projectWorkers: z
+    .record(
+      z.string(),
+      z.object({
+        implement: z.string().nullable(),
+        byRole: z.record(z.string(), z.string()),
+      }),
+    )
+    .optional(),
+  /** Active mode: the board projects that run each pipeline (own or default), by pipeline id. */
+  pipelineUsers: z.record(z.string(), z.array(z.string())).optional(),
   /** The delegation plugin's host settings; null while a plugin cannot read them. */
   hostDelegation: factoryDelegationSchema.nullable().optional(),
 });
@@ -102,6 +114,29 @@ export const factoryPipelineSaveRpc = defineRpc({
     base: pipelineFileSchema,
     pipeline: pipelineFileSchema,
     renames: z.record(z.string(), factoryIdSchema),
+  }),
+  output: factoryPipelinesViewSchema,
+});
+// CUSTOM(factory): "Customize for <project>": copies a (shared) pipeline to its own
+// pipelines/<id>.yaml and points the project at it. `projectId` is the board's project id,
+// `pipeline` the content for the copy (default: `from`'s), `id` the new pipeline's id (default:
+// the project's factory id, made unique).
+export const factoryPipelineCustomizeRpc = defineRpc({
+  name: "workboard.factory.pipelines.customize",
+  input: z.object({
+    projectId: z.string(),
+    from: z.string(),
+    pipeline: pipelineFileSchema.optional(),
+    id: factoryIdSchema.optional(),
+  }),
+  output: factoryPipelinesViewSchema,
+});
+// CUSTOM(factory): sets a project's `pipeline`; null removes it (the project follows the default).
+export const factoryProjectPipelineSetRpc = defineRpc({
+  name: "workboard.factory.projects.pipeline.set",
+  input: z.object({
+    projectId: z.string(),
+    pipeline: z.string().nullable(),
   }),
   output: factoryPipelinesViewSchema,
 });

@@ -14,6 +14,7 @@ import {
 import type { PipelineFile } from "../shared/factory/schema";
 import { isDraftGroup, type Card, type Group } from "../shared/model";
 import type { PipelineStrings } from "./pipeline-strings";
+import type { AutonomySource } from "./project-pipeline";
 
 /** Who runs the stage for the project, as text: the Project Manager, a worker or none. Live
  * orchestrators have no role yet, so they are implement workers. */
@@ -89,6 +90,49 @@ export function autonomyOptions(
     {
       value: INHERIT_AUTONOMY,
       label: s.inherit.replace("{preset}", autonomyPreset(inherited).label),
+    },
+    ...AUTONOMY_PRESET_IDS.map((id) => ({
+      value: id,
+      label: autonomyPreset(id).label,
+    })),
+  ];
+}
+
+/** Where an inherited autonomy comes from, in words: "template critical", "PM"... */
+export function autonomySourceText(
+  source: AutonomySource,
+  s: Pick<
+    PipelineStrings,
+    | "autonomySourceTemplate"
+    | "autonomySourcePipeline"
+    | "autonomySourcePm"
+    | "autonomySourceDefault"
+  >,
+): string {
+  switch (source.kind) {
+    case "pipeline":
+      return (
+        source.shared ? s.autonomySourceTemplate : s.autonomySourcePipeline
+      ).replace("{id}", source.id);
+    case "pm":
+      return s.autonomySourcePm;
+    case "default":
+      return s.autonomySourceDefault;
+  }
+}
+
+/** The single Autonomy select: "standard (inherit template critical)", then the presets. */
+export function autonomyChoiceOptions(
+  inherited: { preset: AutonomyPresetId; source: AutonomySource },
+  s: Parameters<typeof autonomySourceText>[1] &
+    Pick<PipelineStrings, "inheritAutonomy">,
+): Array<{ value: AutonomyChoice; label: string }> {
+  return [
+    {
+      value: INHERIT_AUTONOMY,
+      label: s.inheritAutonomy
+        .replace("{preset}", autonomyPreset(inherited.preset).label)
+        .replace("{source}", autonomySourceText(inherited.source, s)),
     },
     ...AUTONOMY_PRESET_IDS.map((id) => ({
       value: id,

@@ -11457,7 +11457,11 @@ scope)`) list, read and act only on its projects' tasks, packages, orchestrators
   (active mode, one `ui:` commit each); `pipelines.get` also returns `presets` (with `usedBy`),
   `defaults`, each worker's `own` values and `hostDelegation` (read from the delegation plugin's
   settings file `$PASEO_HOME/plugin-settings/delegation/delegation.json`, since a plugin cannot
-  read another plugin's settings through the API; null when unreadable).
+  read another plugin's settings through the API; null when unreadable). Shared pipelines are
+  templates: `workboard.factory.pipelines.customize` copies one (or the editor's draft) to
+  `pipelines/<project>.yaml` and points the project at it, and
+  `workboard.factory.projects.pipeline.set` changes or clears a project's `pipeline:`;
+  `pipelines.get` also returns `pipelineUsers` and `projectWorkers`.
 - **Files:** `custom/plugins/power-workboard/`: new `shared/factory/presets.ts`,
   `shared/factory/delegation.ts` (local mirror of
   `packages/protocol/src/delegation.ts`, the env var name), `shared/factory/resolve.ts`,

@@ -22,7 +22,10 @@ import {
   FACTORY_RENAME_COLLISION_ERROR,
   renameCollides,
 } from "../server/factory/shadow";
-import { factoryPipelinesView } from "../shared/factory/active";
+import {
+  factoryPipelinesView,
+  projectRoleWorkers,
+} from "../shared/factory/active";
 import {
   moveNode,
   renameStage,
@@ -32,8 +35,10 @@ import {
 } from "../shared/factory/pipeline-edit";
 import {
   factoryAgentSettingsSaveRpc,
+  factoryPipelineCustomizeRpc,
   factoryPipelineSaveRpc,
   factoryPipelinesRpc,
+  factoryProjectPipelineSetRpc,
   factoryPresetApplyRpc,
   factoryPresetDeleteRpc,
   factoryPresetSaveRpc,
@@ -754,5 +759,184 @@ stages:
     ).rejects.toThrow("no longer in the factory");
     expect(gitLog(s.root)).toEqual(["fixture"]);
     expect(gitOut(s.root, "status", "--porcelain")).toBe("");
+  });
+});
+
+describe("pipeline editor: templates", () => {
+  const addOther = async (s: Booted, id = "q", dir = "other-app") => {
+    const other = path.join(await temp("pwb-editor-"), dir);
+    await mkdir(other);
+    s.inventory.projects.push({ id, name: id, directory: other, isGit: false });
+    await s.board.refresh();
+    return other;
+  };
+  const customize = (s: Booted, raw: Record<string, unknown>) =>
+    s.factory.customizePipeline(factoryPipelineCustomizeRpc.input.parse(raw));
+  const full = (s: Booted) =>
+    factoryPipelinesView(s.factory.applied()!, ["p", "q"]);
+
+  it("copies a pipeline for a project with a file and points the project at it", async () => {
+    const s = await bootFlow();
+    await customize(s, { projectId: "p", from: "flow" });
+    expect(await readRoot(s.root, "pipelines/proj.yaml")).toContain(
+      "start: implement",
+    );
+    const project = await readRoot(s.root, "projects/proj.yaml");
+    expect(project).toContain("pipeline: proj\n");
+    expect(project).toContain("# The fixture project.");
+    expect(gitLog(s.root)).toEqual([
+      "ui: customize pipeline flow for proj",
+      "fixture",
+    ]);
+    const current = view(s);
+    expect(current.projects.p).toBe("proj");
+    expect(current.pipelines.proj).toEqual(current.pipelines.flow);
+    expect(current.pipelines.proj!.layout).toEqual(
+      current.pipelines.flow!.layout,
+    );
+    expect(await readRoot(s.root, "pipelines/flow.yaml")).toBe(FLOW);
+  });
+
+  it("creates the project file when there is none, and saves the draft's content", async () => {
+    const s = await bootFlow();
+    const other = await addOther(s);
+    const draft = updateStage(draftOf(s), "implement", { session: "fresh" });
+    await customize(s, {
+      projectId: "q",
+      from: "flow",
+      pipeline: draft.pipeline,
+    });
+    expect(await readRoot(s.root, "projects/other-app.yaml")).toContain(
+      `path: ${JSON.stringify(other)}`,
+    );
+    expect(await readRoot(s.root, "projects/other-app.yaml")).toContain(
+      "pipeline: other-app\n",
+    );
+    const copy = await readRoot(s.root, "pipelines/other-app.yaml");
+    expect(copy).toContain("session: fresh");
+    expect(copy).toContain("layout:");
+    expect(gitLog(s.root)[0]).toBe("ui: customize pipeline flow for other-app");
+    expect(gitLog(s.root)).toHaveLength(2);
+    const current = factoryPipelinesView(s.factory.applied()!, ["p", "q"]);
+    expect(current.projects.q).toBe("other-app");
+    expect(current.pipelines["other-app"]!.stages.implement!.session).toBe(
+      "fresh",
+    );
+    expect(current.pipelines.flow!.stages.implement!.session).toBeUndefined();
+  });
+
+  it("makes the id unique, or takes the one given", async () => {
+    const s = await bootFlow();
+    await customize(s, { projectId: "p", from: "flow", id: "proj" });
+    await customize(s, { projectId: "p", from: "proj" });
+    expect(view(s).projects.p).toBe("proj-2");
+    await customize(s, { projectId: "p", from: "proj", id: "mine" });
+    expect(Object.keys(view(s).pipelines).sort()).toEqual([
+      "flow",
+      "mine",
+      "proj",
+      "proj-2",
+      "simple",
+    ]);
+  });
+
+  it("refuses an unknown pipeline, project or id and leaves the factory alone", async () => {
+    const s = await bootFlow();
+    await expect(
+      customize(s, { projectId: "p", from: "nope" }),
+    ).rejects.toThrow(FACTORY_PIPELINE_MISSING_ERROR);
+    await expect(
+      customize(s, { projectId: "zzz", from: "flow" }),
+    ).rejects.toThrow("no longer in Paseo");
+    expect(() =>
+      factoryPipelineCustomizeRpc.input.parse({
+        projectId: "p",
+        from: "flow",
+        id: "Bad Id",
+      }),
+    ).toThrow();
+    expect(gitLog(s.root)).toEqual(["fixture"]);
+  });
+
+  it("sets and unsets a project's pipeline", async () => {
+    const s = await bootFlow();
+    const set = (projectId: string, pipeline: string | null) =>
+      s.factory.setProjectPipeline(
+        ...(Object.values(
+          factoryProjectPipelineSetRpc.input.parse({ projectId, pipeline }),
+        ) as [string, string | null]),
+      );
+    await set("p", "flow");
+    expect(view(s).projects.p).toBe("flow");
+    expect(gitLog(s.root)[0]).toBe("ui: set pipeline flow for proj");
+    await set("p", null);
+    expect(await readRoot(s.root, "projects/proj.yaml")).not.toContain(
+      "pipeline:",
+    );
+    expect(view(s).projects.p).toBeUndefined();
+    await expect(set("p", "nope")).rejects.toThrow(
+      FACTORY_PIPELINE_MISSING_ERROR,
+    );
+    // No file and no pipeline: nothing to write.
+    await addOther(s);
+    const before = gitLog(s.root).length;
+    await set("q", null);
+    expect(gitLog(s.root)).toHaveLength(before);
+    await set("q", "flow");
+    expect(await readRoot(s.root, "projects/other-app.yaml")).toContain(
+      "pipeline: flow",
+    );
+    expect(gitLog(s.root)[0]).toBe("ui: set pipeline flow for other-app");
+  });
+
+  it("lists each pipeline's projects, file-less ones included", async () => {
+    const s = await bootFlow();
+    await addOther(s);
+    expect(full(s).pipelineUsers).toEqual({ simple: ["p"], default: ["q"] });
+    await s.factory.setProjectPipeline("q", "flow");
+    await s.factory.setProjectPipeline("p", null);
+    expect(full(s).pipelineUsers).toEqual({ default: ["p"], flow: ["q"] });
+    // Parses as the RPC's output.
+    factoryPipelinesRpc.output.parse(full(s));
+  });
+
+  it("resolves a project's worker per role as the engine does", () => {
+    const worker = (
+      id: string,
+      role: "implement" | "verify" | "review",
+      projectId: string | null,
+    ) => ({
+      id,
+      role,
+      config: { projectId },
+    });
+    const workers = [
+      worker("a", "implement", "p"),
+      worker("b", "verify", "p"),
+      worker("c", "implement", "p"),
+      worker("g", "review", null),
+    ];
+    expect(projectRoleWorkers(workers, "p")).toEqual({
+      implement: "a",
+      byRole: { implement: "a", verify: "b" },
+    });
+    // A project with no worker of its own takes the ones with no project.
+    expect(projectRoleWorkers(workers, "q")).toEqual({
+      implement: null,
+      byRole: { review: "g" },
+    });
+    expect(projectRoleWorkers([], "p")).toEqual({
+      implement: null,
+      byRole: {},
+    });
+  });
+
+  it("puts projectWorkers in the view from the compiled workers", async () => {
+    const s = await bootFlow();
+    await addOther(s);
+    expect(full(s).projectWorkers).toEqual({
+      p: { implement: "night", byRole: { implement: "night" } },
+      q: { implement: null, byRole: {} },
+    });
   });
 });

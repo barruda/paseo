@@ -7,10 +7,13 @@ import {
   factoryAgentSettingsSaveRpc,
   factoryPipelinesRpc,
   factoryPresetApplyRpc,
+  factoryPipelineCustomizeRpc,
   factoryPresetDeleteRpc,
+  factoryProjectPipelineSetRpc,
   factoryPresetSaveRpc,
   type FactoryPipelinesView,
 } from "../shared/rpc";
+import type { PipelineFile } from "../shared/factory/schema";
 import type { AgentSettingsPatch } from "./factory-presets";
 
 export const FACTORY_VIEW_KEY = ["power-workboard", "factory-pipelines"];
@@ -51,5 +54,23 @@ export function useFactoryWrites() {
       targets: PresetTarget[],
       clearOverrides: boolean,
     ) => keep(applyPreset({ id, targets, clearOverrides })),
+  };
+}
+
+/** A project's pipeline: copy the template for it, or point it at another template. */
+export function useProjectPipelineWrites() {
+  const queryClient = useQueryClient();
+  const customize = useRpc(factoryPipelineCustomizeRpc);
+  const setPipeline = useRpc(factoryProjectPipelineSetRpc);
+  const keep = async (work: Promise<FactoryPipelinesView>) => {
+    const fresh = await work;
+    queryClient.setQueryData(FACTORY_VIEW_KEY, fresh);
+    return fresh;
+  };
+  return {
+    customize: (projectId: string, from: string, pipeline?: PipelineFile) =>
+      keep(customize({ projectId, from, ...(pipeline ? { pipeline } : {}) })),
+    setPipeline: (projectId: string, pipeline: string | null) =>
+      keep(setPipeline({ projectId, pipeline })),
   };
 }

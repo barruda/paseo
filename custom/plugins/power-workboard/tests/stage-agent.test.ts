@@ -5,7 +5,9 @@ import {
   inheritLabel,
   inheritChain,
   sourceLabel,
+  projectsServedBy,
   stageWorker,
+  workerSourceName,
   visibleDelegationFields,
   withDelegationField,
 } from "../client/stage-agent";
@@ -120,20 +122,32 @@ describe("inheritChain", () => {
 });
 
 describe("source labels", () => {
+  it("puts the value first: high (inherit DreamMMO), on (inherit host)", () => {
+    expect(
+      inheritLabel(
+        words.inheritValueFrom,
+        "sonnet",
+        { kind: "worker", name: "DreamMMO", preset: "Deep" },
+        words,
+      ),
+    ).toBe("sonnet (inherit DreamMMO · preset Deep)");
+    expect(
+      inheritLabel(words.inheritValueFrom, "on", { kind: "host" }, words),
+    ).toBe("on (inherit host)");
+  });
+
   it("names the worker, the factory default and the host", () => {
-    expect(sourceLabel({ kind: "worker", name: "paseo" }, words)).toBe(
-      "worker paseo",
-    );
-    expect(sourceLabel({ kind: "default" }, words)).toBe("factory default");
+    expect(sourceLabel({ kind: "worker", name: "paseo" }, words)).toBe("paseo");
+    expect(sourceLabel({ kind: "default" }, words)).toBe("factory defaults");
     expect(sourceLabel({ kind: "host" }, words)).toBe("host");
     expect(
       sourceLabel({ kind: "worker", name: "paseo", preset: "Deep" }, words),
-    ).toBe("worker paseo · preset Deep");
+    ).toBe("paseo · preset Deep");
     expect(sourceLabel({ kind: "preset", preset: "Fast" }, words)).toBe(
       "preset Fast",
     );
     expect(sourceLabel({ kind: "default", preset: "Base" }, words)).toBe(
-      "factory default · preset Base",
+      "factory defaults · preset Base",
     );
     expect(
       inheritLabel(words.inheritValueFrom, "x", { kind: "none" }, words),
@@ -145,7 +159,7 @@ describe("source labels", () => {
         { kind: "worker", name: "paseo" },
         words,
       ),
-    ).toBe("Inherit · sonnet (worker paseo)");
+    ).toBe("sonnet (inherit paseo)");
     expect(
       inheritLabel(
         words.inheritValueFrom,
@@ -153,7 +167,7 @@ describe("source labels", () => {
         { kind: "default" },
         words,
       ),
-    ).toBe("Inherit · medium (factory default)");
+    ).toBe("medium (inherit factory defaults)");
   });
 });
 
@@ -210,5 +224,47 @@ describe("stageWorker and withDelegationField", () => {
     expect(withDelegationField(undefined, "when", "aggressive")).toEqual({
       when: "aggressive",
     });
+  });
+});
+
+describe("stageWorker with a project", () => {
+  const agent = (role: string) => ({
+    role,
+    model: "m",
+    thinking: null,
+    delegation: {},
+  });
+  const view = {
+    workerAgents: {
+      dream: agent("implement"),
+      dreamreview: agent("review"),
+      pinned: agent("implement"),
+      default: agent("implement"),
+    },
+    projectWorkers: {
+      p1: { implement: "dream", byRole: { review: "dreamreview" } },
+      p2: { implement: "default", byRole: {} },
+      p3: { implement: "default", byRole: {} },
+    },
+  };
+
+  it("the pinned worker, else the project's worker for the role, else its implement worker", () => {
+    expect(
+      stageWorker(view, { role: "review", worker: "pinned" }, "p1")?.id,
+    ).toBe("pinned");
+    expect(stageWorker(view, { role: "review" }, "p1")?.id).toBe("dreamreview");
+    expect(stageWorker(view, { role: "spec" }, "p1")?.id).toBe("dream");
+    expect(stageWorker(view, { role: "spec" }, "p2")?.id).toBe("default");
+    expect(stageWorker(view, { role: "spec" }, "gone")?.id).toBeTruthy();
+  });
+
+  it("names the worker level by the project, unless the worker serves several", () => {
+    expect(projectsServedBy("default", view.projectWorkers)).toBe(2);
+    expect(
+      workerSourceName("dream", "Dream", "DreamMMO", view.projectWorkers),
+    ).toBe("DreamMMO");
+    expect(
+      workerSourceName("default", "Default", "tdwey", view.projectWorkers),
+    ).toBe("Default");
   });
 });
