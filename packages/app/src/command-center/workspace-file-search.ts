@@ -89,13 +89,17 @@ export function openFileFromCommandCenter(input: {
   });
 }
 
-export function useWorkspaceFileSearch(input: { enabled: boolean; query: string }): {
+export function useWorkspaceFileSearch(input: {
+  enabled: boolean;
+  query: string;
+  workspace: ReturnType<typeof useCommandCenterSearchWorkspace>;
+}): {
   entries: readonly WorkspaceFileSearchEntry[];
   loading: boolean;
   error: string | null;
   openFile(path: string): void;
 } {
-  const { serverId, workspaceId } = useCommandCenterSearchWorkspace();
+  const { serverId, workspaceId } = input.workspace;
   const cwd = useWorkspaceDirectory(serverId, workspaceId);
   const client = useSessionStore((state) =>
     serverId ? (state.sessions[serverId]?.client ?? null) : null,

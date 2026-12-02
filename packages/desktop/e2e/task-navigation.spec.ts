@@ -636,6 +636,25 @@ test("Tasks mode opens files from Ctrl+P and the Explorer in the focused task's 
     await page.keyboard.type("only-in");
     await expect(panel.getByTestId("command-center-file-row-only-in-second.md")).toBeVisible();
     await expect(panel.getByTestId("command-center-file-row-only-in-first.md")).toHaveCount(0);
+    const project = panel.getByTestId("command-center-file-project");
+    await expect(project).toContainText("task-files-second");
+    await page.keyboard.press("Shift+Tab");
+    await expect(project).toContainText("task-files-first");
+    await expect(panel.getByTestId("command-center-tab-files")).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(panel.getByTestId("command-center-input")).toHaveValue("only-in");
+    await expect(panel.getByTestId("command-center-file-row-only-in-first.md")).toBeVisible();
+    await expect(panel.getByTestId("command-center-file-row-only-in-second.md")).toHaveCount(0);
+    await expect(desk.locator('[data-desk-tab="pinned"] [aria-selected="true"]')).toContainText(
+      "Second project",
+    );
+    await page.keyboard.press("Escape");
+    await expect(panel).toHaveCount(0);
+    await page.keyboard.press("Control+p");
+    await expect(project).toContainText("task-files-second");
+    await panel.getByTestId("command-center-input").fill("only-in");
     await panel.getByTestId("command-center-file-row-only-in-second.md").click();
     await expect(panel).toHaveCount(0);
     await expect(desk.getByTestId("workspace-tab-file_only-in-second.md")).toBeVisible();

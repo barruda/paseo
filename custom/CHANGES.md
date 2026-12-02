@@ -5112,7 +5112,9 @@ src/composer/input/state.test.ts)`. In the desktop app, type something and dicta
   the Desk doesn't show, and the search ran in the route's project, which a Desk doesn't follow.
 - **What:** In Tasks mode the Search files palette searches the project the Explorer shows (the
   context task's). The picked file opens as a kept Desk tab in the main content, never in the bottom
-  panel. The workspace view is unchanged.
+  panel. The Files tab shows the search project's icon and name. In Tasks mode, click it or press
+  Shift+Tab to cycle projects with a searchable workspace. The choice lasts until the popup closes.
+- **Follow-up:** `custom: cycle the Files search project in Tasks mode`
 - **Core files touched** (marked `CUSTOM(desk-file-search)`):
   `command-center/workspace-file-search.ts`, `task-navigation/open-desk-target.ts`
   (`openDeskTargetInMainContent`, `placement` on `openDeskTarget`).
@@ -5120,6 +5122,8 @@ src/composer/input/state.test.ts)`. In the desktop app, type something and dicta
   enabled and prefer its `serverId`/`workspaceId` over the route's selection. Call
   `openDeskTargetInMainContent` first in `openWorkspaceTabInFocusedPane`, and fall back to the
   workspace layout's `openTab` when it returns null.
+  Keep the project override in `command-center/file-search-project.ts` and pass it only to file
+  search. Capture Shift+Tab in the Command Center overlay while cycling is available.
 - **Verify:** The "opens files from Ctrl+P and the Explorer" test in desktop
   `e2e/task-navigation.spec.ts` (already in the update script). In the app: in Tasks mode, focus a
   task of a project other than the route's, press Ctrl+P and open a file: a Desk tab shows it. Needs

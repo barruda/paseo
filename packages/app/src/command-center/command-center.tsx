@@ -109,6 +109,7 @@ import {
 import { createCommandCenterInteraction, type CommandCenterInteraction } from "./interaction";
 // CUSTOM(workspace-content-search)
 import { useWorkspaceContentSearch } from "./workspace-content-search";
+import { useFileSearchProject } from "./file-search-project";
 import { useWorkspaceFileSearch } from "./workspace-file-search";
 import { describeWorkspaceFilePath } from "./workspace-file-search-model";
 
@@ -437,6 +438,7 @@ interface CommandCenterState {
   offsets: readonly number[];
   inputRef: React.RefObject<EditingTextInputHandle | null>;
   fileSearchLoading: boolean;
+  fileSearchProject: ReturnType<typeof useFileSearchProject>;
   fileSearchError: string | null;
   close(): void;
   select(result: CommandCenterResult): void;
@@ -483,12 +485,18 @@ function useCommandCenterState(
   const currentWorkspaceId = activeWorkspace
     ? `workspace:${activeWorkspace.serverId}:${activeWorkspace.workspaceId}`
     : null;
+  const fileSearchProject = useFileSearchProject(
+    open,
+    tab === "files" && scope === null,
+    tasksMode,
+  );
   const {
     entries: fileSearchEntries,
     loading: fileSearchLoading,
     error: fileSearchError,
     openFile,
   } = useWorkspaceFileSearch({
+    workspace: fileSearchProject.workspace,
     enabled:
       open &&
       scope === null &&
@@ -671,6 +679,7 @@ function useCommandCenterState(
     rows: projection.rows,
     offsets: projection.offsets,
     inputRef,
+    fileSearchProject,
     fileSearchLoading: scope === "content" ? contentSearch.loading : fileSearchLoading,
     fileSearchError: scope === "content" ? contentSearch.error : fileSearchError,
     close,
@@ -1200,6 +1209,22 @@ export function CommandCenter() {
   const submit = useCallback(() => state.key({ key: "Enter" }), [state]);
   const handleOverlayKeyDown = useCallback(
     (event: KeyboardInputEvent) => {
+      // CUSTOM(desk-file-search): the popup gets Shift+Tab before the Desk shortcut pipeline.
+      if (
+        state.open &&
+        state.tab === "files" &&
+        state.scope === null &&
+        state.fileSearchProject.canCycle &&
+        event.key === "Tab" &&
+        event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey
+      ) {
+        if (!event.repeat) state.fileSearchProject.cycle();
+        event.preventDefault();
+        return true;
+      }
       if (!state.key(event)) return false;
       event.preventDefault();
       return true;
@@ -1242,7 +1267,39 @@ export function CommandCenter() {
   const panelInputRef = state.inputRef;
   const focusPanelInput = useCallback(() => panelInputRef.current?.focus(), [panelInputRef]);
   const focusSheetInput = useCallback(() => bottomSheetInputRef.current?.focus(), []);
-  const tabBar = contentScope ? null : <View style={styles.tabBar}>{tabs}</View>;
+  const fileProject = state.tab === "files" ? state.fileSearchProject.project : null;
+  const cycleFileProject = state.fileSearchProject.cycle;
+  const handleFileProjectPress = useCallback(() => {
+    cycleFileProject();
+    if (showBottomSheet) focusSheetInput();
+    else focusPanelInput();
+  }, [cycleFileProject, showBottomSheet, focusSheetInput, focusPanelInput]);
+  const projectLabel = fileProject ? (
+    <>
+      <DecorativeProjectIcon project={fileProject} />
+      <Text numberOfLines={1} style={[styles.subtitle, styles.subtitleText]}>
+        {fileProject.name}
+      </Text>
+    </>
+  ) : null;
+  const tabBar = contentScope ? null : (
+    <View style={styles.tabBar}>
+      {tabs}
+      {fileProject && (
+        <Pressable
+          style={styles.fileProject}
+          disabled={!state.fileSearchProject.canCycle}
+          accessibilityRole={state.fileSearchProject.canCycle ? "button" : undefined}
+          accessibilityLabel={fileProject.name}
+          onPress={handleFileProjectPress}
+          testID="command-center-file-project"
+        >
+          {projectLabel}
+          {state.fileSearchProject.canCycle && <Shortcut chord={[["Shift", "Tab"]]} />}
+        </Pressable>
+      )}
+    </View>
+  );
 
   if (showBottomSheet) {
     return (
@@ -1430,8 +1487,19 @@ const styles = StyleSheet.create((theme) => ({
   // pills sit with equal space above and below. A fixed bar, so switching tabs never moves the
   // field or the list.
   tabBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: theme.spacing[2],
     paddingHorizontal: theme.spacing[4],
     paddingTop: COMMAND_CENTER_SECTION_GAP,
+  },
+  fileProject: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1.5],
+    flexShrink: 1,
+    minWidth: 0,
   },
   input: {
     fontSize: theme.fontSize.base,
