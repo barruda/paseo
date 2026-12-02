@@ -58,7 +58,7 @@ import {
 } from "@/composer/agent-controls/utils";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import {
-  controlSizingForLayout,
+  composerToolbarSizing,
   TOOLBAR_CONTROL_GAP,
   toolbarGlyphColor,
   type ToolbarGlyphs,
@@ -638,7 +638,7 @@ function ControlledAgentControls({
   const isCompact = isCompactLayout ?? isCompactFormFactor;
   // Control sizes follow the window layout, as the toolbar's stylesheet does. A narrow pane in a
   // wide window (`isCompactLayout`) changes which labels show, never how large a control is.
-  const toolbarSizing = controlSizingForLayout(isCompactFormFactor);
+  const toolbarSizing = composerToolbarSizing(isCompactFormFactor);
   const toolbarGeometry = useMemo(() => composerToolbarGeometry(toolbarSizing), [toolbarSizing]);
   const { fontScale } = useWindowDimensions();
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);

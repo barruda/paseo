@@ -35,7 +35,8 @@ import { ComposerAttachmentSlotProvider } from "@/composer/attachment-slot";
 import { useTranslation } from "react-i18next";
 import type { Theme } from "@/styles/theme";
 import {
-  controlSizingForLayout,
+  composerToolbarSizing,
+  composerToolbarSizes,
   TOOLBAR_CONTROL_GAP,
   TOOLBAR_CONTROL_HEIGHT,
   TOOLBAR_DISC_GLYPH_SIZES,
@@ -45,7 +46,7 @@ import {
   type ToolbarGlyph,
   toolbarSlot,
 } from "@/components/ui/control-geometry";
-import { bySizing } from "@/components/ui/control-sizing";
+
 import {
   COMPOSER_PADDING_BOTTOM,
   COMPOSER_PADDING_HORIZONTAL,
@@ -1405,7 +1406,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const isFullscreen = useComposerFullscreen(editingSession);
     const [renderedLines, setRenderedLines] = useState(1);
     const maxInputHeight = resolveMaxInputHeight(windowHeight, isCompact);
-    const controlSizing = controlSizingForLayout(isCompact);
+    const controlSizing = composerToolbarSizing(isCompact);
     const toolbarGlyph = toolbarGlyphsFor(controlSizing).icon;
     const discGlyphSize = TOOLBAR_DISC_GLYPH_SIZES[controlSizing];
     const toast = useToast();
@@ -2708,13 +2709,13 @@ const styles = StyleSheet.create((theme: Theme) => ({
   // Touch-sized the row's highlights touch, but the disc is always painted, so a pressed neighbour
   // keeps clear of it instead of merging with it.
   trailingDisc: {
-    marginLeft: bySizing({ touch: theme.spacing[1.5], pointer: 0 }),
+    marginLeft: composerToolbarSizes({ touch: theme.spacing[1.5], pointer: 0 }),
   },
   // Touch-sized the plus is all thin arms, so beside the picker's glyph the same gap reads wider.
   // Its highlight can overlap the picker's: only one control is ever pressed.
   attachButton: {
     ...toolbarSlot(),
-    marginRight: bySizing({ touch: -2, pointer: 0 }),
+    marginRight: composerToolbarSizes({ touch: -2, pointer: 0 }),
     borderRadius: theme.borderRadius.full,
     alignItems: "center",
     justifyContent: "center",

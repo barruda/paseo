@@ -11489,3 +11489,13 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
 - **Re-apply:** Set responsive `display` on the shared row containing shortcut hints, the Tasks
   switch, and its action children. Keep the native display behavior.
 - **Verify:** Run the targeted Desk header case in `packages/desktop/e2e/task-navigation.spec.ts`.
+
+## embed-toolbar-sizing
+
+- **Added:** 2026-12-02.
+- **Commit:** `custom: keep embedded composer toolbar sizing stable`.
+- **Why:** Resizing the Pipeline iframe crossed the app's compact breakpoint and enlarged composer controls.
+- **What:** The embedded composer uses the device's wide-layout toolbar sizes at every width.
+- **Core files touched:** `components/ui/control-geometry.ts` and the composer, input and agent-controls entry points under `packages/app/src`.
+- **Re-apply:** Resolve embedded toolbar geometry with the wide layout and pin its responsive toolbar tokens to their wide values. Keep the measured width driving Tools.
+- **Verify:** Run `src/components/ui/control-geometry.test.ts` from `packages/app` and resize the embedded chat through 600 px and down to Tools.

@@ -1,3 +1,4 @@
+import { isEmbedMode } from "@/embed/embed-mode";
 import { ComposerProjectIcon } from "./project-icon";
 import { useContentWidthBoostRerender } from "@/content-width-boost/store";
 import { handleEmptyRewindKey } from "./empty-shortcuts";
@@ -39,7 +40,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import {
-  controlSizingForLayout,
+  composerToolbarSizing,
   TOOLBAR_CONTROL_GAP,
   TOOLBAR_DISC_GLYPH_SIZES,
   TOOLBAR_DISC_SIZE,
@@ -1470,7 +1471,7 @@ function ComposerContentImpl({
 
   const isCompactFormFactor = useIsCompactFormFactor();
   const isCompactLayout = resolveCompactLayout(isCompactLayoutOverride, isCompactFormFactor);
-  const controlSizing = controlSizingForLayout(isCompactFormFactor);
+  const controlSizing = composerToolbarSizing(isCompactFormFactor);
   const toolbarGlyph = toolbarGlyphsFor(controlSizing).icon;
   const discGlyphSize = TOOLBAR_DISC_GLYPH_SIZES[controlSizing];
   const isDesktopWebBreakpoint = resolveIsDesktopWebBreakpoint(isCompactFormFactor);
@@ -2456,7 +2457,8 @@ function ComposerContentImpl({
     ],
   );
 
-  const contextWindowMeterGlyphSize = isCompactLayout ? ICON_SIZE.md : toolbarGlyph.size;
+  const contextWindowMeterGlyphSize =
+    isCompactLayout && !isEmbedMode() ? ICON_SIZE.md : toolbarGlyph.size;
   // CUSTOM(chat-options): the project icon and the context meter are separate nodes so each can
   // be ordered in Settings > Chat Options > Inside right.
   const projectContent = useMemo(

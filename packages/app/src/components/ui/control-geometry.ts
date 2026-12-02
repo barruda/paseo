@@ -1,3 +1,4 @@
+import { isEmbedMode } from "@/embed/embed-mode";
 import type { StyleProp, ViewStyle } from "react-native";
 import { ICON_SIZE, ICON_STROKE_WIDTH, type Theme } from "@/styles/theme";
 import {
@@ -86,26 +87,36 @@ export const ICON_BUTTON_SIZES = {
   small: { touch: TOUCH_TARGET, pointer: 20 },
 } satisfies Record<"large" | "small", SizingValue>;
 
+// CUSTOM(embed-toolbar-sizing): resizing an iframe only changes the toolbar's available space.
+export function composerToolbarSizing(compactLayout: boolean): ControlSizing {
+  return controlSizingForLayout(compactLayout && !isEmbedMode());
+}
+
+export function composerToolbarSizes(sizes: SizingValue, embedded = isEmbedMode()): LayoutValue {
+  const layout = bySizing(sizes);
+  return embedded ? { xs: layout.md, md: layout.md } : layout;
+}
+
 /**
  * The height of a dense toolbar row, such as the composer's. Touch-sized it is one touch target;
  * its controls are disc-sized and centre in it.
  */
 export const TOOLBAR_CONTROL_SIZES = { touch: TOUCH_TARGET, pointer: 28 } satisfies SizingValue;
-export const TOOLBAR_CONTROL_HEIGHT = bySizing(TOOLBAR_CONTROL_SIZES);
+export const TOOLBAR_CONTROL_HEIGHT = composerToolbarSizes(TOOLBAR_CONTROL_SIZES);
 
 /**
  * The disc of a filled toolbar control, such as the composer's send and stop, and the frame and
  * highlight of every other toolbar control (`toolbarSlot`). Pointer-sized it fills the row.
  */
 export const TOOLBAR_DISC_SIZES = { touch: 36, pointer: 28 } satisfies SizingValue;
-export const TOOLBAR_DISC_SIZE = bySizing(TOOLBAR_DISC_SIZES);
+export const TOOLBAR_DISC_SIZE = composerToolbarSizes(TOOLBAR_DISC_SIZES);
 
 /**
  * The space between adjacent toolbar controls. Touch-sized there is none: each control lays out at
  * its fully rounded highlight, so neighbouring highlights touch and never overlap.
  */
 export const TOOLBAR_CONTROL_GAPS = { touch: 0, pointer: 4 } satisfies SizingValue;
-export const TOOLBAR_CONTROL_GAP = bySizing(TOOLBAR_CONTROL_GAPS);
+export const TOOLBAR_CONTROL_GAP = composerToolbarSizes(TOOLBAR_CONTROL_GAPS);
 
 /** A labelled toolbar control's padding on each side of its content. */
 export const TOOLBAR_LABEL_PADDING = 8;
@@ -172,8 +183,14 @@ export function toolbarGlyphsFor(sizing: ControlSizing): ToolbarGlyphs {
 
 /** The slot each toolbar glyph sits in, as stylesheet values. */
 export const TOOLBAR_GLYPH_SIZES = {
-  icon: bySizing({ touch: TOOLBAR_GLYPHS.touch.icon.size, pointer: POINTER_TOOLBAR_GLYPH.size }),
-  label: bySizing({ touch: TOOLBAR_GLYPHS.touch.label.size, pointer: POINTER_TOOLBAR_GLYPH.size }),
+  icon: composerToolbarSizes({
+    touch: TOOLBAR_GLYPHS.touch.icon.size,
+    pointer: POINTER_TOOLBAR_GLYPH.size,
+  }),
+  label: composerToolbarSizes({
+    touch: TOOLBAR_GLYPHS.touch.label.size,
+    pointer: POINTER_TOOLBAR_GLYPH.size,
+  }),
 } satisfies Record<keyof ToolbarGlyphs, LayoutValue>;
 
 /**

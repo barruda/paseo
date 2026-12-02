@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ALERT_ICON_SIZE,
   bySizing,
+  composerToolbarSizes,
   CONTROL_HEIGHTS,
   controlHeightForLayout,
   controlSizingForLayout,
@@ -358,4 +359,10 @@ describe("control geometry", () => {
       expect(alert[size].container.borderRadius).toBeGreaterThanOrEqual(12);
     }
   });
+});
+
+// CUSTOM(embed-toolbar-sizing)
+it("keeps toolbar sizes fixed across iframe breakpoints", () => {
+  expect(composerToolbarSizes(TOOLBAR_DISC_SIZES, true)).toEqual({ xs: 28, md: 28 });
+  expect(composerToolbarSizes(TOOLBAR_DISC_SIZES, false)).toEqual({ xs: 36, md: 28 });
 });
