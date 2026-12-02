@@ -1,3 +1,5 @@
+import { createContext, useContext } from "react";
+import { useAppSettings } from "@/hooks/use-settings";
 // CUSTOM(desk-docs): the Docs tab. See custom/CHANGES.md.
 import { memo, useCallback, useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
@@ -65,7 +67,21 @@ const ThemedFolderOpen = withUnistyles(FolderOpen, (theme) => ({
 }));
 const newId = () => `root-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
+// CUSTOM(compact-sidebar)
+const CompactDocsRows = createContext(false);
+
 export function DeskDocsView() {
+  const {
+    settings: { compactSidebarRows },
+  } = useAppSettings();
+  return (
+    <CompactDocsRows.Provider value={compactSidebarRows}>
+      <DeskDocsContent />
+    </CompactDocsRows.Provider>
+  );
+}
+
+function DeskDocsContent() {
   const projects = useDocsProjects();
   const docs = useDeskDocsStore((s) => s.docs);
   const roots = useDeskDocsStore((s) => s.roots);
@@ -232,6 +248,7 @@ const ProjectSection = memo(function ProjectSection({
   roots: DocRoot[];
   sort: DocsSort;
 }) {
+  const compactRows = useContext(CompactDocsRows);
   const toast = useToast();
   const collapsed = useDeskDocsStore((s) => s.collapsedProjects.includes(project.ref));
   const isLocal = useIsLocalDaemon(project.serverId);
@@ -281,7 +298,7 @@ const ProjectSection = memo(function ProjectSection({
   const count = projectDocs.length + projectRoots.length;
   return (
     <View style={styles.section} testID={`desk-docs-project-${project.ref}`}>
-      <View style={styles.sectionHeader}>
+      <View style={[styles.sectionHeader, compactRows && styles.compactSectionHeader]}>
         <PressHighlight
           onPress={toggle}
           accessibilityRole="button"
@@ -350,6 +367,7 @@ const DocRow = memo(function DocRow({
   project: DocsProject;
   depth: number;
 }) {
+  const compactRows = useContext(CompactDocsRows);
   const toast = useToast();
   const [hovered, setHovered] = useState(false);
   const open = useCallback(
@@ -366,10 +384,11 @@ const DocRow = memo(function DocRow({
   const rowStyle = useMemo(
     () => [
       styles.row,
+      compactRows && styles.compactRow,
       { paddingLeft: treeRowPaddingLeft(depth) + WORKSPACE_TREE_ICON_SIZE },
       hovered && styles.rowHovered,
     ],
-    [depth, hovered],
+    [compactRows, depth, hovered],
   );
   return (
     <ContextMenu>
@@ -470,13 +489,21 @@ const DocFolderRow = memo(function DocFolderRow({
   depth: number;
   defaultExpanded: boolean;
 }) {
+  const compactRows = useContext(CompactDocsRows);
   const key = folderKey(project.ref, path);
   const overrides = useDeskDocsStore((s) => s.folderOverrides);
   const expanded = isFolderExpanded(overrides, key, defaultExpanded);
   const toggle = useCallback(() => {
     useDeskDocsStore.getState().setFolderExpanded(key, !expanded);
   }, [key, expanded]);
-  const rowStyle = useMemo(() => [styles.row, { paddingLeft: treeRowPaddingLeft(depth) }], [depth]);
+  const rowStyle = useMemo(
+    () => [
+      styles.row,
+      compactRows && styles.compactRow,
+      { paddingLeft: treeRowPaddingLeft(depth) },
+    ],
+    [compactRows, depth],
+  );
   return (
     <View>
       <PressHighlight
@@ -513,6 +540,7 @@ function RootTree({
   project: DocsProject;
   sort: DocsSort;
 }) {
+  const compactRows = useContext(CompactDocsRows);
   const key = folderKey(project.ref, root.path);
   const overrides = useDeskDocsStore((s) => s.folderOverrides);
   const expanded = isFolderExpanded(overrides, key, false);
@@ -526,7 +554,7 @@ function RootTree({
       <ContextMenu>
         <ContextMenuTrigger
           onPress={toggle}
-          style={styles.row}
+          style={[styles.row, compactRows && styles.compactRow]}
           accessibilityLabel={root.path}
           testID={`desk-docs-root-${root.id}`}
         >
@@ -646,13 +674,21 @@ function DirectoryNode({
   sort: DocsSort;
   project: DocsProject;
 }) {
+  const compactRows = useContext(CompactDocsRows);
   const key = folderKey(project.ref, entry.path);
   const overrides = useDeskDocsStore((s) => s.folderOverrides);
   const expanded = isFolderExpanded(overrides, key, false);
   const toggle = useCallback(() => {
     useDeskDocsStore.getState().setFolderExpanded(key, !expanded);
   }, [key, expanded]);
-  const rowStyle = useMemo(() => [styles.row, { paddingLeft: treeRowPaddingLeft(depth) }], [depth]);
+  const rowStyle = useMemo(
+    () => [
+      styles.row,
+      compactRows && styles.compactRow,
+      { paddingLeft: treeRowPaddingLeft(depth) },
+    ],
+    [compactRows, depth],
+  );
   return (
     <View>
       <PressHighlight
@@ -690,10 +726,15 @@ function FileNode({
   depth: number;
   project: DocsProject;
 }) {
+  const compactRows = useContext(CompactDocsRows);
   const open = useCallback(() => openPath(project, entry.path), [project, entry.path]);
   const rowStyle = useMemo(
-    () => [styles.row, { paddingLeft: treeRowPaddingLeft(depth) + WORKSPACE_TREE_ICON_SIZE }],
-    [depth],
+    () => [
+      styles.row,
+      compactRows && styles.compactRow,
+      { paddingLeft: treeRowPaddingLeft(depth) + WORKSPACE_TREE_ICON_SIZE },
+    ],
+    [compactRows, depth],
   );
   return (
     <PressHighlight
@@ -768,6 +809,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingRight: theme.spacing[3],
     height: 32,
   },
+  compactSectionHeader: { height: 27 },
   sectionTitle: {
     flex: 1,
     minWidth: 0,
@@ -799,6 +841,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingLeft: treeRowPaddingLeft(1),
     paddingRight: theme.spacing[3],
   },
+  compactRow: { height: 22 },
   rowHovered: { backgroundColor: theme.colors.surfaceSidebarHover },
   rowIcon: { width: WORKSPACE_TREE_ICON_SIZE, height: WORKSPACE_TREE_ICON_SIZE },
   rowName: {

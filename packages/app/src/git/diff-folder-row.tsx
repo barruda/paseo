@@ -1,3 +1,4 @@
+import { useAppSettings } from "@/hooks/use-settings";
 import { useCallback, useMemo, useState } from "react";
 import { View, Text, type LayoutChangeEvent, type PressableStateCallbackType } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -45,9 +46,11 @@ interface DiffFolderRowProps {
 function folderRowPressableStyle(
   { hovered, pressed }: PressableStateCallbackType & { hovered?: boolean },
   isSelected: boolean,
+  compactSidebarRows: boolean,
 ) {
   return [
     workspaceTreeRowStyles.row,
+    compactSidebarRows && workspaceTreeRowStyles.compact,
     (Boolean(hovered) || pressed || isSelected) && workspaceTreeRowStyles.active,
   ];
 }
@@ -90,10 +93,13 @@ export function DiffFolderRow({
     onToggle(dirPath);
   }, [dirPath, handleSelect, onToggle]);
 
+  const {
+    settings: { compactSidebarRows },
+  } = useAppSettings();
   const pressableStyle = useCallback(
     (state: PressableStateCallbackType & { hovered?: boolean }) =>
-      folderRowPressableStyle(state, isSelected),
-    [isSelected],
+      folderRowPressableStyle(state, isSelected, compactSidebarRows),
+    [compactSidebarRows, isSelected],
   );
 
   const handleLayout = useCallback(

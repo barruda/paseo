@@ -11513,3 +11513,13 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
 - **Core files touched:** `packages/app/src/command-center/` and the localized Command Center labels.
 - **Re-apply:** Read Tasks mode from the navigation store when choosing tabs. Fall back to the first visible tab. Gate workspace rows and archive search off in Tasks mode, and gate agent directory demand on the Agents tab. Rank agent titles and subtitles with the existing contribution matcher, then cap the section at 20.
 - **Verify:** Run `src/command-center/tabs.test.ts` from `packages/app`. Open Command Center in Tasks mode, switch to Agents, search for an active agent, and open it.
+
+## compact-sidebar: denser Files, Changes, and Docs rows
+
+- **Added:** 2026-12-02
+- **Commit:** `custom: add compact sidebar rows`
+- **Why:** Fit more entries into the right sidebar.
+- **What:** An opt-in switch in Bruno’s Customizations > Tabs halves the vertical space around row contents.
+- **Core files touched:** App settings storage, Bruno config import/export and Tabs settings, tree primitives, Files explorer, Changes rows, and Desk Docs.
+- **Re-apply:** Restore the `compactSidebarRows` boolean with a false default. Apply half the shared tree padding to Files and Changes rows, and reduce the fixed Docs row heights while preserving their content.
+- **Verify:** Toggle Compact sidebar rows and compare Files, Changes, and Docs. Reopen the desktop app and check that the preference persists.

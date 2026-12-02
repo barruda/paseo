@@ -52,6 +52,8 @@ export const workspaceTreeRowStyles = StyleSheet.create((theme: Theme) => ({
     paddingVertical: WORKSPACE_FILE_ROW_VERTICAL_PADDING,
     paddingRight: WORKSPACE_PANE_TRAILING_GLYPH_RAIL,
   },
+  // CUSTOM(compact-sidebar): keep the content size and halve the row padding.
+  compact: { paddingVertical: WORKSPACE_FILE_ROW_VERTICAL_PADDING / 2 },
   active: {
     backgroundColor: theme.colors.surfaceSidebarHover,
   },

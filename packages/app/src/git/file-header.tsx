@@ -1,3 +1,4 @@
+import { useAppSettings } from "@/hooks/use-settings";
 import { memo, type ReactElement, useCallback, useMemo, useState } from "react";
 import { Text, View, type GestureResponderEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -218,10 +219,14 @@ export const FileHeader = memo(function FileHeader({
       [file.path, onHeaderHeightChange],
     ),
   });
+  const {
+    settings: { compactSidebarRows },
+  } = useAppSettings();
   const pressableStyle = useMemo(
     () => [
       styles.header,
       !showsBodyState && workspaceTreeRowStyles.row,
+      !showsBodyState && compactSidebarRows && workspaceTreeRowStyles.compact,
       showsBodyState && styles.documentHeader,
       depth > 0
         ? inlineUnistylesStyle({
@@ -234,7 +239,7 @@ export const FileHeader = memo(function FileHeader({
         isSelected,
       }),
     ],
-    [depth, hover.isHovered, isSelected, showsBodyState],
+    [compactSidebarRows, depth, hover.isHovered, isSelected, showsBodyState],
   );
   const canvasPressableStyle = useMemo(
     () => [pressableStyle, canvasRendered && styles.canvasInteraction],

@@ -1,3 +1,4 @@
+import { useAppSettings } from "@/hooks/use-settings";
 import {
   useCallback,
   useEffect,
@@ -287,15 +288,19 @@ function TreeRowItem({
   const handleSelect = useCallback(() => {
     onSelectEntry(entry);
   }, [entry, onSelectEntry]);
+  const {
+    settings: { compactSidebarRows },
+  } = useAppSettings();
   const accessibilityState = useMemo(() => ({ selected: isSelected }), [isSelected]);
 
   const pressableStyle = useCallback(
     ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
       workspaceTreeRowStyles.row,
+      compactSidebarRows && workspaceTreeRowStyles.compact,
       { paddingLeft: treeRowPaddingLeft(depth) },
       (Boolean(hovered) || pressed || isSelected) && workspaceTreeRowStyles.active,
     ],
-    [depth, isSelected],
+    [compactSidebarRows, depth, isSelected],
   );
 
   const handleCopy = useCallback(() => {

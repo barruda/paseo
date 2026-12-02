@@ -268,6 +268,21 @@ describe("loadAppSettingsFromStorage", () => {
     expect(off.chatLinksEnabled).toBe(false);
   });
 
+  // CUSTOM(compact-sidebar)
+  it("defaults to regular sidebar rows and restores the compact preference", async () => {
+    const defaults = await loadAppSettingsFromStorage(makeDeps({}));
+    const compact = await loadAppSettingsFromStorage(
+      makeDeps({
+        storage: createInMemoryKeyValueStorage({
+          [APP_SETTINGS_KEY]: JSON.stringify({ compactSidebarRows: true }),
+        }),
+      }),
+    );
+
+    expect(defaults.compactSidebarRows).toBe(false);
+    expect(compact.compactSidebarRows).toBe(true);
+  });
+
   it("uses Enter to send by default", async () => {
     const deps = makeDeps();
 

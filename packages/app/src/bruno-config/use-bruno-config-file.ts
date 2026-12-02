@@ -57,6 +57,7 @@ const APP_KEYS = [
   "deskPreviewTabs",
   "recentTabsSkipPinned",
   "headerShortcuts",
+  "compactSidebarRows", // CUSTOM(compact-sidebar)
   "explorerLockTasks", // CUSTOM(explorer-lock)
   "explorerLockWorkspaces",
   "showCriticToggle",

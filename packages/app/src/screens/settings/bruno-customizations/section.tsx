@@ -223,6 +223,10 @@ function ExplorerLockSection() {
   const { settings, updateSettings } = useAppSettings();
   const { i18n } = useTranslation();
   const strings = explorerLockStrings(i18n.resolvedLanguage);
+  const setCompactSidebarRows = useCallback(
+    (compactSidebarRows: boolean) => void updateSettings({ compactSidebarRows }),
+    [updateSettings],
+  );
   const setTasks = useCallback(
     (explorerLockTasks: boolean) => void updateSettings({ explorerLockTasks }),
     [updateSettings],
@@ -248,6 +252,13 @@ function ExplorerLockSection() {
           value={settings.explorerLockWorkspaces}
           onValueChange={setWorkspaces}
           testID="explorer-lock-workspaces-toggle"
+        />
+        <ToggleRow
+          title="Compact sidebar rows"
+          hint="Halve the vertical spacing between items in Files, Changes, and Docs."
+          value={settings.compactSidebarRows}
+          onValueChange={setCompactSidebarRows}
+          testID="compact-sidebar-rows-toggle"
         />
       </View>
     </SettingsSection>

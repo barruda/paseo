@@ -122,6 +122,7 @@ export interface AppSettings {
   recentTabsSkipPinned: boolean;
   /** CUSTOM(header-shortcuts): the shortcut hints in the workspace header. Off by default. */
   headerShortcuts: boolean;
+  compactSidebarRows: boolean; // CUSTOM(compact-sidebar)
   /** CUSTOM(explorer-lock): the right sidebar keeps its open/closed state across Tasks mode views. On by default. */
   explorerLockTasks: boolean;
   /** CUSTOM(explorer-lock): the same in the workspace view. Off by default. */
@@ -194,6 +195,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   deskPreviewTabs: false, // CUSTOM(desk-preview-tabs)
   recentTabsSkipPinned: false, // CUSTOM(recent-tabs)
   headerShortcuts: false, // CUSTOM(header-shortcuts)
+  compactSidebarRows: false, // CUSTOM(compact-sidebar)
   explorerLockTasks: true, // CUSTOM(explorer-lock)
   explorerLockWorkspaces: false, // CUSTOM(explorer-lock)
   showCriticToggle: true, // CUSTOM(bruno-customizations)
@@ -318,6 +320,7 @@ const StoredAppSettingsSchema = z
     deskPreviewTabs: z.boolean().catch(false), // CUSTOM(desk-preview-tabs)
     recentTabsSkipPinned: z.boolean().catch(false), // CUSTOM(recent-tabs)
     headerShortcuts: z.boolean().catch(false), // CUSTOM(header-shortcuts)
+    compactSidebarRows: z.boolean().catch(false), // CUSTOM(compact-sidebar)
     explorerLockTasks: z.boolean().catch(true), // CUSTOM(explorer-lock)
     explorerLockWorkspaces: z.boolean().catch(false), // CUSTOM(explorer-lock)
     showCriticToggle: z.boolean().catch(true), // CUSTOM(bruno-customizations)
