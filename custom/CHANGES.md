@@ -11478,3 +11478,14 @@ tests/factory.test.ts tests/factory-pipelines.test.ts tests/factory-pipeline-edi
 tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: set `model` and
   `delegation` on a stage in the Pipelines tab, save, and start a task: the stage's agent runs on
   that model.
+
+## responsive-header-actions: hide right header controls on narrow windows
+
+- **Added:** 2026-12-02
+- **Commit:** `custom: hide header actions on narrow windows`
+- **Why:** The header actions can overlap Desk tabs when the window narrows.
+- **What:** Web and Electron hide the right header group below the existing `lg` breakpoint (992 px).
+- **Core files touched:** `packages/app/src/header-shortcuts/layout.tsx`.
+- **Re-apply:** Set responsive `display` on the shared row containing shortcut hints, the Tasks
+  switch, and its action children. Keep the native display behavior.
+- **Verify:** Run the targeted Desk header case in `packages/desktop/e2e/task-navigation.spec.ts`.

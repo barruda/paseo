@@ -6,6 +6,35 @@ import { openCommandCenter } from "../../app/e2e/support/helpers/command-center"
 import { getServerId } from "../../app/e2e/support/helpers/server-id";
 import { installDesktopRuntime } from "./support/runtime";
 
+test("Desk header actions hide on narrow windows and return when widened", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await installDesktopRuntime(page, {
+    serverId: getServerId(),
+    manageBuiltInDaemon: false,
+    platform: "linux",
+  });
+  const workspace = await seedMockAgentWorkspace({
+    repoPrefix: "responsive-header-",
+    title: "Responsive header",
+  });
+  try {
+    await openAgentRoute(page, workspace);
+    await page.getByTestId("task-navigation-switch").filter({ visible: true }).click();
+    await expect(page.getByTestId("desk-screen")).toBeVisible();
+    const actions = page
+      .getByTestId("header-shortcuts-right-row")
+      .filter({ has: page.getByTestId("task-navigation-switch") });
+    await expect(actions.filter({ visible: true })).toHaveCount(1);
+    await page.setViewportSize({ width: 701, height: 900 });
+    await expect(actions.filter({ visible: true })).toHaveCount(0);
+    await expect(page.getByTestId("desk-screen")).toBeVisible();
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await expect(actions.filter({ visible: true })).toHaveCount(1);
+  } finally {
+    await workspace.cleanup();
+  }
+});
+
 test("Desks preview and pin across projects, restore tab sets, filter, and preserve workspace fallback", async ({
   page,
 }, testInfo) => {

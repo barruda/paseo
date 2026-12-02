@@ -2,6 +2,7 @@ import { useCallback, type ReactNode } from "react";
 import { View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { create } from "zustand";
+import { isWeb } from "@/constants/platform";
 // CUSTOM(task-navigation): the mode toggle belongs immediately after the shortcut hints.
 import { TaskNavigationToggle } from "@/task-navigation/toggle";
 import { HeaderShortcutsStrip } from "./strip";
@@ -73,7 +74,7 @@ export function HeaderShortcutsRightRow({
 }) {
   const onButtonsLayout = useReportWidth(layoutKey, "buttons");
   return (
-    <View style={styles.right}>
+    <View style={[styles.right, isWeb && styles.responsive]} testID="header-shortcuts-right-row">
       <HeaderShortcutsStrip layoutKey={layoutKey} leftReservePx={leftReservePx} />
       <View style={style} onLayout={onButtonsLayout}>
         <TaskNavigationToggle />
@@ -84,5 +85,10 @@ export function HeaderShortcutsRightRow({
 }
 
 const styles = StyleSheet.create({
-  right: { flexDirection: "row", alignItems: "center" },
+  right: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  // CUSTOM(responsive-header-actions): leave room for the Desk tabs on narrow windows.
+  responsive: { display: { xs: "none", lg: "flex" } },
 });
