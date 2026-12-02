@@ -75,6 +75,7 @@ import {
   takeCommandCenterFocusRestoreElement,
 } from "@/utils/command-center-focus-restore";
 import { focusWithRetries } from "@/utils/web-focus";
+import { useTaskNavigationStore } from "@/task-navigation/store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
 import { getProjectSummaryForHostProject } from "@/utils/projects";
@@ -87,6 +88,7 @@ import {
 import { useCommandCenterContributions } from "./provider";
 import { createWorkspaceRanker } from "./workspace-search";
 import {
+  buildContributionSections,
   joinSubtitleParts,
   PINNED_SECTION_BAND,
   projectCommandCenterRows,
@@ -178,6 +180,45 @@ function titledAgents(
     const title = resolveAgentLabel(agent.title);
     return title ? [{ id: agent.id, title, provider: agent.provider }] : [];
   });
+}
+
+// CUSTOM(tasks-command-center): Reuse action rows and ranking for agent search.
+function useAgentSearch(enabled: boolean, query: string) {
+  const { t } = useTranslation();
+  const { agents, isInitialLoad } = useAggregatedAgents({ demand: enabled });
+  const contributions = useMemo(
+    () =>
+      enabled
+        ? agents.map((agent) => ({
+            id: `agent:${agent.serverId}:${agent.id}`,
+            group: "agents",
+            groupRank: 0,
+            rank: 0,
+            visibility: "always" as const,
+            keywords: [],
+            presentation: {
+              kind: "action" as const,
+              title: resolveAgentLabel(agent.title) ?? agent.id,
+              subtitle: joinSubtitleParts([agent.serverLabel, agent.cwd]),
+            },
+            run: () => createAgentResultAction(agent.serverId)(agent.id),
+          }))
+        : [],
+    [agents, enabled],
+  );
+  const sections = useMemo(() => {
+    const [section] = buildContributionSections(contributions, query);
+    return section
+      ? [
+          {
+            ...section,
+            title: t("shell.commandCenter.tabs.agents"),
+            results: section.results.slice(0, 20),
+          },
+        ]
+      : [];
+  }, [contributions, query, t]);
+  return { sections, loading: enabled && isInitialLoad };
 }
 
 interface WorkspaceRows {
@@ -421,7 +462,12 @@ function useCommandCenterState(
   const { query, activeId } = useSyncExternalStore(interaction.subscribe, interaction.getSnapshot);
   const activeWorkspace = useActiveWorkspaceSelection();
   const hasWorkspace = activeWorkspace !== null;
-  const tabs = useMemo(() => availableCommandCenterTabs({ hasWorkspace }), [hasWorkspace]);
+  const tasksMode = useTaskNavigationStore((state) => state.enabled);
+  const tabs = useMemo(
+    () => availableCommandCenterTabs({ hasWorkspace, tasksMode }),
+    [hasWorkspace, tasksMode],
+  );
+  const defaultTab = resolveCommandCenterTab("all", tabs);
   // CUSTOM(workspace-content-search): searching inside files needs an open workspace. The
   // interaction treats it like the Files tab: both are served by the daemon.
   const scope: CommandCenterScope = requestedScope === "content" && hasWorkspace ? "content" : null;
@@ -431,7 +477,8 @@ function useCommandCenterState(
   const archivedSearch = useArchivedWorkspaceSearch(query, {
     enabled: open && listsWorkspaces,
   });
-  const workspaceRows = useWorkspaceRows(open, archivedSearch.workspaces);
+  const workspaceRows = useWorkspaceRows(open && !tasksMode, archivedSearch.workspaces);
+  const agentSearch = useAgentSearch(open && tab === "agents", query);
   const [rankWorkspaces] = useState(createWorkspaceRanker);
   const currentWorkspaceId = activeWorkspace
     ? `workspace:${activeWorkspace.serverId}:${activeWorkspace.workspaceId}`
@@ -498,18 +545,27 @@ function useCommandCenterState(
       workspaceRows,
     ],
   );
-  const projection = useMemo(
-    () =>
-      projectCommandCenterRows(
-        scope === "content" ? contentSearch.sections : sections,
-        listMetrics,
-      ),
-    [contentSearch.sections, listMetrics, scope, sections],
-  );
-  const loading =
-    scope === "content"
-      ? contentSearch.loading
-      : fileSearchLoading || (listsWorkspaces && (archivedSearch.pending || workspaceRows.loading));
+  const projection = useMemo(() => {
+    if (scope === "content") return projectCommandCenterRows(contentSearch.sections, listMetrics);
+    if (tab === "agents") return projectCommandCenterRows(agentSearch.sections, listMetrics);
+    return projectCommandCenterRows(sections, listMetrics);
+  }, [agentSearch.sections, contentSearch.sections, listMetrics, scope, sections, tab]);
+  const loading = useMemo(() => {
+    if (scope === "content") return contentSearch.loading;
+    if (tab === "agents") return agentSearch.loading;
+    return (
+      fileSearchLoading || (listsWorkspaces && (archivedSearch.pending || workspaceRows.loading))
+    );
+  }, [
+    scope,
+    tab,
+    contentSearch.loading,
+    agentSearch.loading,
+    fileSearchLoading,
+    listsWorkspaces,
+    archivedSearch.pending,
+    workspaceRows.loading,
+  ]);
   useLayoutEffect(() => {
     interaction.update({ open, tab, query, projection, loading });
   }, [interaction, open, tab, query, projection, loading]);
@@ -553,8 +609,8 @@ function useCommandCenterState(
         clearScope();
         return true;
       }
-      if (pressed === "Backspace" && !query.trim() && tab !== "all") {
-        setTab("all");
+      if (pressed === "Backspace" && !query.trim() && tab !== defaultTab) {
+        setTab(defaultTab);
         return true;
       }
       if (pressed === "Enter") {
@@ -568,6 +624,7 @@ function useCommandCenterState(
     },
     [
       clearScope,
+      defaultTab,
       close,
       open,
       projection.selectableResults,
@@ -1014,6 +1071,7 @@ const TAB_PLACEHOLDER_KEYS = {
   workspaces: "shell.commandCenter.workspacePlaceholder",
   files: "shell.commandCenter.filePlaceholder",
   actions: "shell.commandCenter.actionPlaceholder",
+  agents: "shell.commandCenter.agentPlaceholder",
 } as const satisfies Record<CommandCenterTab, string>;
 
 /** The search field names what the tab searches; All names only the kinds on offer. */

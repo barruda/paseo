@@ -11499,3 +11499,13 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
 - **Core files touched:** `components/ui/control-geometry.ts` and the composer, input and agent-controls entry points under `packages/app/src`.
 - **Re-apply:** Resolve embedded toolbar geometry with the wide layout and pin its responsive toolbar tokens to their wide values. Keep the measured width driving Tools.
 - **Verify:** Run `src/components/ui/control-geometry.test.ts` from `packages/app` and resize the embedded chat through 600 px and down to Tools.
+
+## tasks-command-center
+
+- **Added:** 2026-12-02
+- **Commit:** `custom: add agent search to Tasks mode command center`
+- **Why:** Tasks mode needs direct access to agents from search.
+- **What:** Tasks mode offers Files when available, Actions, and Agents. The Agents tab requests the active directory when selected and shows up to 20 results.
+- **Core files touched:** `packages/app/src/command-center/` and the localized Command Center labels.
+- **Re-apply:** Read Tasks mode from the navigation store when choosing tabs. Fall back to the first visible tab. Gate workspace rows and archive search off in Tasks mode, and gate agent directory demand on the Agents tab. Rank agent titles and subtitles with the existing contribution matcher, then cap the section at 20.
+- **Verify:** Run `src/command-center/tabs.test.ts` from `packages/app`. Open Command Center in Tasks mode, switch to Agents, search for an active agent, and open it.

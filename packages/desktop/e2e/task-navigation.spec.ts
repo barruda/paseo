@@ -353,7 +353,14 @@ test("Desks preview and pin across projects, restore tab sets, filter, and prese
     );
     await expect(sidebar.getByTestId("task-navigation-sort")).toContainText("Title A–Z");
     const search = await openCommandCenter(page);
+    await expect(search.getByTestId("command-center-tabs").getByRole("button")).toHaveText([
+      "Files",
+      "Actions",
+      "Agents",
+    ]);
+    await search.getByTestId("command-center-tab-agents").click();
     await search.getByTestId("command-center-input").fill("Review terrain changes");
+    await expect(search.getByRole("button", { name: /Review terrain changes/ })).toBeVisible();
     await page.keyboard.press("Enter");
     await expect(search).not.toBeVisible();
     await expect(sidebar.getByTestId(`task-agent-${second.agentId}`)).toHaveAttribute(

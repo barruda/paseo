@@ -116,6 +116,7 @@ export const es: TranslationResources = {
       filePlaceholder: "Buscar archivos...",
       workspacePlaceholder: "Buscar espacios de trabajo...",
       actionPlaceholder: "Buscar acciones...",
+      agentPlaceholder: "Buscar agentes...",
       searchingFiles: "Buscando archivos...",
       noMatches: "No hay coincidencias",
       actions: "Comportamiento",
@@ -123,6 +124,7 @@ export const es: TranslationResources = {
       workspaces: "Espacios de trabajo",
       recentWorkspaces: "Espacios de trabajo recientes",
       tabs: {
+        agents: "Agentes",
         all: "Todo",
         workspaces: "Espacios de trabajo",
         files: "Archivos",

@@ -115,6 +115,7 @@ export const zhCN: TranslationResources = {
       filePlaceholder: "搜索文件...",
       workspacePlaceholder: "搜索工作区...",
       actionPlaceholder: "搜索操作...",
+      agentPlaceholder: "搜索代理...",
       searchingFiles: "正在搜索文件...",
       noMatches: "没有匹配项",
       actions: "操作",
@@ -122,6 +123,7 @@ export const zhCN: TranslationResources = {
       workspaces: "工作区",
       recentWorkspaces: "最近的工作区",
       tabs: {
+        agents: "代理",
         all: "全部",
         workspaces: "工作区",
         files: "文件",

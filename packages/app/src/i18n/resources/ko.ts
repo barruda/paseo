@@ -115,6 +115,7 @@ export const ko: TranslationResources = {
       filePlaceholder: "파일 검색...",
       workspacePlaceholder: "워크스페이스 검색...",
       actionPlaceholder: "작업 검색...",
+      agentPlaceholder: "에이전트 검색...",
       searchingFiles: "파일 검색 중...",
       noMatches: "일치 항목 없음",
       actions: "작업",
@@ -122,6 +123,7 @@ export const ko: TranslationResources = {
       workspaces: "워크스페이스",
       recentWorkspaces: "최근 워크스페이스",
       tabs: {
+        agents: "에이전트",
         all: "전체",
         workspaces: "워크스페이스",
         files: "파일",

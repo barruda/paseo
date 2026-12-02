@@ -35,6 +35,18 @@ describe("command center tabs", () => {
     expect(walk(NO_WORKSPACE, "previous")).toEqual(["all", "actions", "workspaces", "all"]);
   });
 
+  it("offers Agents last in Tasks mode and falls back to the first visible tab", () => {
+    const inWorkspace = availableCommandCenterTabs({ hasWorkspace: true, tasksMode: true });
+    const noWorkspace = availableCommandCenterTabs({ hasWorkspace: false, tasksMode: true });
+
+    expect(inWorkspace).toEqual(["files", "actions", "agents"]);
+    expect(noWorkspace).toEqual(["actions", "agents"]);
+    expect(resolveCommandCenterTab("all", inWorkspace)).toBe("files");
+    expect(resolveCommandCenterTab("workspaces", noWorkspace)).toBe("actions");
+    expect(resolveCommandCenterTab("agents", IN_WORKSPACE)).toBe("all");
+    expect(rotateCommandCenterTab("agents", "next", inWorkspace)).toBe("files");
+  });
+
   it("opens a requested tab only when it is on offer", () => {
     expect(resolveCommandCenterTab("files", IN_WORKSPACE)).toBe("files");
     expect(resolveCommandCenterTab("files", NO_WORKSPACE)).toBe("all");

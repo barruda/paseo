@@ -112,6 +112,8 @@ export function buildCommandCenterSections(
       return [workspacesSection(input)];
     case "files":
       return [filesSection(input)];
+    case "agents":
+      return []; // Built only while the agent directory is requested.
     case "actions":
       return buildContributionSections(input.contributions, input.query, {
         includeQueryOnly: true,

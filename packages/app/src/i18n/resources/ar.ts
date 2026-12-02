@@ -115,6 +115,7 @@ export const ar: TranslationResources = {
       filePlaceholder: "البحث في الملفات...",
       workspacePlaceholder: "البحث في مساحات العمل...",
       actionPlaceholder: "البحث في الإجراءات...",
+      agentPlaceholder: "البحث في الوكلاء...",
       searchingFiles: "جارٍ البحث في الملفات...",
       noMatches: "لا توجد مباريات",
       actions: "الإجراءات",
@@ -122,6 +123,7 @@ export const ar: TranslationResources = {
       workspaces: "مساحات العمل",
       recentWorkspaces: "مساحات العمل الأخيرة",
       tabs: {
+        agents: "الوكلاء",
         all: "الكل",
         workspaces: "مساحات العمل",
         files: "الملفات",

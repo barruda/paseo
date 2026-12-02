@@ -272,6 +272,7 @@ if $VERIFY; then
   npm run build:client
   npm run typecheck
   step "Running customization tests"
+  (cd packages/app && npx vitest run src/command-center/tabs.test.ts --bail=1)
   (cd packages/app && npx vitest run src/components/ui/control-geometry.test.ts --bail=1)
   npm run test:e2e:renderer --workspace=@getpaseo/desktop -- e2e/task-navigation.spec.ts --grep 'Desk header actions hide' --workers=1
   (cd packages/app && npx vitest run src/composer/input/state.test.ts --bail=1)

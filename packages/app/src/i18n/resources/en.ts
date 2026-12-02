@@ -114,6 +114,7 @@ export const en = {
       filePlaceholder: "Search files...",
       workspacePlaceholder: "Search workspaces...",
       actionPlaceholder: "Search actions...",
+      agentPlaceholder: "Search agents...",
       searchingFiles: "Searching files...",
       noMatches: "No matches",
       actions: "Actions",
@@ -121,6 +122,7 @@ export const en = {
       workspaces: "Workspaces",
       recentWorkspaces: "Recent workspaces",
       tabs: {
+        agents: "Agents",
         all: "All",
         workspaces: "Workspaces",
         files: "Files",

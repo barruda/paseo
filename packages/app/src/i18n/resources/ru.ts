@@ -116,6 +116,7 @@ export const ru: TranslationResources = {
       filePlaceholder: "Поиск файлов...",
       workspacePlaceholder: "Поиск рабочих пространств...",
       actionPlaceholder: "Поиск действий...",
+      agentPlaceholder: "Поиск агентов...",
       searchingFiles: "Поиск файлов...",
       noMatches: "Нет совпадений",
       actions: "Действия",
@@ -123,6 +124,7 @@ export const ru: TranslationResources = {
       workspaces: "Рабочие пространства",
       recentWorkspaces: "Недавние рабочие пространства",
       tabs: {
+        agents: "Агенты",
         all: "Все",
         workspaces: "Рабочие пространства",
         files: "Файлы",

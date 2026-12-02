@@ -116,6 +116,7 @@ export const ptBR: TranslationResources = {
       filePlaceholder: "Pesquisar arquivos...",
       workspacePlaceholder: "Pesquisar espaços de trabalho...",
       actionPlaceholder: "Pesquisar ações...",
+      agentPlaceholder: "Pesquisar agentes...",
       searchingFiles: "Pesquisando arquivos...",
       noMatches: "Nenhuma correspondência",
       actions: "Ações",
@@ -123,6 +124,7 @@ export const ptBR: TranslationResources = {
       workspaces: "Espaços de trabalho",
       recentWorkspaces: "Espaços de trabalho recentes",
       tabs: {
+        agents: "Agentes",
         all: "Tudo",
         workspaces: "Espaços de trabalho",
         files: "Arquivos",
