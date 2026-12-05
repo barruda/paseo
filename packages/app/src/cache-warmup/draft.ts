@@ -11,7 +11,8 @@ export function moveCacheWarmupDraftToAgent(input: {
 }): void {
   const store = useCacheWarmupStore.getState();
   const draftKey = cacheWarmupAgentKey(input.serverId, input.draftKey);
-  if (!store.disabledAgentKeys.includes(draftKey)) return;
-  store.setEnabled(draftKey, true);
-  store.setEnabled(cacheWarmupAgentKey(input.serverId, input.agentId), false);
+  const enabled = store.enabledAgentKeys.includes(draftKey);
+  if (!enabled && !store.disabledAgentKeys.includes(draftKey)) return;
+  store.clearChoice(draftKey);
+  store.setEnabled(cacheWarmupAgentKey(input.serverId, input.agentId), enabled);
 }

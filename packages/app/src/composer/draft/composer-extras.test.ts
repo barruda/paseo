@@ -29,7 +29,7 @@ function fakeClient() {
 
 beforeEach(() => {
   useCriticStore.setState({ drafts: {}, pendingNotice: {}, models: {} });
-  useCacheWarmupStore.setState({ disabledAgentKeys: [] });
+  useCacheWarmupStore.setState({ disabledAgentKeys: [], enabledAgentKeys: [] });
 });
 
 describe("draftComposerCreateExtras", () => {
@@ -116,6 +116,20 @@ describe("applyDraftComposerExtras", () => {
       prompt: "",
     });
     expect(useCacheWarmupStore.getState().disabledAgentKeys).toEqual([
+      cacheWarmupAgentKey(serverId, agentId),
+    ]);
+  });
+
+  it("moves an explicit warm-up opt-in from draft to agent", async () => {
+    useCacheWarmupStore.getState().setEnabled(cacheWarmupAgentKey(serverId, draftKey), true);
+    await applyDraftComposerExtras({
+      client: fakeClient(),
+      serverId,
+      draftKey,
+      agentId,
+      prompt: "",
+    });
+    expect(useCacheWarmupStore.getState().enabledAgentKeys).toEqual([
       cacheWarmupAgentKey(serverId, agentId),
     ]);
   });

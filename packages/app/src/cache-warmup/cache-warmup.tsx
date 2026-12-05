@@ -91,6 +91,7 @@ function warmIdleSessions(): void {
     candidates: collectCandidates(),
     openAgentIds: collectOpenAgentIds(),
     disabledAgentKeys: new Set(useCacheWarmupStore.getState().disabledAgentKeys),
+    enabledAgentKeys: new Set(useCacheWarmupStore.getState().enabledAgentKeys),
     now: Date.now(),
   });
   for (const agent of due) {

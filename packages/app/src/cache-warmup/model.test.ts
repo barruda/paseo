@@ -29,11 +29,13 @@ function pick(
   candidates: CacheWarmupCandidate[],
   open: string[] = ["a1"],
   disabled: string[] = [],
+  enabled: string[] = [],
 ): string[] {
   return pickAgentsToWarm({
     candidates,
     openAgentIds: new Set(open),
     disabledAgentKeys: new Set(disabled),
+    enabledAgentKeys: new Set(enabled),
     now: NOW,
   }).map((agent) => agent.agentId);
 }
@@ -58,6 +60,16 @@ describe("pickAgentsToWarm", () => {
     expect(pick([candidate()], [])).toEqual([]);
     expect(pick([candidate({ status: "running" })])).toEqual([]);
     expect(pick([candidate({ provider: "codex" })])).toEqual([]);
+  });
+
+  it.each(["codex", "opencode", "custom-provider"])("warms %s only after opt-in", (provider) => {
+    const recent = candidate({ provider, lastCacheUseAt: NOW - 4 * MINUTE });
+    const enabled = [cacheWarmupAgentKey("srv", "a1")];
+    expect(pick([recent])).toEqual([]);
+    expect(pick([recent], ["a1"], [], enabled)).toEqual(["a1"]);
+    expect(pick([{ ...recent, lastCacheUseAt: NOW - 5 * MINUTE }], ["a1"], [], enabled)).toEqual(
+      [],
+    );
   });
 
   it("skips sessions whose toggle is off", () => {

@@ -40,6 +40,9 @@ describe("chat pill preferences", () => {
   });
   it("controls fast, plan and other provider features separately", () => {
     expect(featureChatOptionKey("fast_mode")).toBe("feature:fast_mode");
+    expect(
+      chatOptionEnabled({ "feature:fast_mode": false }, featureChatOptionKey("service_tier")),
+    ).toBe(false);
     expect(featureChatOptionKey("plan_mode")).toBe("feature:plan_mode");
     expect(featureChatOptionKey("another_feature")).toBe("feature:other");
     expect(

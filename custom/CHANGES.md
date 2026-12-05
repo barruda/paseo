@@ -3904,6 +3904,23 @@ head -3 $S/out.txt` and expand the tool call: **Logs: out.txt** opens the full l
 - **Verify:** `chat-comments/model.test.ts` is in the update script. By hand: select part of a
   response, right-click, Comment, type and press Enter: the composer gets the quote and the comment.
 
+## composer preferences across providers
+
+- **Added:** 2026-12-05
+- **Commit:** `custom: apply fast and cache warm preferences across providers`
+- **Why:** Codex renamed its speed control, bypassing the Fast mode preference. The cache-warming
+  control disappeared when switching away from Claude.
+- **What:** Fast mode controls the visibility of the Codex speed picker. Keep cache warm follows
+  Chat Options on desktop and in Tools. Claude retains its existing defaults. Other providers
+  require session opt-in and use a best-effort four-to-five-minute idle window because harnesses
+  do not expose a shared cache lifetime. Drafts carry explicit choices into the new session.
+- **Core files touched:** `composer/chat-options.ts` and `cache-warmup/` under `packages/app/src/`.
+- **Re-apply:** Map Codex's `service_tier` to `feature:fast_mode`. Render the cache control for
+  every provider and persist opt-ins independently of Claude's default-on behavior. Use the
+  same opt-in in the scheduler and move explicit choices when creating an agent from a draft.
+- **Verify:** Run the existing cache warm-up, composer extras, and plugin buttons model tests.
+  Disable Fast mode and enable Keep cache warm in Chat Options, then check Codex and Claude.
+
 ## cache-warmup: big idle Claude sessions get a ping before their cache expires
 
 - **Added:** 2026-10-28 (based on upstream v0.13.0, `7f9b65d46`)

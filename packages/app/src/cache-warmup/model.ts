@@ -12,6 +12,10 @@ export const WARM_AFTER_MS = 57 * 60_000;
 /** Smaller sessions are cheap to rebuild and not worth a ping. */
 export const MIN_CONTEXT_TOKENS = 100_000;
 export const CACHE_WARMUP_PROVIDER = "claude";
+// Other harnesses may route to multiple models. Use a short best-effort window
+// after opt-in, without giving the session a provider-specific expiry estimate.
+const OTHER_WARM_AFTER_MS = 4 * 60_000;
+const OTHER_WARM_WINDOW_END_MS = 5 * 60_000;
 export { CACHE_WARMUP_MESSAGE };
 
 export interface CacheWarmupCandidate {
@@ -45,27 +49,33 @@ export function cacheLastUsedAt(input: {
 }
 
 /**
- * Agents to ping now: idle Claude sessions over the token floor, open in a tab, whose cache is
- * between 57 and 60 minutes old. Past the hour the cache is gone, so pinging would only pay to
- * rebuild it; that also keeps tabs left open for days from being pinged. Sessions whose composer
- * toggle is off (`disabledAgentKeys`, keyed by `cacheWarmupAgentKey`) are skipped.
+ * Ping idle sessions over the token floor in an open tab, shortly before their
+ * estimated cache expiry. Providers other than Claude require explicit opt-in.
  */
 export function pickAgentsToWarm(input: {
   candidates: readonly CacheWarmupCandidate[];
   openAgentIds: ReadonlySet<string>;
   disabledAgentKeys: ReadonlySet<string>;
+  enabledAgentKeys: ReadonlySet<string>;
   now: number;
 }): CacheWarmupCandidate[] {
   return input.candidates.filter((candidate) => {
-    if (candidate.provider !== CACHE_WARMUP_PROVIDER || candidate.status !== "idle") return false;
-    if (input.disabledAgentKeys.has(cacheWarmupAgentKey(candidate.serverId, candidate.agentId))) {
+    if (candidate.status !== "idle") return false;
+    const key = cacheWarmupAgentKey(candidate.serverId, candidate.agentId);
+    const usesClaudeTiming = candidate.provider === CACHE_WARMUP_PROVIDER;
+    if (
+      input.disabledAgentKeys.has(key) ||
+      (!usesClaudeTiming && !input.enabledAgentKeys.has(key))
+    ) {
       return false;
     }
     if ((candidate.contextTokens ?? 0) <= MIN_CONTEXT_TOKENS) return false;
     if (!input.openAgentIds.has(candidate.agentId)) return false;
     if (candidate.lastCacheUseAt === null) return false;
     const idleFor = input.now - candidate.lastCacheUseAt;
-    return idleFor >= WARM_AFTER_MS && idleFor < CACHE_TTL_MS;
+    return usesClaudeTiming
+      ? idleFor >= WARM_AFTER_MS && idleFor < CACHE_TTL_MS
+      : idleFor >= OTHER_WARM_AFTER_MS && idleFor < OTHER_WARM_WINDOW_END_MS;
   });
 }
 

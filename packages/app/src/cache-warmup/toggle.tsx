@@ -68,8 +68,15 @@ function CacheWarmupTooltipText({
  * CUSTOM(composer-tools-menu): the switch the chip and the phone Tools menu's row share. `key` is the
  * agent's (or the draft's) warm-up key.
  */
-export function useCacheWarmupSwitch(key: string): { enabled: boolean; toggle: () => void } {
-  const enabled = useCacheWarmupStore((state) => !state.disabledAgentKeys.includes(key));
+export function useCacheWarmupSwitch(
+  key: string,
+  provider: string,
+): { enabled: boolean; toggle: () => void } {
+  const enabled = useCacheWarmupStore((state) =>
+    provider === CACHE_WARMUP_PROVIDER
+      ? !state.disabledAgentKeys.includes(key)
+      : state.enabledAgentKeys.includes(key),
+  );
   const toggle = useCallback(() => {
     useCacheWarmupStore.getState().setEnabled(key, !enabled);
   }, [key, enabled]);
@@ -84,13 +91,16 @@ export function useCacheWarmupTool(input: {
   draftKey?: string;
 }): { enabled: boolean; toggle: () => void } | null {
   const target = input.agentId ?? input.draftKey;
-  const available = input.provider === CACHE_WARMUP_PROVIDER && Boolean(input.serverId) && target;
-  const state = useCacheWarmupSwitch(cacheWarmupAgentKey(input.serverId ?? "", target ?? ""));
+  const available = Boolean(input.serverId) && target;
+  const state = useCacheWarmupSwitch(
+    cacheWarmupAgentKey(input.serverId ?? "", target ?? ""),
+    input.provider,
+  );
   return available ? state : null;
 }
 
 /**
- * Renders for a Claude agent, and for a Claude draft that passes `draftKey` (CUSTOM
+ * Renders for an agent, and for a draft that passes `draftKey` (CUSTOM
  * draft-composer-ready: its choice moves to the session when it is created, see `./draft.ts`).
  */
 export function CacheWarmupToggle({
@@ -104,15 +114,26 @@ export function CacheWarmupToggle({
   agentId: string | undefined;
   draftKey?: string;
 }) {
-  if (provider !== CACHE_WARMUP_PROVIDER || !serverId) return null;
-  if (agentId) return <AgentCacheWarmupToggle serverId={serverId} agentId={agentId} />;
-  if (draftKey) return <DraftCacheWarmupToggle serverId={serverId} draftKey={draftKey} />;
+  if (!serverId) return null;
+  if (agentId)
+    return <AgentCacheWarmupToggle provider={provider} serverId={serverId} agentId={agentId} />;
+  if (draftKey)
+    return <DraftCacheWarmupToggle provider={provider} serverId={serverId} draftKey={draftKey} />;
   return null;
 }
 
-function DraftCacheWarmupToggle({ serverId, draftKey }: { serverId: string; draftKey: string }) {
+function DraftCacheWarmupToggle({
+  provider,
+  serverId,
+  draftKey,
+}: {
+  provider: string;
+  serverId: string;
+  draftKey: string;
+}) {
   const { enabled, toggle: handlePress } = useCacheWarmupSwitch(
     cacheWarmupAgentKey(serverId, draftKey),
+    provider,
   );
   return (
     <CacheWarmupTrigger enabled={enabled} onPress={handlePress}>
@@ -156,13 +177,29 @@ function CacheWarmupTrigger({
   );
 }
 
-function AgentCacheWarmupToggle({ serverId, agentId }: { serverId: string; agentId: string }) {
+function AgentCacheWarmupToggle({
+  provider,
+  serverId,
+  agentId,
+}: {
+  provider: string;
+  serverId: string;
+  agentId: string;
+}) {
   const { enabled, toggle: handlePress } = useCacheWarmupSwitch(
     cacheWarmupAgentKey(serverId, agentId),
+    provider,
   );
   return (
     <CacheWarmupTrigger enabled={enabled} onPress={handlePress}>
-      <CacheWarmupTooltipText serverId={serverId} agentId={agentId} enabled={enabled} />
+      {provider === CACHE_WARMUP_PROVIDER ? (
+        <CacheWarmupTooltipText serverId={serverId} agentId={agentId} enabled={enabled} />
+      ) : (
+        <Text style={styles.tooltipText}>
+          {enabled ? "Keep cache warm: on" : "Keep cache warm: off"}
+          {"\n"}Pings idle sessions above 100k tokens
+        </Text>
+      )}
     </CacheWarmupTrigger>
   );
 }

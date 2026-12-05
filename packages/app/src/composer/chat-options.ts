@@ -38,6 +38,7 @@ export const CHAT_OPTIONS = [
 ] as const;
 
 export function featureChatOptionKey(id: string): string {
+  if (id === "service_tier") return "feature:fast_mode";
   return id === "fast_mode" || id === "plan_mode" ? `feature:${id}` : "feature:other";
 }
 
