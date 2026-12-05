@@ -1,3 +1,4 @@
+import { chatOptionEnabled } from "@/composer/chat-options";
 import type {
   AgentMode,
   AgentOptionControl,
@@ -305,15 +306,17 @@ function buildFastModeGroup(source: AgentControlContributionSource): CommandCent
 
 export function buildAgentControlContributions(
   source: AgentControlContributionSource,
+  chatOptions: Record<string, boolean> = {},
 ): CommandCenterContribution[] {
   const groups = [buildModelGroup(source)];
   if (source.provider) {
-    groups.push(
-      buildThinkingGroup(source),
-      buildModeGroup(source),
-      buildPlanModeGroup(source),
-      buildFastModeGroup(source),
-    );
+    groups.push(buildThinkingGroup(source));
+    // CUSTOM(chat-options): match the composer while keeping Plan independent of permissions.
+    if (chatOptionEnabled(chatOptions, "mode")) groups.push(buildModeGroup(source));
+    if (chatOptionEnabled(chatOptions, "feature:plan_mode"))
+      groups.push(buildPlanModeGroup(source));
+    if (chatOptionEnabled(chatOptions, "feature:fast_mode"))
+      groups.push(buildFastModeGroup(source));
   }
   return buildContributions(groups);
 }

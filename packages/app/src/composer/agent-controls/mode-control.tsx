@@ -1,3 +1,6 @@
+import { isPlanningAgentMode } from "@/agent-controls/policy";
+import { chatOptionEnabled } from "@/composer/chat-options";
+import { useAppSettings } from "@/hooks/use-settings";
 import { useCallback, useMemo, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
@@ -103,9 +106,18 @@ export function AgentModeControl({
   const Icon = getAgentModeIcon(provider, selectedMode?.id ?? "", providerDefinitions);
   const selectedModeLabel = selectedMode ? formatAgentModeLabel(selectedMode) : "";
 
+  // CUSTOM(chat-options): planning may be a permission mode instead of a separate feature.
+  const showPlanMode = chatOptionEnabled(
+    useAppSettings().settings.chatOptions,
+    "feature:plan_mode",
+  );
+  const visibleModes = useMemo(
+    () => (showPlanMode ? modeOptions : modeOptions.filter((mode) => !isPlanningAgentMode(mode))),
+    [modeOptions, showPlanMode],
+  );
   const allOptions = useMemo<ComboboxOption[]>(
-    () => modeOptions.map((m) => ({ id: m.id, label: formatAgentModeLabel(m) })),
-    [modeOptions],
+    () => visibleModes.map((m) => ({ id: m.id, label: formatAgentModeLabel(m) })),
+    [visibleModes],
   );
   const options = useMemo<ComboboxOption[]>(() => {
     const q = normalizeSearchQuery(searchQuery);
@@ -139,18 +151,25 @@ export function AgentModeControl({
     (action: KeyboardActionDefinition): boolean => {
       if (action.id !== "message-input.mode-cycle") return false;
       if (disabled || !isActiveComposer) return false;
-      const nextModeId = resolveNextAgentModeId({ modeOptions, selectedMode: selectedModeId });
+      const nextModeId = resolveNextAgentModeId({
+        modeOptions: visibleModes,
+        selectedMode: selectedModeId,
+      });
       if (!nextModeId) return false;
       onSelectMode(nextModeId);
       return true;
     },
-    [disabled, isActiveComposer, modeOptions, onSelectMode, selectedModeId],
+    [disabled, isActiveComposer, visibleModes, onSelectMode, selectedModeId],
   );
 
   useKeyboardActionHandler({
     handlerId: keyboardHandlerIdRef.current,
     actions: ["message-input.mode-cycle"],
-    enabled: isActiveComposer && !disabled && modeOptions.length > 1,
+    enabled:
+      isActiveComposer &&
+      !disabled &&
+      (visibleModes.length > 1 ||
+        (visibleModes.length === 1 && visibleModes[0].id !== selectedModeId)),
     priority: 200,
     handle: handleKeyboardAction,
   });
@@ -186,7 +205,7 @@ export function AgentModeControl({
     [t],
   );
 
-  if (!selectedMode) return null;
+  if (!selectedMode || visibleModes.length === 0) return null;
 
   return (
     <>

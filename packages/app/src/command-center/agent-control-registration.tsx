@@ -1,3 +1,4 @@
+import { useAppSettings } from "@/hooks/use-settings";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { AgentMode, AgentProvider, AgentSelectOption } from "@getpaseo/protocol/agent-types";
@@ -83,45 +84,50 @@ export function useAgentControlCommandCenterActions(input: {
 }): void {
   const { t } = useTranslation();
   const { controls } = input;
+  const { chatOptions } = useAppSettings().settings;
   const { optionControls, models, modes, thinking } = controls;
   const getProviderIcon = useProviderIcons(controls.serverId);
   const actions = useMemo(
     () =>
-      buildAgentControlContributions({
-        serverId: controls.serverId,
-        ownerKey: controls.ownerKey,
-        provider: controls.provider ?? null,
-        labels: buildAgentControlContributionLabels(t),
-        icons: {
-          provider: (provider) => getCommandCenterIcon(getProviderIcon(provider)),
-          thinking: getCommandCenterIcon(ThinkingIcon),
-          planMode: getCommandCenterIcon(PlanModeIcon),
-          mode: (modeId) =>
-            getCommandCenterIcon(
-              getAgentModeIcon(controls.provider ?? "", modeId, controls.providerDefinitions),
-            ),
-          control: (control) => getCommandCenterIcon(getAgentFeatureIcon(control.icon)),
+      buildAgentControlContributions(
+        {
+          serverId: controls.serverId,
+          ownerKey: controls.ownerKey,
+          provider: controls.provider ?? null,
+          labels: buildAgentControlContributionLabels(t),
+          icons: {
+            provider: (provider) => getCommandCenterIcon(getProviderIcon(provider)),
+            thinking: getCommandCenterIcon(ThinkingIcon),
+            planMode: getCommandCenterIcon(PlanModeIcon),
+            mode: (modeId) =>
+              getCommandCenterIcon(
+                getAgentModeIcon(controls.provider ?? "", modeId, controls.providerDefinitions),
+              ),
+            control: (control) => getCommandCenterIcon(getAgentFeatureIcon(control.icon)),
+          },
+          models: {
+            providers: models.providers,
+            selectedProvider: models.selectedProvider ?? null,
+            selectedModelId: models.selectedModelId ?? null,
+            select: models.select,
+          },
+          thinking: {
+            options: thinking.options ?? [],
+            selectedId: thinking.selectedId ?? null,
+            select: thinking.select,
+          },
+          ...buildModeContributionSource(
+            modes?.options,
+            modes?.selectedId,
+            modes?.select,
+            resolveDefaultModeId(controls.provider, controls.providerDefinitions),
+          ),
+          optionControls: optionControls ?? NO_OPTION_CONTROLS,
         },
-        models: {
-          providers: models.providers,
-          selectedProvider: models.selectedProvider ?? null,
-          selectedModelId: models.selectedModelId ?? null,
-          select: models.select,
-        },
-        thinking: {
-          options: thinking.options ?? [],
-          selectedId: thinking.selectedId ?? null,
-          select: thinking.select,
-        },
-        ...buildModeContributionSource(
-          modes?.options,
-          modes?.selectedId,
-          modes?.select,
-          resolveDefaultModeId(controls.provider, controls.providerDefinitions),
-        ),
-        optionControls: optionControls ?? NO_OPTION_CONTROLS,
-      }),
+        chatOptions,
+      ),
     [
+      chatOptions,
       getProviderIcon,
       controls.ownerKey,
       controls.provider,

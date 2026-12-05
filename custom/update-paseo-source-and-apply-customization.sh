@@ -272,6 +272,7 @@ if $VERIFY; then
   npm run build:client
   npm run typecheck
   step "Running customization tests"
+  (cd packages/app && npx vitest run src/command-center/agent-control-contributions.test.ts src/composer/agent-controls/mode.test.ts --bail=1)
   (cd packages/app && npx vitest run src/hooks/use-settings/storage.test.ts --bail=1)
   (cd packages/app && npx vitest run src/command-center/tabs.test.ts --bail=1)
   (cd packages/app && npx vitest run src/components/ui/control-geometry.test.ts --bail=1)

@@ -319,6 +319,25 @@ describe("Command Center agent-control contributions", () => {
     expect(selections).toEqual(["default"]);
   });
 
+  it("applies visibility preferences to permission, planning, and speed commands", () => {
+    const source = makeSource({
+      modes: { options: CLAUDE_MODES, selectedId: "default", defaultModeId: "default" },
+      optionControls: {
+        controls: [toggleControl("fast_mode")],
+        options: {},
+        onSetOption: () => {},
+      },
+    });
+    const preferences = { mode: false, "feature:plan_mode": false, "feature:fast_mode": false };
+    const groups = buildAgentControlContributions(source, preferences).map(({ group }) => group);
+    expect(groups).not.toContain("modes");
+    expect(groups).not.toContain("plan-mode");
+    expect(groups).not.toContain("fast-mode");
+    expect(
+      buildAgentControlContributions(source, { mode: false }).map(({ group }) => group),
+    ).toContain("plan-mode");
+  });
+
   it("prefers the plan_mode feature and reads its canonical value", () => {
     const calls: [string, unknown][] = [];
     const contributions = buildAgentControlContributions(

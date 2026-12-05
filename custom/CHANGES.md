@@ -3921,6 +3921,21 @@ head -3 $S/out.txt` and expand the tool call: **Logs: out.txt** opens the full l
 - **Verify:** Run the existing cache warm-up, composer extras, and plugin buttons model tests.
   Disable Fast mode and enable Keep cache warm in Chat Options, then check Codex and Claude.
 
+## composer planning and permission visibility
+
+- **Added:** 2026-12-05
+- **Commit:** `custom: honor planning and permission visibility across composer actions`
+- **Why:** Planning can be a choice inside the permissions selector, and Command Center can
+  expose controls hidden by Chat Options.
+- **What:** Apply Plan mode to permission choices and cycling, and apply Agent permissions,
+  Plan mode, and Fast mode to Command Center contributions.
+- **Core files touched:** `composer/agent-controls/mode-control.tsx` and
+  `command-center/agent-control-{registration,contributions}.*` under `packages/app/src/`.
+- **Re-apply:** Filter planning choices with `isPlanningAgentMode` and gate the three command
+  groups independently so disabling permissions does not also hide standalone Plan commands.
+- **Verify:** Run `command-center/agent-control-contributions.test.ts` and
+  `composer/agent-controls/mode.test.ts`.
+
 ## cache-warmup: big idle Claude sessions get a ping before their cache expires
 
 - **Added:** 2026-10-28 (based on upstream v0.13.0, `7f9b65d46`)
