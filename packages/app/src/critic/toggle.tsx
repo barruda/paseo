@@ -1,21 +1,25 @@
-import { useCallback, useMemo, useState, type ComponentType } from "react";
+import { useCallback, useMemo, useRef, useState, type ComponentType } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { AlertTriangle, Check, MoreHorizontal, ScanEye } from "lucide-react-native";
 import { isCriticEnabledLabels, type CriticReviewStatus } from "@getpaseo/protocol/critic";
 import { AgentControlTrigger } from "@/composer/agent-controls/control";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useToast } from "@/contexts/toast-context";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { toErrorMessage } from "@/utils/error-messages";
 import { useSessionStore } from "@/stores/session-store";
 import type { AgentControlIconProps } from "@/agent-controls/icons";
 import type { Theme } from "@/styles/theme";
 import { describeCritic, latestCriticStatus } from "./model";
+import { loadCriticConfig, saveCriticConfig } from "./rpc";
 import { CriticSettingsSheet } from "./sheet";
 import { useCriticStore } from "./store";
 
 // CUSTOM(critic): the composer icon after the cache flame. Off it is an outline like the other
 // toolbar icons; on it is tinted and carries a badge for the last review (check when approved,
-// warning when the loop ended without approval, dots while the critic reads). A press opens the
-// critic settings.
+// warning when the loop ended without approval, dots while the critic reads). The icon toggles
+// the critic and the caret opens its settings.
 
 // A desaturated blue, so the tinted icon stays quiet next to the gray toolbar icons in both themes.
 const ON_ICON_COLOR = "#56677d";
@@ -78,10 +82,13 @@ const ICONS: Record<string, ComponentType<AgentControlIconProps>> = {
   busy: iconWithBadge("busy"),
 };
 
-function useLatestCriticStatus(serverId: string, agentId: string): CriticReviewStatus | null {
+function useLatestCriticStatus(
+  serverId: string,
+  agentId: string | undefined,
+): CriticReviewStatus | null {
   return useSessionStore((state) => {
     const session = state.sessions[serverId];
-    if (!session) return null;
+    if (!session || !agentId) return null;
     return (
       latestCriticStatus(session.agentStreamHead.get(agentId) ?? []) ??
       latestCriticStatus(session.agentStreamTail.get(agentId) ?? [])
@@ -119,67 +126,77 @@ export function CriticToggle({
   agentId: string | undefined;
   draftKey?: string;
 }) {
-  if (!serverId) return null;
-  if (agentId) return <AgentCriticToggle serverId={serverId} agentId={agentId} />;
-  if (draftKey) return <DraftCriticToggle serverId={serverId} draftKey={draftKey} />;
-  return null;
-}
-
-// CUSTOM(draft-composer-ready): before the session exists the sheet saves to the draft, and the
-// draft's create request applies it (`./draft.ts`).
-function DraftCriticToggle({ serverId, draftKey }: { serverId: string; draftKey: string }) {
-  const setup = useCriticStore((state) => state.drafts[draftKey]);
-  const enabled = useCriticEnabled(serverId, undefined, draftKey);
-  const [open, setOpen] = useState(false);
-  const handlePress = useCallback(() => setOpen(true), []);
-  const handleClose = useCallback(() => setOpen(false), []);
-  const model = setup ? `${setup.config.provider}/${setup.config.model}` : null;
-  const lines = [
-    ...describeCritic({ enabled, model, status: null }),
-    "Applies when the session starts",
-  ];
+  const targetId = agentId ?? draftKey;
+  if (!serverId || !targetId) return null;
   return (
-    <>
-      <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
-        <TooltipTrigger asChild triggerRefProp="ref">
-          <AgentControlTrigger
-            icon={(enabled ? ICONS.none : ICONS.off) ?? ScanEye}
-            iconColor={enabled ? ON_ICON_COLOR : undefined}
-            surface="toolbar"
-            label="Critic"
-            showToolbarLabel={false}
-            onPress={handlePress}
-            accessibilityLabel={enabled ? "Critic: on" : "Critic: off"}
-            testID="critic-toggle"
-          />
-        </TooltipTrigger>
-        <TooltipContent side="top" align="center" offset={8}>
-          <Text style={styles.tooltipText}>{lines.join("\n")}</Text>
-        </TooltipContent>
-      </Tooltip>
-      {open ? (
-        <CriticSettingsSheet
-          key={`${serverId}:${draftKey}`}
-          serverId={serverId}
-          agentId={draftKey}
-          isDraft
-          onClose={handleClose}
-        />
-      ) : null}
-    </>
+    <ToolbarCriticToggle
+      key={JSON.stringify([serverId, agentId, draftKey])}
+      serverId={serverId}
+      targetId={targetId}
+      isDraft={!agentId}
+    />
   );
 }
 
-function AgentCriticToggle({ serverId, agentId }: { serverId: string; agentId: string }) {
-  const enabled = useCriticEnabled(serverId, agentId, undefined);
-  const status = useLatestCriticStatus(serverId, agentId);
-  const model = useCriticStore((state) => state.models[agentId] ?? null);
+function ToolbarCriticToggle({
+  serverId,
+  targetId,
+  isDraft,
+}: {
+  serverId: string;
+  targetId: string;
+  isDraft: boolean;
+}) {
+  const enabled = useCriticEnabled(
+    serverId,
+    isDraft ? undefined : targetId,
+    isDraft ? targetId : undefined,
+  );
+  const status = useLatestCriticStatus(serverId, isDraft ? undefined : targetId);
+  const model = useCriticStore((state) => {
+    const draft = isDraft ? state.drafts[targetId] : undefined;
+    return draft
+      ? `${draft.config.provider}/${draft.config.model}`
+      : (state.models[targetId] ?? null);
+  });
+  const toast = useToast();
   const [open, setOpen] = useState(false);
-  const handlePress = useCallback(() => setOpen(true), []);
+  const saving = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const handleOpen = useCallback(() => {
+    if (!saving.current) setOpen(true);
+  }, []);
   const handleClose = useCallback(() => setOpen(false), []);
+  const handlePress = useCallback(async () => {
+    if (saving.current || open) return;
+    saving.current = true;
+    setBusy(true);
+    try {
+      const store = useCriticStore.getState();
+      const draft = isDraft ? store.drafts[targetId] : undefined;
+      const client = getHostRuntimeStore().getClient(serverId);
+      if (!client) throw new Error("Host is disconnected.");
+      const saved = draft?.config ?? (await loadCriticConfig(client, targetId));
+      const config = { ...saved, enabled: !enabled };
+      if (isDraft) {
+        store.setDraft(targetId, { config, saveAsDefault: draft?.saveAsDefault ?? false });
+      } else {
+        await saveCriticConfig({ client, agentId: targetId, config, saved, saveAsDefault: false });
+        store.toggleNotice(targetId, config.enabled);
+        store.setModel(targetId, `${config.provider}/${config.model}`);
+      }
+    } catch (error) {
+      toast.error(toErrorMessage(error));
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }, [enabled, isDraft, open, serverId, targetId, toast]);
   const badge = badgeFor(status);
   const icon = enabled ? ICONS[badge ?? "none"] : ICONS.off;
   const lines = describeCritic({ enabled, model, status });
+  if (isDraft) lines.push("Applies when the session starts");
+  lines.push(enabled ? "Click: turn off · Caret: settings" : "Click: turn on · Caret: settings");
   return (
     <>
       <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
@@ -191,6 +208,9 @@ function AgentCriticToggle({ serverId, agentId }: { serverId: string; agentId: s
             label="Critic"
             showToolbarLabel={false}
             onPress={handlePress}
+            disabled={busy || open}
+            showCaret
+            onChevronPress={handleOpen}
             accessibilityLabel={enabled ? "Critic: on" : "Critic: off"}
             testID="critic-toggle"
           />
@@ -201,9 +221,9 @@ function AgentCriticToggle({ serverId, agentId }: { serverId: string; agentId: s
       </Tooltip>
       {open ? (
         <CriticSettingsSheet
-          key={`${serverId}:${agentId}`}
           serverId={serverId}
-          agentId={agentId}
+          agentId={targetId}
+          isDraft={isDraft}
           onClose={handleClose}
         />
       ) : null}

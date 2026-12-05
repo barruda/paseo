@@ -4578,6 +4578,8 @@ waiting` tests in `agent-manager.test.ts`.
   for each user message, kept across its rounds) or **Persistent** (one critic for the whole chat),
   tools **Off** or **Read only**, include the workspace diff, max rounds (a number field, 1 to 50,
   default 10), save as default.
+  - The toolbar icon toggles the Critic for the current agent or draft. The caret opens settings.
+    The shortcut preserves the saved model and options, including a draft's pending default choice.
   - Turning it on or off puts a `<critic-notice>` in front of the user's next message (the chat
     strips it): the agent is told every answer goes through a reviewer and to end each turn with a
     full report.
