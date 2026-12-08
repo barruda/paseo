@@ -2803,10 +2803,16 @@ paseo-warp-new-tab event` listens for that window event. Paseo runs `executeJava
     process is not running with (a change still waiting for the turn to end), goes through
     `providers/claude/side-question-fork.ts`: a one-off `query()` that resumes a fork of the
     transcript (`forkSession`) with the session's system prompt, tools disabled, and one turn.
-    The fork disables filesystem settings, configured hooks and MCP startup. This can reduce
-    prompt-cache reuse. The daemon cancels it when the request source disconnects or the server
-    deadline expires, and deletes the fork's transcript afterwards. Older hosts retain text-only
-    questions with the live effort. The fork costs a process start
+    The fork disables local settings, local hooks and configured MCP startup. Administrative
+    policies can keep managed hooks active. The fork can reduce prompt-cache reuse.
+    The card runs in the background after publishing its pending state. Closing
+    the app leaves the question active until it completes or reaches the 170-second daemon deadline.
+    Disconnecting the plugin IPC cancels the question. For an SDK fork, the daemon closes the query,
+    terminates its process and deletes the fork transcript if the SDK reported its ID. With SDK
+    0.3.326 and Claude Code 2.1.326, an isolated signed-out resume passed `--no-session-persistence`
+    and made no transcript writes through the login error. A control run with persistence enabled
+    wrote a fork transcript. Pre-init writes on an authenticated resume remain unverified.
+    Older hosts retain text-only questions with the live effort. The fork costs a process start
     (seconds) and does not see a running turn's unsaved partial output. The daemon logs the route
     as `provider.claude.side_question` (`route`, `thinkingOptionId`, `images`). Images over 5 MB
     or of a type Claude does not read go in as a note.

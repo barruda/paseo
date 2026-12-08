@@ -1,6 +1,6 @@
 // CUSTOM(btw): which path a side question takes, and what reaches the SDK on each.
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -27,10 +27,10 @@ afterEach(async () => {
   await rm(configDir, { recursive: true, force: true });
 });
 
-async function writeForkTranscript(): Promise<string> {
+async function writeTranscript(sessionId: string = FORK_SESSION_ID): Promise<string> {
   const dir = await claudeProjectDir(process.cwd(), { configDir });
   await mkdir(dir, { recursive: true });
-  const file = path.join(dir, `${FORK_SESSION_ID}.jsonl`);
+  const file = path.join(dir, `${sessionId}.jsonl`);
   await writeFile(file, "{}\n");
   return file;
 }
@@ -86,6 +86,7 @@ class ForkQuery {
     readonly input: ClaudeQueryInput,
     private readonly fails: boolean,
     private readonly onStarted?: () => void,
+    private readonly beforeInit = false,
   ) {
     this.output = this.events(input);
   }
@@ -94,7 +95,9 @@ class ForkQuery {
     if (typeof input.prompt === "string") throw new Error("Expected streaming input");
     for await (const message of input.prompt) {
       this.message = message;
-      yield { type: "system", subtype: "init", session_id: FORK_SESSION_ID } as SDKMessage;
+      if (!this.beforeInit) {
+        yield { type: "system", subtype: "init", session_id: FORK_SESSION_ID } as SDKMessage;
+      }
       if (this.onStarted) {
         this.onStarted();
         await new Promise(() => {});
@@ -132,7 +135,13 @@ class ForkQuery {
 }
 
 async function createSession(
-  options: { forkFails?: boolean; onForkStarted?: () => void; thinkingOptionId?: string } = {},
+  options: {
+    forkFails?: boolean;
+    onForkStarted?: () => void;
+    beforeInit?: boolean;
+    thinkingOptionId?: string;
+    resumeSessionId?: string;
+  } = {},
 ) {
   const mains: MainQuery[] = [];
   const forks: ForkQuery[] = [];
@@ -141,7 +150,12 @@ async function createSession(
     resolveBinary: async () => "/test/claude",
     queryFactory: (input) => {
       if (input.options.maxTurns === 1) {
-        const fork = new ForkQuery(input, options.forkFails === true, options.onForkStarted);
+        const fork = new ForkQuery(
+          input,
+          options.forkFails === true,
+          options.onForkStarted,
+          options.beforeInit,
+        );
         forks.push(fork);
         return fork as unknown as Query;
       }
@@ -150,13 +164,16 @@ async function createSession(
       return main as unknown as Query;
     },
   });
-  const session = await client.createSession({
-    provider: "claude",
+  const config = {
+    provider: "claude" as const,
     cwd: process.cwd(),
     model: "claude-haiku-5-5",
     modeId: "auto",
     thinkingOptionId: options.thinkingOptionId ?? "low",
-  });
+  };
+  const session = options.resumeSessionId
+    ? await client.resumeSession({ provider: "claude", sessionId: options.resumeSessionId }, config)
+    : await client.createSession(config);
   return { session, mains, forks };
 }
 
@@ -260,7 +277,7 @@ test("after a live effort change, that effort uses the live side_question again"
 test("a fork deletes its transcript, also when it fails", async () => {
   const answered = await createSession();
   try {
-    const transcript = await writeForkTranscript();
+    const transcript = await writeTranscript();
     await answered.session.askSideQuestion!("what is in it?", { images: [png] });
     expect(existsSync(transcript)).toBe(false);
   } finally {
@@ -269,7 +286,7 @@ test("a fork deletes its transcript, also when it fails", async () => {
 
   const failing = await createSession({ forkFails: true });
   try {
-    const transcript = await writeForkTranscript();
+    const transcript = await writeTranscript();
     await expect(
       failing.session.askSideQuestion!("what is in it?", { images: [png] }),
     ).rejects.toThrow("API Error: 400 image too large");
@@ -359,7 +376,7 @@ test("cancelling a stalled fork closes it and deletes its transcript", async () 
   });
   try {
     await session.askSideQuestion!("warm up main");
-    const transcript = await writeForkTranscript();
+    const transcript = await writeTranscript();
     await expect(
       session.askSideQuestion!("image", {
         images: [png],
@@ -370,6 +387,32 @@ test("cancelling a stalled fork closes it and deletes its transcript", async () 
     expect(existsSync(transcript)).toBe(false);
     await expect(session.askSideQuestion!("still open?")).resolves.toBe("live answer: still open?");
     expect(mains).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test("cancelling before init signals and closes the fork while the main transcript stays intact", async () => {
+  const controller = new AbortController();
+  const transcript = await writeTranscript("main-session");
+  const { session, forks } = await createSession({
+    resumeSessionId: "main-session",
+    beforeInit: true,
+    onForkStarted: () => controller.abort(new Error("disconnected before init")),
+  });
+  try {
+    await expect(
+      session.askSideQuestion!("image", { images: [png], signal: controller.signal }),
+    ).rejects.toThrow("disconnected before init");
+    expect(forks).toHaveLength(1);
+    expect(forks[0]?.input.options).toMatchObject({
+      resume: "main-session",
+      forkSession: true,
+      persistSession: false,
+    });
+    expect(forks[0]?.input.options.abortController?.signal.reason).toBe(controller.signal.reason);
+    expect(forks[0]?.closed).toBe(true);
+    expect(await readFile(transcript, "utf8")).toBe("{}\n");
   } finally {
     await session.close();
   }
