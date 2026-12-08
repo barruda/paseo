@@ -11654,7 +11654,9 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   for up to four minutes. The prepared RPC parameters and key survive promise expiry, response
   loss, and editing and undoing an attempted submission while the draft stays open. Reconciliation
   looks up the current tab by draft ID, including after a Desk transfer, before clearing the input.
-  Closing the draft cancels its waits and releases the saved requests. Workspace plugin
+  Agent creation settles the waiting command in the same turn as tab conversion so the discard
+  observer does not mistake conversion for closure. Closing the draft cancels its waits and
+  releases the saved requests. Workspace plugin
   commands require explicit project confirmation while the picker shows a preview.
   Voice and agent commands also start in the confirmed workspace. Concurrent confirmations share the
   same workspace creation, and the first requested action owns the handoff to the destination.

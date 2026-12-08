@@ -4,7 +4,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { reconcileDraftTab, watchDraftDiscard } from "@/model-picker/draft-discard";
-import { waitForDraftCreation } from "@/model-picker/draft-project-handoff";
+import { waitForDraftCommand, waitForDraftCreation } from "@/model-picker/draft-project-handoff";
 import {
   activeDeskTab,
   deskTabs,
@@ -40,6 +40,7 @@ describe("useDraftAgentCreateFlow", () => {
         complete = resolve;
       });
       const delivered = vi.fn();
+      let resolveCreation!: (agentId: string) => void;
       const createRequest = vi.fn(async ({ checkActive }: { checkActive?: () => void }) => {
         const agentId = await rpc;
         checkActive?.();
@@ -58,22 +59,30 @@ describe("useDraftAgentCreateFlow", () => {
           onCreateSuccess: ({ result: agentId }) => {
             if (!reconcileDraftTab({ ...owner, draftId, agentId }))
               throw new Error("Draft was closed");
-            delivered(agentId);
+            if (action === "send") delivered(agentId);
+            else resolveCreation(agentId);
           },
         }),
       );
-      let submission!: Promise<void>;
-      await act(async () => {
-        submission = result.current.handleCreateFromInput({
-          text: action === "command" ? "" : "Build this",
+      const submit = () =>
+        result.current.handleCreateFromInput({
+          text: action === "send" ? "Build this" : "",
           attachments: [],
           cwd: "/repo",
         });
+      const startCommand = () =>
+        waitForDraftCommand(watch, ({ resolve, reject }) => {
+          resolveCreation = resolve;
+          void submit().catch(reject);
+        }).then(delivered);
+      let submission!: Promise<void>;
+      await act(async () => {
+        submission = action === "send" ? submit() : startCommand();
       });
       void submission.catch(() => {});
       expect(createRequest).toHaveBeenCalledOnce();
       expect(createRequest.mock.calls[0]?.[0]).toMatchObject({
-        text: action === "command" ? "" : "Build this",
+        text: action === "send" ? "Build this" : "",
       });
       store.moveTabToDesk(sourceTab.id, destination);
       unmount();
@@ -88,8 +97,10 @@ describe("useDraftAgentCreateFlow", () => {
         await expect(submission).rejects.toThrow("Draft was closed");
       }
       const focused = current();
-      complete("created");
-      if (action !== "closed") await submission;
+      await act(async () => {
+        complete("created");
+        if (action !== "closed") await submission;
+      });
       expect(delivered.mock.calls).toEqual(action === "closed" ? [] : [["created"]]);
       expect(useDesksStore.getState().activeDeskId).toBe("primary");
       expect(current()).toEqual(focused);

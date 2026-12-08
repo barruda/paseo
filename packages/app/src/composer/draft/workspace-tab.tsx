@@ -7,6 +7,7 @@ import {
   createDraftCreationCache,
   createDraftCreationIntents,
   waitForDraftCreation,
+  waitForDraftCommand,
   submitDraftInProject,
 } from "@/model-picker/draft-project-handoff";
 import type { MessagePayload } from "@/composer/types";
@@ -635,7 +636,8 @@ export function WorkspaceDraftComposer({
         clearDraftInput("sent");
         clearWorkspaceAttachments({ scopeKey: draftAttachmentScopeKey });
         useWorkspaceDraftSubmissionStore.getState().clearDraftSetup({ draftId });
-        // CUSTOM(draft-composer-ready): the command waiting on this agent runs now.
+        // CUSTOM(draft-composer-ready): settle the outer command promise in this turn,
+        // before the discard observer checks the converted tab.
         if (commandCreateRequest) {
           setCommandCreateRequest(null);
           commandCreateRequest.resolve(result.id);
@@ -685,16 +687,15 @@ export function WorkspaceDraftComposer({
     );
   }, [commandCreateRequest, composerState.workingDir, handleCreateFromInput]);
   const handleCreateAgentForCommand = useCallback(
-    () =>
-      new Promise<string>((resolve, reject) => {
-        setCommandCreateRequest((current) => {
-          if (current) {
-            reject(new Error(t("composer.errors.alreadyLoading")));
-            return current;
-          }
-          return { resolve, reject };
-        });
-      }),
+    (request: CommandCreateRequest) => {
+      setCommandCreateRequest((current) => {
+        if (current) {
+          request.reject(new Error(t("composer.errors.alreadyLoading")));
+          return current;
+        }
+        return request;
+      });
+    },
     [t],
   );
   const isReadyForPendingAutoSubmit = Boolean(
@@ -870,11 +871,9 @@ export function WorkspaceDraftComposer({
     );
   }, [draftId, serverId, client, pendingProject, watchDiscard, handleStartVoice, toast]);
   const createCommandInProject = useCallback(() => {
-    let unwatch: (() => void) | undefined;
-    const command = new Promise<string>((resolve, reject) => {
-      unwatch = watchDiscard(() => reject(new Error("Draft was closed")));
+    return waitForDraftCommand(watchDiscard, (request) => {
       if (!pendingProject) {
-        void handleCreateAgentForCommand().then(resolve, reject);
+        handleCreateAgentForCommand(request);
         return;
       }
       void routeDraftCreate({
@@ -883,11 +882,10 @@ export function WorkspaceDraftComposer({
         client,
         pending: pendingProject,
         watchDiscard,
-        handoff: { kind: "command", resolve, reject },
+        handoff: request,
         createHere: () => {},
-      }).catch(reject);
+      }).catch(request.reject);
     });
-    return command.finally(() => unwatch?.());
   }, [draftId, serverId, client, pendingProject, watchDiscard, handleCreateAgentForCommand]);
   // CUSTOM(model-picker-focus): ←/↑/↓/→ only drive this draft while its composer has the caret.
   const composerKeyboardTargetId = `draft-tab:${tabId}`;

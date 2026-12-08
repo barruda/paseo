@@ -10,6 +10,19 @@ const handoffTimeoutMs = 120_000;
 
 export type WatchDraftDiscard = (onDiscard: () => void) => () => void;
 
+// CUSTOM(draft-project-browse): keep a command waiting across a draft tab transfer.
+export function waitForDraftCommand(
+  watchDiscard: WatchDraftDiscard,
+  start: (request: Extract<DraftProjectHandoff, { kind: "command" }>) => void,
+): Promise<string> {
+  let unwatch: (() => void) | undefined;
+  const command = new Promise<string>((resolve, reject) => {
+    unwatch = watchDiscard(() => reject(new Error("Draft was closed")));
+    start({ kind: "command", resolve, reject });
+  });
+  return command.finally(() => unwatch?.());
+}
+
 interface CreationConnection {
   subscribeConnectionStatus(listener: (state: { status: string }) => void): () => void;
 }
