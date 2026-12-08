@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildProjectPickerItems,
   currentProjectLabel,
+  planDraftProjectStep,
   planProjectPick,
   type ModelPickerProjectSource,
 } from "./project";
@@ -47,5 +48,19 @@ describe("planProjectPick", () => {
   it("selects in place, or closes the picker when the pick leaves the composer", () => {
     expect(planProjectPick(source(), "a")).toBe("select");
     expect(planProjectPick(source({ leavesComposer: true }), "a")).toBe("select-and-close");
+  });
+});
+
+// CUSTOM(draft-project-browse): previews do not create workspaces and remain confirmable.
+describe("draft project browsing", () => {
+  it("plans moves, previews and creation by intent", () => {
+    expect(planDraftProjectStep({ hasWorkspace: true, intent: "browse" })).toBe("move");
+    expect(planDraftProjectStep({ hasWorkspace: true, intent: "confirm" })).toBe("move");
+    expect(planDraftProjectStep({ hasWorkspace: false, intent: "browse" })).toBe("pending");
+    expect(planDraftProjectStep({ hasWorkspace: false, intent: "confirm" })).toBe("create");
+    expect(planProjectPick(source({ pendingId: "b" }), "b")).toBe("select");
+    expect(planProjectPick(source({ pendingId: "b", leavesComposer: true }), "b")).toBe(
+      "select-and-close",
+    );
   });
 });

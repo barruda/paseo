@@ -16,6 +16,9 @@ export interface ModelPickerProjectSource {
   selectedId: string | null;
   options: readonly ModelPickerProjectOption[];
   select(id: string): void;
+  // CUSTOM(draft-project-browse): browsing can preview a project before creating a workspace.
+  pendingId?: string | null;
+  browse?(id: string): void;
   leavesComposer?: boolean;
 }
 
@@ -63,6 +66,15 @@ export function planProjectPick(
   source: ModelPickerProjectSource,
   id: string,
 ): "none" | "select" | "select-and-close" {
-  if (id === source.selectedId) return "none";
+  if (id === source.selectedId && id !== source.pendingId) return "none";
   return source.leavesComposer ? "select-and-close" : "select";
+}
+
+// CUSTOM(draft-project-browse): only confirmation creates a missing workspace.
+export function planDraftProjectStep(input: {
+  hasWorkspace: boolean;
+  intent: "browse" | "confirm";
+}): "move" | "pending" | "create" {
+  if (input.hasWorkspace) return "move";
+  return input.intent === "browse" ? "pending" : "create";
 }

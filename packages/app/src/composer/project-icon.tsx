@@ -57,8 +57,17 @@ export function ComposerProjectIcon({
   const serverIds = useMemo(() => [serverId], [serverId]);
   const projects = useHostProjects(serverIds);
   const identity = useMemo(
-    () => resolveComposerProjectIdentity({ serverId, projectId, projects }),
-    [serverId, projectId, projects],
+    () =>
+      resolveComposerProjectIdentity({
+        serverId,
+        projectId: projectSource?.pendingId
+          ? (projects
+              .find((project) => project.viewKey === projectSource.pendingId)
+              ?.hosts.find((host) => host.serverId === serverId)?.projectId ?? null)
+          : projectId,
+        projects,
+      }),
+    [serverId, projectId, projects, projectSource?.pendingId],
   );
   const targets = useMemo(() => (identity ? [identity.target] : []), [identity]);
   const icons = useProjectIcons({ projects: targets });
@@ -75,7 +84,7 @@ export function ComposerProjectIcon({
   );
 
   const branchHint =
-    branch && options.branch !== false ? (
+    branch && !projectSource?.pendingId && options.branch !== false ? (
       <Text numberOfLines={1} style={styles.branch} testID="composer-branch-hint">
         {branch}
       </Text>
@@ -155,6 +164,7 @@ function ComposerProjectMenu({ children, name, source, onClose }: ComposerProjec
             key={option.id}
             option={option}
             selected={option.id === source.selectedId}
+            pending={option.id === source.pendingId}
             onPick={source.select}
           />
         ))}
@@ -166,6 +176,7 @@ function ComposerProjectMenu({ children, name, source, onClose }: ComposerProjec
 interface ProjectMenuItemProps {
   option: ModelPickerProjectOption;
   selected: boolean;
+  pending: boolean;
   onPick: (id: string) => void;
 }
 
@@ -176,10 +187,11 @@ const ThemedFavoriteStar = withUnistyles(Star, (theme) => ({
   fill: theme.colors.palette.yellow[400],
 }));
 
-function ProjectMenuItem({ option, selected, onPick }: ProjectMenuItemProps) {
+function ProjectMenuItem({ option, selected, pending, onPick }: ProjectMenuItemProps) {
   const handleSelect = useCallback(() => {
-    if (!selected) onPick(option.id);
-  }, [option.id, onPick, selected]);
+    // CUSTOM(draft-project-browse): clicking the preview confirms it.
+    if (!selected || pending) onPick(option.id);
+  }, [option.id, onPick, selected, pending]);
   // CUSTOM(project-favorites): the star picks which projects ↑/↓ cycle through.
   const favoriteKey = option.favoriteKey ?? option.id;
   const favorite = useProjectFavoritesStore((state) => state.keys.includes(favoriteKey));

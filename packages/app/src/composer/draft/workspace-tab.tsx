@@ -1,3 +1,6 @@
+// CUSTOM(draft-project-browse): transfer a pending first message to the selected project.
+import { useDraftProjectSendStore } from "@/model-picker/draft-project-send-store";
+import type { MessagePayload } from "@/composer/types";
 import { isFocusedComposerCaretAtEnd } from "@/jev-router/cycle"; // CUSTOM(jev-router)
 import { isComposerKeyboardTarget } from "@/composer/focused-composer"; // CUSTOM(model-picker-focus)
 import { useModelFavoritesStore } from "@/model-picker/favorites-store";
@@ -747,6 +750,66 @@ export function WorkspaceDraftComposer({
     projectSetup,
     draftId, // CUSTOM(draft-project-move)
   );
+  // CUSTOM(draft-project-browse): consume only after the destination draft is ready.
+  const pendingProjectSend = useDraftProjectSendStore((state) => {
+    const pending = state.pending[draftId];
+    return pending?.serverId === serverId && pending.workspaceId === workspaceId ? pending : null;
+  });
+  useEffect(() => {
+    if (
+      !pendingProjectSend ||
+      !workspaceFields ||
+      !draftInput.isHydrated ||
+      !draftWorkingDirectory ||
+      !client ||
+      composerState.isModelLoading
+    )
+      return;
+    const submission = useDraftProjectSendStore.getState().consume(draftId, serverId, workspaceId);
+    if (!submission) return;
+    void handleCreateFromInput({
+      text: submission.text,
+      attachments: submission.attachments,
+      cwd: composerState.workingDir,
+    }).catch(() => {
+      replaceDraftText(submission.text);
+      setDraftAttachments(composerWorkspaceAttachment.userAttachmentsOnly(submission.attachments));
+    });
+  }, [
+    pendingProjectSend,
+    workspaceFields,
+    draftInput.isHydrated,
+    draftWorkingDirectory,
+    client,
+    composerState.isModelLoading,
+    composerState.workingDir,
+    draftId,
+    serverId,
+    workspaceId,
+    handleCreateFromInput,
+    replaceDraftText,
+    setDraftAttachments,
+  ]);
+  const submitDraft = useCallback(
+    async (payload: MessagePayload) => {
+      if (!modelPickerProject?.pendingId) return handleCreateFromInput(payload);
+      const workspace = await modelPickerProject.confirmPending();
+      if (!workspace) throw new Error("Could not open the project");
+      if (payload.text.trim() || payload.attachments.length) {
+        // CUSTOM(draft-project-browse): let the original composer finish clearing its draft first.
+        setTimeout(() => {
+          useDraftProjectSendStore.getState().request({
+            draftId,
+            serverId,
+            workspaceId: workspace.id,
+            text: payload.text,
+            attachments: payload.attachments,
+          });
+        }, 0);
+      }
+    },
+    [modelPickerProject, handleCreateFromInput, draftId, serverId],
+  );
   // CUSTOM(model-picker-focus): ←/↑/↓/→ only drive this draft while its composer has the caret.
   const composerKeyboardTargetId = `draft-tab:${tabId}`;
   // CUSTOM(task-shortcuts): only an untouched prompt yields arrow keys to draft selection.
@@ -777,7 +840,8 @@ export function WorkspaceDraftComposer({
           modelPickerProject.selectedId,
         );
         if (next === null) return false;
-        modelPickerProject.select(next);
+        // CUSTOM(draft-project-browse): arrow navigation previews missing workspaces.
+        (modelPickerProject.browse ?? modelPickerProject.select)(next);
         return true;
       }
       if (action.id === "task.draft.model") {
@@ -860,7 +924,8 @@ export function WorkspaceDraftComposer({
         workspaceId={workspaceId}
         isPaneFocused={isPaneFocused}
         keyboardTargetId={composerKeyboardTargetId}
-        onSubmitMessage={handleCreateFromInput}
+        onSubmitMessage={submitDraft}
+        allowEmptySubmit={Boolean(modelPickerProject?.pendingId)}
         isSubmitLoading={isSubmitting}
         blurOnSubmit={true}
         textSource={draftInput.textSource}

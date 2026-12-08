@@ -11593,3 +11593,29 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   plugin. After a `plugin reload power-workboard`, ask the Project Manager to create a ticket: its
   `criei` line shows the project icon and "Backlog" or "Ready"; the pill under the block reads
   "Pra você: …" or "Nada pra você agora" next to the `próximo` chip.
+
+## draft-project-browse: ↑/↓ in an empty agent tab no longer create workspaces
+
+- **Added:** 2026-12-08
+- **Commit:** `custom: create a draft's project workspace only on confirm`
+- **Why:** In Tasks mode, cycling the composer's project with ↑/↓ created a workspace in the root
+  of every project without one that the cycle passed (composer-project-order).
+- **What:** ↑/↓ move the draft to a project that already has a workspace, as before. A project
+  without one becomes the draft's pending project: the composer shows its icon and name (no branch
+  hint) and nothing is created. Clicking it in the project menu or the model picker, Enter on the
+  empty prompt, or sending the draft creates the workspace and moves the draft. A message sent
+  from a pending project is carried across the move (`draft-project-send-store.ts`) and sent as the
+  first message once the draft is ready in the new workspace; a failure puts it back in the draft.
+- **Core files touched:** `packages/app/src/model-picker/{project.ts,use-draft-tab-project-source.ts,draft-project-send-store.ts}`,
+  `packages/app/src/composer/draft/workspace-tab.tsx`, `packages/app/src/composer/project-icon.tsx`.
+- **Re-apply:** `ModelPickerProjectSource` gets optional `pendingId` and `browse`;
+  `planProjectPick` still selects the pending id. `useDraftTabProjectSource` keeps `pendingId` in
+  state, routes `browse`/`select` through one step planned by `planDraftProjectStep` (move, pending,
+  create), and returns `confirmPending()`. The draft's ↑/↓ handler calls `browse`; its
+  `onSubmitMessage` confirms a pending project first (with `allowEmptySubmit` while one is pending)
+  and queues the payload, which an effect in the destination draft consumes. The project menu item
+  confirms on click when it is the pending one, and the composer icon resolves the pending project.
+- **Verify:** `src/model-picker/project.test.ts` and `src/model-picker/draft-project-send-store.test.ts`
+  in `packages/app`. In Tasks mode, open an empty agent tab and press ↑/↓ past a project with no
+  workspace: its icon shows and no workspace appears in the sidebar. Press Enter (or send a
+  message): the workspace is created and the draft (and message) lands there.
