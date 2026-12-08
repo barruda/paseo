@@ -9,8 +9,11 @@ import {
   BTW_TIMELINE_VERSION,
   type BtwFollowUp,
   type BtwTimelineData,
+  BTW_IMAGE_TYPES,
   type followUpBtwRpc,
+  imageFileNames,
   remainingAnswerChars,
+  splitImages,
   threadHistory,
   TLDR_PROMPT,
   TLDR_QUESTION,
@@ -46,9 +49,20 @@ export async function askBtw(
 ): Promise<{ id: string }> {
   const id = `btw-${randomUUID()}`;
   const { agent, publish } = cardPublisher(paseo, input.agentId, id);
+  const images = input.images ?? [];
+  const fileNames = imageFileNames(images);
+  const { prompt, images: seen } = splitImages(
+    input.question,
+    images.map((image, index) => ({
+      data: image.data,
+      mimeType: image.mimeType,
+      fileName: fileNames[index]!,
+    })),
+  );
   const asked: BtwTimelineData = {
     id,
     question: input.question,
+    ...(fileNames.length > 0 ? { fileNames } : {}),
     status: "asking",
     answer: null,
     error: null,
@@ -58,7 +72,7 @@ export async function askBtw(
   await publish(asked);
   const startedAt = Date.now();
   void agent
-    .askSideQuestion(input.question)
+    .askSideQuestion(prompt, { images: seen, thinkingOptionId: input.thinkingOptionId })
     .catch(errorAnswer)
     .then((result) => publish(answeredData(asked, result, Date.now() - startedAt)))
     .catch((error: unknown) => console.error(`[btw] failed to append timeline row ${id}`, error));
@@ -67,18 +81,22 @@ export async function askBtw(
 
 const MAX_FILE_CHARS = 64 * 1024;
 
-/** Side questions take text only, so attached files go into the question. */
-export async function inlineFiles(
+/**
+ * Text files go into the question; images the model reads go as images. Binary files, and
+ * images it cannot read, go in as a note.
+ */
+export async function prepareQuestion(
   question: string,
   files: RpcInput<typeof followUpBtwRpc>["files"],
-): Promise<string> {
+): Promise<{ prompt: string; images: { data: string; mimeType: string }[] }> {
   const parts = [question];
+  const images: { fileName: string; mimeType: string; data: string }[] = [];
   for (const file of files) {
-    if (file.mimeType.startsWith("image/")) {
-      parts.push(`[Attached image ${file.fileName}: side questions cannot see images.]`);
+    const bytes = await readFile(file.path);
+    if (BTW_IMAGE_TYPES.includes(file.mimeType)) {
+      images.push({ ...file, data: bytes.toString("base64") });
       continue;
     }
-    const bytes = await readFile(file.path);
     if (bytes.includes(0)) {
       parts.push(`[Attached binary file ${file.fileName}: not included.]`);
       continue;
@@ -87,7 +105,7 @@ export async function inlineFiles(
     const body = text.length > MAX_FILE_CHARS ? `${text.slice(0, MAX_FILE_CHARS)}\n[… cut]` : text;
     parts.push(`<attached_file name="${file.fileName}">\n${body}\n</attached_file>`);
   }
-  return parts.join("\n\n");
+  return splitImages(parts.join("\n\n"), images);
 }
 
 export async function followUpBtw(
@@ -99,7 +117,9 @@ export async function followUpBtw(
   const isTldr = input.kind === "tldr";
   const question = isTldr ? TLDR_QUESTION : input.question.trim();
   if (!question) throw new Error("Type a follow-up question.");
-  const prompt = isTldr ? TLDR_PROMPT : await inlineFiles(question, input.files);
+  const { prompt, images } = isTldr
+    ? { prompt: TLDR_PROMPT, images: [] }
+    : await prepareQuestion(question, input.files);
   const history = threadHistory(card);
   const asked: BtwFollowUp = {
     kind: input.kind,
@@ -115,7 +135,7 @@ export async function followUpBtw(
   await publish({ ...card, followUps: [...(card.followUps ?? []), asked] });
   const startedAt = Date.now();
   void agent
-    .askSideQuestion(prompt, { history })
+    .askSideQuestion(prompt, { history, images, thinkingOptionId: input.thinkingOptionId })
     .catch(errorAnswer)
     .then((result) => {
       const latest = cards.get(input.cardId) ?? card;

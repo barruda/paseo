@@ -27,16 +27,27 @@ export const btwTimelineSchema = z.object({
   /** The row's own id: the card's renderer is not told it. */
   id: z.string().optional(),
   ...turnFields,
+  /** Images sent with the first question (the row keeps their names, not their bytes). */
+  fileNames: z.array(z.string()).optional(),
   followUps: z.array(btwFollowUpSchema).optional(),
 });
 
 export type BtwTimelineData = z.output<typeof btwTimelineSchema>;
 type BtwTurn = Pick<BtwTimelineData, keyof typeof turnFields>;
 
+const imageSchema = z.object({ data: z.string(), mimeType: z.string() });
+
 /** Adds the card right away and fills in the answer when it arrives. */
 export const askBtwRpc = defineRpc({
   name: "ask",
-  input: z.object({ agentId: z.string().min(1), question: z.string().min(1) }),
+  input: z.object({
+    agentId: z.string().min(1),
+    question: z.string().min(1),
+    /** Base64 images pasted or attached in the composer with `/btw`. */
+    images: z.array(imageSchema).optional(),
+    /** The composer's thinking option; the answer uses it. */
+    thinkingOptionId: z.string().optional(),
+  }),
   output: z.object({ id: z.string() }),
 });
 
@@ -51,9 +62,56 @@ export const followUpBtwRpc = defineRpc({
     kind: z.enum(["question", "tldr"]),
     question: z.string(),
     files: z.array(z.object({ fileName: z.string(), mimeType: z.string(), path: z.string() })),
+    /** The composer's thinking option; the answer uses it. */
+    thinkingOptionId: z.string().optional(),
   }),
   output: z.object({ ok: z.literal(true) }),
 });
+
+/** The image types the model reads. Other images go in as files (text inlined, binary noted). */
+export const BTW_IMAGE_TYPES: readonly string[] = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+];
+/** Claude's per-image limit. */
+export const MAX_BTW_IMAGE_BYTES = 5 * 1024 * 1024;
+
+export function base64Bytes(data: string): number {
+  const padding = data.length - data.replace(/=+$/, "").length;
+  return Math.floor((data.length * 3) / 4) - padding;
+}
+
+/**
+ * Images the model can see, and a note in the question for each one it cannot (a type it does
+ * not read, or over the size limit).
+ */
+export function splitImages(
+  question: string,
+  images: { fileName: string; mimeType: string; data: string }[],
+): { prompt: string; images: { data: string; mimeType: string }[] } {
+  const notes: string[] = [];
+  const accepted: { data: string; mimeType: string }[] = [];
+  for (const image of images) {
+    if (!BTW_IMAGE_TYPES.includes(image.mimeType)) {
+      notes.push(`[Attached image ${image.fileName}: ${image.mimeType} is not supported.]`);
+    } else if (base64Bytes(image.data) > MAX_BTW_IMAGE_BYTES) {
+      notes.push(`[Attached image ${image.fileName}: over 5 MB, not included.]`);
+    } else {
+      accepted.push({ data: image.data, mimeType: image.mimeType });
+    }
+  }
+  return { prompt: [question, ...notes].join("\n\n"), images: accepted };
+}
+
+/** Names for images that came without one (pasted in the composer). */
+export function imageFileNames(images: { mimeType: string }[]): string[] {
+  return images.map((image, index) => {
+    const extension = image.mimeType === "image/jpeg" ? "jpg" : image.mimeType.split("/")[1];
+    return `image-${index + 1}.${extension || "png"}`;
+  });
+}
 
 export const TLDR_QUESTION = "TLDR";
 export const TLDR_PROMPT =
@@ -107,8 +165,8 @@ export function isAsking(card: BtwTimelineData): boolean {
 export function formatThread(card: BtwTimelineData): string {
   const lines = ["A side conversation (/btw) about this session, after the chat history above:"];
   for (const [index, turn] of cardTurns(card).entries()) {
-    const followUp = index > 0 ? card.followUps?.[index - 1] : undefined;
-    const files = followUp?.fileNames.length ? ` (attached: ${followUp.fileNames.join(", ")})` : "";
+    const fileNames = index > 0 ? card.followUps?.[index - 1]?.fileNames : card.fileNames;
+    const files = fileNames?.length ? ` (attached: ${fileNames.join(", ")})` : "";
     lines.push(
       "",
       `Q: ${turn.question}${files}`,

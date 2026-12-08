@@ -4,7 +4,10 @@ import {
   type BtwFollowUp,
   type BtwTimelineData,
   formatThread,
+  imageFileNames,
   isAsking,
+  MAX_BTW_IMAGE_BYTES,
+  splitImages,
   threadHistory,
 } from "./btw";
 
@@ -88,5 +91,52 @@ describe("thread", () => {
     expect(text).toContain("Q: what changed?\nA: Two files.");
     expect(text).toContain("Q: and why? (attached: notes.txt)\nA: Because.");
     expect(text).toContain("Q: TLDR\nA: x");
+  });
+});
+
+describe("splitImages", () => {
+  const png = { fileName: "shot.png", mimeType: "image/png", data: "aGVsbG8=" };
+
+  it("passes readable images through and leaves the question alone", () => {
+    expect(splitImages("what is this?", [png])).toEqual({
+      prompt: "what is this?",
+      images: [{ data: "aGVsbG8=", mimeType: "image/png" }],
+    });
+  });
+
+  it("notes images the model cannot read instead of sending them", () => {
+    const big = {
+      ...png,
+      fileName: "big.png",
+      data: "A".repeat((MAX_BTW_IMAGE_BYTES / 3) * 4 + 4),
+    };
+    const bmp = { ...png, fileName: "old.bmp", mimeType: "image/bmp" };
+    expect(splitImages("what is this?", [big, bmp, png])).toEqual({
+      prompt:
+        "what is this?\n\n[Attached image big.png: over 5 MB, not included.]\n\n" +
+        "[Attached image old.bmp: image/bmp is not supported.]",
+      images: [{ data: "aGVsbG8=", mimeType: "image/png" }],
+    });
+  });
+});
+
+describe("imageFileNames", () => {
+  it("names pasted images by position and type", () => {
+    expect(imageFileNames([{ mimeType: "image/png" }, { mimeType: "image/jpeg" }])).toEqual([
+      "image-1.png",
+      "image-2.jpg",
+    ]);
+  });
+});
+
+describe("formatThread with images", () => {
+  it("lists the first question's images", () => {
+    const card: BtwTimelineData = {
+      ...asked,
+      status: "answered",
+      answer: "A red square.",
+      fileNames: ["image-1.png"],
+    };
+    expect(formatThread(card)).toContain("Q: what changed? (attached: image-1.png)");
   });
 });

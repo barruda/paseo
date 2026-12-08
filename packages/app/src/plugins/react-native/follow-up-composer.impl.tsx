@@ -8,6 +8,7 @@ import { FileText, Paperclip } from "lucide-react-native";
 import type { FollowUpComposerProps } from "@getpaseo/plugin/client/react-native";
 import type { ComposerAttachment } from "@/attachments/types";
 import { getFileTypeLabel } from "@/attachments/file-types";
+import { deleteAttachments, persistAttachmentFromFileUri } from "@/attachments/service";
 import { AttachmentLabel, AttachmentPill } from "@/components/attachment-pill";
 import { uploadFileAttachments } from "@/composer/actions";
 import {
@@ -15,7 +16,8 @@ import {
   type AttachmentMenuItem,
   type ComposerKeyPressEvent,
 } from "@/composer/input/input";
-import type { MessagePayload, TextReplacement } from "@/composer/types";
+import type { ImageAttachment, MessagePayload, TextReplacement } from "@/composer/types";
+import { normalizeNativePastedImages, type NativePastedFile } from "@/composer/native-pasted-image";
 import { useToast } from "@/contexts/toast-context";
 import { useFilePicker } from "@/hooks/use-file-picker";
 import { useAppSettings } from "@/hooks/use-settings";
@@ -27,6 +29,8 @@ import {
 } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { encodeImages } from "@/utils/encode-images";
+import { pastedImagesToFiles } from "../client-slash-commands/pasted-images";
 
 type FileAttachment = Extract<ComposerAttachment, { kind: "file" }>;
 
@@ -54,6 +58,7 @@ export function FollowUpComposer({
   const [text, setText] = useState("");
   const [files, setFiles] = useState<FileAttachment[]>([]);
   const [isUploading, setIsUploading] = useState(false);
+  const [pendingPastes, setPendingPastes] = useState(0); // CUSTOM(btw)
   const replacementCount = useRef(0);
   const [textReplacement, setTextReplacement] = useState<TextReplacement>({
     kind: "initial",
@@ -75,6 +80,60 @@ export function FollowUpComposer({
       setIsUploading(false);
     }
   }, [client, pickFiles, t, toast]);
+
+  // CUSTOM(btw): web and native paste both use the normal file upload path.
+  const uploadPastedImages = useCallback(
+    (load: () => Promise<ImageAttachment[]>) => {
+      if (!client) {
+        toast.error(t("composer.errors.daemonClientDisconnected"));
+        return;
+      }
+      setPendingPastes((count) => count + 1);
+      void (async () => {
+        const images = await load();
+        try {
+          const encoded = await encodeImages(images);
+          const uploaded = await uploadFileAttachments({
+            client,
+            files: pastedImagesToFiles(images, encoded ?? []),
+          });
+          setFiles((current) => [...current, ...uploaded]);
+        } finally {
+          await deleteAttachments(images);
+        }
+      })()
+        .catch((error) => {
+          toast.error(error instanceof Error ? error.message : t("composer.errors.uploadFailed"));
+        })
+        .finally(() => setPendingPastes((count) => count - 1));
+    },
+    [client, t, toast],
+  );
+
+  const handleAddImages = useCallback(
+    (images: ImageAttachment[]) => {
+      uploadPastedImages(async () => images);
+    },
+    [uploadPastedImages],
+  );
+
+  const handleNativePasteImages = useCallback(
+    (pastedFiles: readonly NativePastedFile[]) => {
+      uploadPastedImages(async () =>
+        Promise.all(
+          normalizeNativePastedImages(pastedFiles).map((image) => {
+            if (image.source.kind !== "file_uri") throw new Error("Invalid pasted image source.");
+            return persistAttachmentFromFileUri({
+              uri: image.source.uri,
+              mimeType: image.mimeType,
+              fileName: image.fileName,
+            });
+          }),
+        ),
+      );
+    },
+    [uploadPastedImages],
+  );
 
   const attachmentMenuItems = useMemo<AttachmentMenuItem[]>(
     () => [
@@ -151,7 +210,9 @@ export function FollowUpComposer({
       autoFocus
       autoFocusKey={`follow-up:${serverId}:${agentId}`}
       disabled={disabled}
-      isSubmitLoading={isUploading}
+      isSubmitLoading={isUploading || pendingPastes > 0}
+      onAddImages={handleAddImages}
+      onPasteImages={handleNativePasteImages}
       defaultSendBehavior="interrupt"
       onKeyPress={handleKeyPress}
       attachmentSlot={attachmentSlot}

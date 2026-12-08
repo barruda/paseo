@@ -360,6 +360,10 @@ if $VERIFY; then
   (cd packages/app && npx vitest run src/projects/remove-project-section.test.tsx --bail=1)
   (cd packages/server && npx vitest run src/server/paseo-worktree-service.test.ts -t "keeps a branch name the caller typed|worktrees folder beside the project" src/utils/project-worktrees-root.test.ts --bail=1)
   (cd packages/server && npx vitest run src/server/plugins/custom-shell-command-plugin.e2e.test.ts src/server/plugins/custom-workspace-tasks-plugin.e2e.test.ts src/server/plugins/custom-warp-plugin.e2e.test.ts src/server/plugins/custom-btw-plugin.e2e.test.ts src/server/plugins/custom-critic-plugin.e2e.test.ts src/server/plugins/custom-jev-router-plugin.e2e.test.ts src/server/plugins/custom-delegation-plugin.e2e.test.ts src/server/plugins/custom-pi-models-plugin.e2e.test.ts --bail=1)
+  # btw: images reach the side question (fork route), the composer's effort picks the route,
+  # and /btw takes the composer's pasted images.
+  (cd packages/server && npx vitest run src/server/agent/providers/claude/agent.side-question.test.ts --bail=1)
+  (cd packages/app && npx vitest run src/plugins/client-slash-commands/model.test.ts src/plugins/client-slash-commands/pasted-images.test.ts --bail=1)
   # Worktree setup hardlinks the main checkout's node_modules when the lockfiles match.
   bash custom/scripts/worktree-deps.test.sh
   # Restart resume: snapshot running agents and continue them after the daemon is back.

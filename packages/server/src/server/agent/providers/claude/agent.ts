@@ -144,6 +144,7 @@ import {
   type AgentRunResult,
   type AgentSession,
   type AgentSessionConfig,
+  type AgentSideQuestionOptions,
   type AgentSlashCommand,
   type SteerActiveTurnOptions,
   type SteerResult,
@@ -164,6 +165,12 @@ import {
   type ToolCallDetail,
 } from "../../agent-sdk-types.js";
 import { importSessionFromPersistence } from "../../provider-session-import.js";
+// CUSTOM(btw)
+import {
+  buildSideQuestionForkMessage,
+  runSideQuestionFork,
+  sideQuestionForkOptions,
+} from "./side-question-fork.js";
 import { runProviderRefreshActivity } from "../../provider-refresh-deadline.js";
 import {
   checkProviderLaunchAvailable,
@@ -337,6 +344,11 @@ function toObjectRecord(value: unknown): Record<string, unknown> | undefined {
 
 function isUnknownArray(value: unknown): value is readonly unknown[] {
   return Array.isArray(value);
+}
+
+// CUSTOM(btw): "default" and no option are the same thinking setting.
+function normalizeSideQuestionThinking(thinkingOptionId: string | undefined): string | undefined {
+  return thinkingOptionId && thinkingOptionId !== "default" ? thinkingOptionId : undefined;
 }
 
 function isImageMimeType(
@@ -2575,6 +2587,9 @@ class ClaudeAgentSession implements AgentSession {
   private compactionMarkerOpen = false;
   private queryPumpPromise: Promise<void> | null = null;
   private queryRestartNeeded = false;
+  // CUSTOM(btw): the thinking option the running Claude process answers with, launched or applied
+  // live. A side question asked with another one cannot use the process's own side_question.
+  private liveQueryThinkingOptionId: string | undefined;
   /** True from the moment a query's launch options are copied until the query exists. */
   private queryStarting = false;
   private pendingInterruptAbort = false;
@@ -3228,6 +3243,7 @@ class ClaudeAgentSession implements AgentSession {
         effortLevel: effort,
         ...(ultracode === undefined ? {} : { ultracode }),
       });
+      this.liveQueryThinkingOptionId = effort; // CUSTOM(btw)
       return true;
     } catch (error) {
       this.logger.warn({ err: error, effort }, "Claude did not take a live effort change");
@@ -3542,10 +3558,12 @@ class ClaudeAgentSession implements AgentSession {
 
   // CUSTOM(btw): Claude Code's /btw. The CLI answers from a fork of the live context, with no
   // tools and outside the transcript, so it reuses the session's prompt cache and works mid-turn.
-  // The SDK ships `askSideQuestion` on Query without declaring it.
+  // The SDK ships `askSideQuestion` on Query without declaring it. That request carries text
+  // only and answers with the process's own effort, so images or another thinking option go
+  // through a one-off fork of the transcript instead (side-question-fork.ts).
   async askSideQuestion(
     question: string,
-    options?: { signal?: AbortSignal; history?: { question: string; answer: string }[] },
+    options?: AgentSideQuestionOptions,
   ): Promise<string | null> {
     const q: Query & {
       askSideQuestion?: (
@@ -3553,6 +3571,27 @@ class ClaudeAgentSession implements AgentSession {
         options?: { signal?: AbortSignal; history?: { question: string; response: string }[] },
       ) => Promise<{ response: string } | null>;
     } = await this.ensureQuery();
+    const { route, images, thinkingOptionId } = this.resolveSideQuestionRoute(options);
+    this.logger.info(
+      {
+        agentId: this.agentId,
+        route,
+        thinkingOptionId: thinkingOptionId ?? null,
+        liveThinkingOptionId: this.liveQueryThinkingOptionId ?? null,
+        images: images.length,
+        historyTurns: options?.history?.length ?? 0,
+      },
+      "provider.claude.side_question",
+    );
+    if (route === "fork") {
+      return this.askSideQuestionInFork({
+        question,
+        history: options?.history,
+        images,
+        thinkingOptionId,
+        signal: options?.signal,
+      });
+    }
     if (typeof q.askSideQuestion !== "function") {
       throw new Error("This Claude Agent SDK does not support side questions.");
     }
@@ -3565,6 +3604,84 @@ class ClaudeAgentSession implements AgentSession {
       })),
     });
     return result?.response ?? null;
+  }
+
+  // CUSTOM(btw): the process's own side_question takes text only and answers with the effort the
+  // process runs with; anything else goes through the fork.
+  private resolveSideQuestionRoute(options: AgentSideQuestionOptions | undefined): {
+    route: "side_question" | "fork";
+    images: { data: string; mimeType: "image/jpeg" | "image/png" | "image/gif" | "image/webp" }[];
+    thinkingOptionId: string | undefined;
+  } {
+    const images = (options?.images ?? []).flatMap((image) =>
+      isImageMimeType(image.mimeType) ? [{ data: image.data, mimeType: image.mimeType }] : [],
+    );
+    const thinkingOptionId = options?.thinkingOptionId ?? this.config.thinkingOptionId;
+    const sameEffort =
+      normalizeSideQuestionThinking(thinkingOptionId) ===
+      normalizeSideQuestionThinking(this.liveQueryThinkingOptionId);
+    const route = images.length === 0 && sameEffort ? "side_question" : "fork";
+    return { route, images, thinkingOptionId };
+  }
+
+  // CUSTOM(btw): a one-off query on a fork of the transcript as it is now, with the session's
+  // launch options (same prompt-cache prefix), every tool denied and one turn. The fork's own
+  // transcript is deleted afterwards so it never shows up as a session.
+  private async askSideQuestionInFork(input: {
+    question: string;
+    history?: { question: string; answer: string }[];
+    images: { data: string; mimeType: "image/jpeg" | "image/png" | "image/gif" | "image/webp" }[];
+    thinkingOptionId: string | undefined;
+    signal?: AbortSignal;
+  }): Promise<string> {
+    const sessionId = this.claudeSessionId;
+    const transcript = sessionId ? await this.resolveHistoryPath(sessionId) : null;
+    const resumeSessionId = sessionId && transcript && fs.existsSync(transcript) ? sessionId : null;
+    const { thinking, effort } = this.resolveThinkingConfig(input.thinkingOptionId);
+    const abortController = new AbortController();
+    const abort = () => abortController.abort();
+    input.signal?.addEventListener("abort", abort, { once: true });
+    const options = sideQuestionForkOptions({
+      base: await this.buildOptions(this.currentMode),
+      resumeSessionId,
+      thinking,
+      effort,
+      abortController,
+      stderr: (data) => this.logger.debug({ stderr: data.trim() }, "Claude side question stderr"),
+    });
+    let forkSessionId: string | null = null;
+    try {
+      return await runSideQuestionFork({
+        message: buildSideQuestionForkMessage({ ...input, sessionId: resumeSessionId ?? "" }),
+        onSessionId: (id) => {
+          forkSessionId = id;
+        },
+        launch: (prompt) =>
+          claudeQuery(
+            { prompt, options },
+            {
+              runtimeSettings: this.runtimeSettings,
+              launchEnv: this.launchEnv,
+              queryFactory: this.queryFactory,
+            },
+          ),
+      });
+    } finally {
+      input.signal?.removeEventListener("abort", abort);
+      if (forkSessionId && forkSessionId !== sessionId) {
+        await this.deleteSideQuestionTranscript(forkSessionId);
+      }
+    }
+  }
+
+  private async deleteSideQuestionTranscript(forkSessionId: string): Promise<void> {
+    const historyPath = await this.resolveHistoryPath(forkSessionId);
+    if (!historyPath) return;
+    try {
+      await promises.rm(historyPath, { force: true });
+    } catch (error) {
+      this.logger.warn({ err: error, historyPath }, "Failed to delete side question transcript");
+    }
   }
 
   async listCommands(): Promise<AgentSlashCommand[]> {
@@ -4025,6 +4142,7 @@ class ClaudeAgentSession implements AgentSession {
       throw error;
     }
     this.logger.debug({ options: summarizeClaudeOptionsForLog(options) }, "claude query");
+    this.liveQueryThinkingOptionId = this.config.thinkingOptionId; // CUSTOM(btw)
     this.input = input;
     this.runtimeSafety.reset();
     this.dispatchEvents([{ type: "background_work", provider: "claude", items: null }]);
@@ -4107,13 +4225,14 @@ class ClaudeAgentSession implements AgentSession {
     }
   }
 
-  private resolveThinkingConfig(): {
+  // CUSTOM(btw): takes the option to resolve, so a side question can ask with the composer's.
+  private resolveThinkingConfig(requestedThinkingOptionId = this.config.thinkingOptionId): {
     thinking: ClaudeOptions["thinking"];
     effort: ClaudeOptions["effort"];
   } {
     const thinkingOptionId =
-      this.config.thinkingOptionId && this.config.thinkingOptionId !== "default"
-        ? this.config.thinkingOptionId
+      requestedThinkingOptionId && requestedThinkingOptionId !== "default"
+        ? requestedThinkingOptionId
         : undefined;
     assertClaudeThinkingOptionSupported(this.config.model, thinkingOptionId);
     if (thinkingOptionId === CLAUDE_DISABLED_THINKING_OPTION_ID) {

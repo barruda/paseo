@@ -2794,32 +2794,61 @@ paseo-warp-new-tab event` listens for that window event. Paseo runs `executeJava
     and tools as the main session, so the request reuses its prompt cache. The SDK ships the method
     without declaring it in `sdk.d.ts`; the provider types it locally.
   - An idle agent with no running CLI gets one started (resume), as `listCommands` does.
+  - **Images and effort** (2026-12-08): `/btw` takes images pasted or attached in the composer
+    (the plugin command opts in with `acceptsImages`), and every question carries the agent's
+    thinking option, which the composer's effort selector sets right away. The CLI's
+    `side_question` takes text only and answers with the effort the process runs with (it passes
+    no `pinnedEffort` to its fork), so a question with images, or with a thinking option the
+    process is not running with (a change still waiting for the turn to end), goes through
+    `providers/claude/side-question-fork.ts`: a one-off `query()` that resumes a fork of the
+    transcript (`forkSession`) with the session's launch options, so the prompt-cache prefix
+    matches; one turn, every tool denied (a `PreToolUse` hook plus `canUseTool`), none of the
+    session's hooks, and the fork's transcript deleted afterwards. It costs a process start
+    (seconds) and does not see a running turn's unsaved partial output. The daemon logs the route
+    as `provider.claude.side_question` (`route`, `thinkingOptionId`, `images`). Images over 5 MB
+    or of a type Claude does not read go in as a note.
   - Other providers answer with an error in the card.
   - Cards live in daemon memory, like other plugin rows: a daemon restart drops them.
 - **Files:** `custom/plugins/btw/` (slash command `btw`, RPC `ask`, card renderer, `answeredData`
-  test); `packages/server/src/server/plugins/custom-btw-plugin.e2e.test.ts`. New files.
+  test); `packages/server/src/server/plugins/custom-btw-plugin.e2e.test.ts`,
+  `providers/claude/side-question-fork.ts`, `providers/claude/agent.side-question.test.ts`,
+  `packages/app/src/plugins/client-slash-commands/pasted-images.ts` (+ test). New files.
 - **Core files touched** (each marked `CUSTOM(btw)`):
   - Protocol `messages.ts`: `agent.side_question.request` / `.response` (`answer`, `error`) in the
-    session unions, `AgentSideQuestionResponse`, and `features.agentSideQuestion`.
+    session unions, `AgentSideQuestionResponse`, and `features.agentSideQuestion`. Optional
+    `images` and `thinkingOptionId` on the request, gated on `features.agentSideQuestionImages`.
   - Server: `agent/agent-sdk-types.ts` (optional `AgentSession.askSideQuestion`),
     `agent/provider-registry.ts` (binds it), `agent/providers/claude/agent.ts` (calls
-    `query.askSideQuestion`), `session.ts` (`handleAgentSideQuestion`, chained in
+    `query.askSideQuestion`, or the fork for images/another effort; tracks
+    `liveQueryThinkingOptionId`; `resolveThinkingConfig` takes the option), `session.ts`
+    (`handleAgentSideQuestion`, chained in
     `dispatchWorkspaceLifecycleMessage` next to History AI search), `websocket-server.ts`
     (advertises the feature), `authorization/operation-permissions.ts` (same permissions as
     `send_agent_message`), `test-utils/fake-agent-client.ts` (echo answer for tests).
   - Client: `daemon-client.ts` `askAgentSideQuestion`; `index.ts` `PaseoAgentHandle.askSideQuestion`,
-    which the plugin's server handler calls.
+    which the plugin's server handler calls (both pass `images` and `thinkingOptionId`).
+  - Plugin SDK `client/contracts.ts`: `acceptsImages` on agent slash commands and `images`
+    (`PluginSlashCommandImage`) in their `onSubmit`. App: `plugins/client-slash-commands/model.ts`
+    resolves an opted-in command when the composer holds only images, `index.ts` passes them on,
+    `composer/index.tsx` encodes them before clearing the draft.
 - **Re-apply:** Add the RPC pair gated on a feature flag. In the session, load the unarchived agent
   and call the optional `askSideQuestion` on its session; the Claude session gets it from
   `ensureQuery()` and the SDK's `query.askSideQuestion(question)` (`{ response } | null`). Expose it
   on the SDK agent handle for the plugin. If a newer SDK declares `askSideQuestion` on `Query`, drop
-  the local type.
+  the local type. Images/effort: if a newer CLI's `side_question` takes content blocks or an effort,
+  pass them there and drop the fork; otherwise keep routing images and a thinking option other
+  than the live one to `side-question-fork.ts`, and keep the `acceptsImages` opt-in in
+  `resolvePluginClientSlashCommand` (it returned null for any attachment before).
 - **Setup:** One-time plugin install per daemon. See [README.md](README.md#one-time-setup-plugins).
   Needs a daemon from this build (otherwise the card says "Update the host to use /btw.").
 - **Verify:** `npx vitest run custom/plugins/btw` and
   `(cd packages/server && npx vitest run src/server/plugins/custom-btw-plugin.e2e.test.ts)` (the
-  update script runs both). In the app, while a Claude agent runs a long command, send
-  `/btw what are you doing right now?`: a BTW card answers in about a second and the turn goes on.
+  update script runs both), plus `src/server/agent/providers/claude/agent.side-question.test.ts`
+  and the app's `src/plugins/client-slash-commands/{model,pasted-images}.test.ts`. In the app,
+  while a Claude agent runs a long command, send `/btw what are you doing right now?`: a BTW card
+  answers in about a second and the turn goes on. Paste a screenshot and send `/btw what is in
+this image?`: the card shows `📎 image-1.png` and the answer describes the image (a few seconds:
+  it is the fork). The daemon log shows `provider.claude.side_question` with `route: "fork"`.
 
 ## btw-actions: follow-ups, TLDR, branch and copy icons in the BTW card
 
@@ -2833,9 +2862,10 @@ paseo-warp-new-tab event` listens for that window event. Paseo runs `executeJava
     later **copy** (the latest answer).
   - **TLDR** asks the side thread for the gist of its last answer; it shows in the same card.
   - **Ask follow up** on the left opens, under it, a half-width composer: dictation, **+** to
-    upload files, send, Esc closes. The answer lands in the same card. Side questions take text
-    only, so the daemon inlines attached text files into the question (64 KiB each); images and
-    binary files go in as a note that they were left out.
+    upload files (or paste an image), send, Esc closes. The answer lands in the same card. The
+    daemon inlines attached text files into the question (64 KiB each), sends PNG/JPEG/GIF/WebP
+    images as images (see [btw](#btw-btw-asks-about-the-session-without-interrupting-the-agent)),
+    and notes binary files as left out.
   - Follow-ups and TLDR pass the card's earlier answered questions as `history` of Claude Code's
     `side_question`, so the fork answers in the thread.
   - **Branch** forks the whole chat (no boundary, so it includes a running turn) and appends the

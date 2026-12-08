@@ -719,6 +719,17 @@ export interface AgentUsageSession {
   sessionKey: string;
 }
 
+/** CUSTOM(btw): what a side question carries besides its text. */
+export interface AgentSideQuestionOptions {
+  signal?: AbortSignal;
+  /** Earlier turns of the same side thread, oldest first. */
+  history?: { question: string; answer: string }[];
+  /** Base64 images the model sees with the question. */
+  images?: { data: string; mimeType: string }[];
+  /** The thinking option the composer would use next; absent uses the session's own. */
+  thinkingOptionId?: string;
+}
+
 export interface AgentSession {
   /** Persist the session's current handle immediately after an interactive resume. */
   readonly persistenceUpdatedOnResume?: boolean;
@@ -782,10 +793,7 @@ export interface AgentSession {
    * CUSTOM(btw): answer a question about the session from a fork of its live context, without
    * tools and outside its history, while a turn may still be running. Null when it declines.
    */
-  askSideQuestion?(
-    question: string,
-    options?: { signal?: AbortSignal; history?: { question: string; answer: string }[] },
-  ): Promise<string | null>;
+  askSideQuestion?(question: string, options?: AgentSideQuestionOptions): Promise<string | null>;
   /**
    * CUSTOM(monitor-quiet-finish): true while background work that will wake the agent back up
    * (a Monitor, a background subagent) is still running, so an ended turn is not "finished".

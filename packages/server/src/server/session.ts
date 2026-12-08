@@ -7269,7 +7269,11 @@ export class Session {
       if (!agent.session?.askSideQuestion) {
         throw new Error(`${agent.provider} agents do not answer side questions.`);
       }
-      const answer = await agent.session.askSideQuestion(question, { history: request.history });
+      const answer = await agent.session.askSideQuestion(question, {
+        history: request.history,
+        images: request.images,
+        thinkingOptionId: request.thinkingOptionId,
+      });
       this.emit({
         type: "agent.side_question.response",
         payload: { requestId, agentId, answer, error: null },

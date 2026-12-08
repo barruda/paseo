@@ -1,0 +1,273 @@
+// CUSTOM(btw): which path a side question takes, and what reaches the SDK on each.
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, test } from "vitest";
+import type { Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { createTestLogger } from "../../../../test-utils/test-logger.js";
+import { ClaudeAgentClient } from "./agent.js";
+import { claudeProjectDir } from "./project-dir.js";
+import type { ClaudeQueryInput } from "./query.js";
+
+const FORK_SESSION_ID = "btw-fork-test-session";
+let configDir: string;
+const previousConfigDir = process.env.CLAUDE_CONFIG_DIR;
+
+// The fork deletes its transcript under the Claude config dir; keep that away from ~/.claude.
+beforeEach(async () => {
+  configDir = await mkdtemp(path.join(tmpdir(), "paseo-btw-claude-"));
+  process.env.CLAUDE_CONFIG_DIR = configDir;
+});
+
+afterEach(async () => {
+  if (previousConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = previousConfigDir;
+  await rm(configDir, { recursive: true, force: true });
+});
+
+async function writeForkTranscript(): Promise<string> {
+  const dir = await claudeProjectDir(process.cwd(), { configDir });
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, `${FORK_SESSION_ID}.jsonl`);
+  await writeFile(file, "{}\n");
+  return file;
+}
+
+// The session's own process: it never runs a turn here and answers side_question requests.
+class MainQuery {
+  readonly sideQuestions: { question: string; history?: unknown }[] = [];
+  private readonly output: AsyncGenerator<SDKMessage>;
+
+  constructor(input: ClaudeQueryInput) {
+    this.output = this.events(input);
+  }
+
+  private async *events(input: ClaudeQueryInput): AsyncGenerator<SDKMessage> {
+    if (typeof input.prompt === "string") throw new Error("Expected streaming input");
+    for await (const _prompt of input.prompt) {
+      // These tests send no turns; a turn would only see the session start.
+      yield { type: "system", subtype: "init", session_id: "main-session" } as SDKMessage;
+    }
+  }
+
+  async askSideQuestion(question: string, options?: { history?: unknown }) {
+    this.sideQuestions.push({ question, history: options?.history });
+    return { response: `live answer: ${question}` };
+  }
+
+  next() {
+    return this.output.next();
+  }
+  return() {
+    return this.output.return(undefined);
+  }
+  close() {}
+  async interrupt() {}
+  async setPermissionMode() {}
+  async setModel() {}
+  async applyFlagSettings() {}
+  async supportedCommands() {
+    return [];
+  }
+  [Symbol.asyncIterator]() {
+    return this;
+  }
+}
+
+// The one-off fork: reads its one message and answers, or fails without text.
+class ForkQuery {
+  message: SDKUserMessage | null = null;
+  closed = false;
+  private readonly output: AsyncGenerator<SDKMessage>;
+
+  constructor(
+    readonly input: ClaudeQueryInput,
+    private readonly fails: boolean,
+  ) {
+    this.output = this.events(input);
+  }
+
+  private async *events(input: ClaudeQueryInput): AsyncGenerator<SDKMessage> {
+    if (typeof input.prompt === "string") throw new Error("Expected streaming input");
+    for await (const message of input.prompt) {
+      this.message = message;
+      yield { type: "system", subtype: "init", session_id: FORK_SESSION_ID } as SDKMessage;
+      if (this.fails) {
+        yield {
+          type: "result",
+          subtype: "error_during_execution",
+          session_id: FORK_SESSION_ID,
+          errors: ["API Error: 400 image too large"],
+        } as SDKMessage;
+        return;
+      }
+      yield {
+        type: "assistant",
+        session_id: FORK_SESSION_ID,
+        message: { content: [{ type: "text", text: "fork answer" }] },
+      } as SDKMessage;
+      yield { type: "result", subtype: "success", session_id: FORK_SESSION_ID } as SDKMessage;
+    }
+  }
+
+  next() {
+    return this.output.next();
+  }
+  return() {
+    return this.output.return(undefined);
+  }
+  close() {
+    this.closed = true;
+  }
+  [Symbol.asyncIterator]() {
+    return this;
+  }
+}
+
+async function createSession(options: { forkFails?: boolean } = {}) {
+  const mains: MainQuery[] = [];
+  const forks: ForkQuery[] = [];
+  const client = new ClaudeAgentClient({
+    logger: createTestLogger(),
+    resolveBinary: async () => "/test/claude",
+    queryFactory: (input) => {
+      if (input.options.maxTurns === 1) {
+        const fork = new ForkQuery(input, options.forkFails === true);
+        forks.push(fork);
+        return fork as unknown as Query;
+      }
+      const main = new MainQuery(input);
+      mains.push(main);
+      return main as unknown as Query;
+    },
+  });
+  const session = await client.createSession({
+    provider: "claude",
+    cwd: process.cwd(),
+    model: "claude-haiku-5-5",
+    modeId: "auto",
+    thinkingOptionId: "low",
+  });
+  return { session, mains, forks };
+}
+
+const png = { data: "aGVsbG8=", mimeType: "image/png" };
+
+test("a text question with the session's effort uses the live side_question", async () => {
+  const { session, mains, forks } = await createSession();
+  try {
+    await expect(session.askSideQuestion!("what changed?")).resolves.toBe(
+      "live answer: what changed?",
+    );
+    await expect(
+      session.askSideQuestion!("and now?", {
+        thinkingOptionId: "low",
+        history: [{ question: "what changed?", answer: "two files" }],
+      }),
+    ).resolves.toBe("live answer: and now?");
+    expect(mains[0]?.sideQuestions).toEqual([
+      { question: "what changed?", history: undefined },
+      { question: "and now?", history: [{ question: "what changed?", response: "two files" }] },
+    ]);
+    expect(forks).toEqual([]);
+  } finally {
+    await session.close();
+  }
+});
+
+test("a question with an image goes to a fork that sees the image, with no tools", async () => {
+  const { session, mains, forks } = await createSession();
+  try {
+    await expect(
+      session.askSideQuestion!("what is in it?", { images: [png], thinkingOptionId: "low" }),
+    ).resolves.toBe("fork answer");
+    expect(mains[0]?.sideQuestions).toEqual([]);
+    const fork = forks[0]!;
+    expect(fork.closed).toBe(true);
+    expect(fork.input.options).toMatchObject({
+      effort: "low",
+      maxTurns: 1,
+      permissionMode: "default",
+      model: "claude-haiku-5-5",
+    });
+    expect(fork.input.options.hooks?.PreToolUse).toHaveLength(1);
+    await expect(
+      fork.input.options.canUseTool!("Bash", { command: "ls" }, {
+        signal: new AbortController().signal,
+        suggestions: [],
+        toolUseID: "tool-1",
+      } as never),
+    ).resolves.toMatchObject({ behavior: "deny" });
+    const content = fork.message?.message.content;
+    expect(content).toEqual([
+      { type: "text", text: expect.stringContaining("This is a side question from the user") },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "aGVsbG8=" } },
+      { type: "text", text: "what is in it?" },
+    ]);
+  } finally {
+    await session.close();
+  }
+});
+
+test("a question with another effort goes to a fork launched with that effort", async () => {
+  const { session, mains, forks } = await createSession();
+  try {
+    await expect(
+      session.askSideQuestion!("think harder", {
+        thinkingOptionId: "high",
+        history: [{ question: "first", answer: "one" }],
+      }),
+    ).resolves.toBe("fork answer");
+    expect(mains[0]?.sideQuestions).toEqual([]);
+    expect(forks[0]?.input.options.effort).toBe("high");
+    const content = forks[0]?.message?.message.content;
+    expect(content).toEqual([
+      {
+        type: "text",
+        text: expect.stringContaining("<side_question>first</side_question>\n<answer>one</answer>"),
+      },
+      { type: "text", text: "think harder" },
+    ]);
+  } finally {
+    await session.close();
+  }
+});
+
+test("after a live effort change, that effort uses the live side_question again", async () => {
+  const { session, mains, forks } = await createSession();
+  try {
+    await session.askSideQuestion!("warm up");
+    await session.setThinkingOption!("high");
+    await expect(session.askSideQuestion!("now?", { thinkingOptionId: "high" })).resolves.toBe(
+      "live answer: now?",
+    );
+    expect(mains).toHaveLength(1);
+    expect(forks).toEqual([]);
+  } finally {
+    await session.close();
+  }
+});
+
+test("a fork deletes its transcript, also when it fails", async () => {
+  const answered = await createSession();
+  try {
+    const transcript = await writeForkTranscript();
+    await answered.session.askSideQuestion!("what is in it?", { images: [png] });
+    expect(existsSync(transcript)).toBe(false);
+  } finally {
+    await answered.session.close();
+  }
+
+  const failing = await createSession({ forkFails: true });
+  try {
+    const transcript = await writeForkTranscript();
+    await expect(
+      failing.session.askSideQuestion!("what is in it?", { images: [png] }),
+    ).rejects.toThrow("API Error: 400 image too large");
+    expect(failing.forks[0]?.closed).toBe(true);
+    expect(existsSync(transcript)).toBe(false);
+  } finally {
+    await failing.session.close();
+  }
+});

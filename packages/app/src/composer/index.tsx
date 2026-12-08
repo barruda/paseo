@@ -1711,21 +1711,50 @@ function ComposerContentImpl({
   );
 
   const runPluginClientSlashCommand = useCallback(
-    (resolved: { command: (typeof pluginClientSlashCommands)[number]; args: string }): boolean => {
-      if (blurOnSubmit) messageInputRef.current?.blur();
-      clearDraft("sent");
-      replaceUserInput("");
-      setSelectedAttachments([]);
-      resetSuppression();
-      setSendError(null);
-      executePluginClientSlashCommand({
-        command: resolved.command,
-        args: resolved.args,
-        onError(error) {
-          console.error("[Composer] Failed to run plugin client slash command:", error);
-          toastErrorRef.current(error instanceof Error ? error.message : String(error));
-        },
-      });
+    (
+      resolved: { command: (typeof pluginClientSlashCommands)[number]; args: string },
+      outgoingAttachments: ComposerAttachment[],
+    ): boolean => {
+      // CUSTOM(btw): keep the draft intact until its image bytes have been read.
+      const run = async () => {
+        const images =
+          outgoingAttachments.length > 0
+            ? await encodeImages(
+                outgoingAttachments.flatMap((attachment) =>
+                  attachment.kind === "image" ? [attachment.metadata] : [],
+                ),
+              )
+            : undefined;
+        if (outgoingAttachments.length > 0 && images?.length !== outgoingAttachments.length) {
+          throw new Error("Failed to encode plugin command images."); // CUSTOM(btw)
+        }
+        if (blurOnSubmit) messageInputRef.current?.blur();
+        clearDraft("sent");
+        replaceUserInput("");
+        setSelectedAttachments([]);
+        resetSuppression();
+        setSendError(null);
+        executePluginClientSlashCommand({
+          command: resolved.command,
+          args: resolved.args,
+          images,
+          onError(error) {
+            console.error("[Composer] Failed to run plugin client slash command:", error);
+            toastErrorRef.current(error instanceof Error ? error.message : String(error));
+          },
+        });
+      };
+      if (outgoingAttachments.length === 0) {
+        void run();
+      } else {
+        setIsProcessing(true);
+        void run()
+          .catch((error) => {
+            console.error("[Composer] Failed to encode plugin command images:", error);
+            toastErrorRef.current(error instanceof Error ? error.message : String(error));
+          })
+          .finally(() => setIsProcessing(false));
+      }
       return true;
     },
     [blurOnSubmit, clearDraft, replaceUserInput, resetSuppression, setSelectedAttachments],
@@ -1996,9 +2025,16 @@ function ComposerContentImpl({
       const pluginSlashCommand = resolvePluginClientSlashCommand({
         text: payload.text,
         hasAttachments: outgoingAttachments.length > 0,
+        attachmentsAreImagesOnly: outgoingAttachments.every(
+          (attachment) => attachment.kind === "image",
+        ), // CUSTOM(btw)
         commands: pluginClientSlashCommands,
       });
-      if (pluginSlashCommand && runPluginClientSlashCommand(pluginSlashCommand)) return;
+      if (
+        pluginSlashCommand &&
+        runPluginClientSlashCommand(pluginSlashCommand, outgoingAttachments)
+      )
+        return;
 
       if (blurOnSubmit) {
         messageInputRef.current?.blur();
@@ -2288,9 +2324,16 @@ function ComposerContentImpl({
       const pluginSlashCommand = resolvePluginClientSlashCommand({
         text: payload.text,
         hasAttachments: outgoingAttachments.length > 0,
+        attachmentsAreImagesOnly: outgoingAttachments.every(
+          (attachment) => attachment.kind === "image",
+        ), // CUSTOM(btw)
         commands: pluginClientSlashCommands,
       });
-      if (pluginSlashCommand && runPluginClientSlashCommand(pluginSlashCommand)) return;
+      if (
+        pluginSlashCommand &&
+        runPluginClientSlashCommand(pluginSlashCommand, outgoingAttachments)
+      )
+        return;
       queueMessage(payload.text, outgoingAttachments);
     },
     [

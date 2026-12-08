@@ -1,6 +1,7 @@
 export interface SlashCommandDescriptor {
   name: string;
   aliases?: readonly string[];
+  acceptsImages?: boolean; // CUSTOM(btw)
 }
 
 export type AvailableSlashCommand<
@@ -50,30 +51,41 @@ export const BANG_COMMAND_NAME = "sh";
 export function resolvePluginClientSlashCommand<Command extends SlashCommandDescriptor>(input: {
   text: string;
   hasAttachments: boolean;
+  attachmentsAreImagesOnly?: boolean; // CUSTOM(btw)
   commands: readonly Command[];
 }): { command: Command; args: string } | null {
-  if (input.hasAttachments) return null;
   // CUSTOM(shell-command): `!<command>` is shorthand for the shell-command plugin's `/sh <command>`.
   // A bare `git status [args]` counts as `!git status ...`: easy to forget the `!`.
   const trimmed = input.text.trim();
   const bang = /^!\s*([\s\S]+)$/.exec(trimmed) ?? /^(git\s+status(?:\s[^\n]*)?)$/.exec(trimmed);
   if (bang) {
+    if (input.hasAttachments) return null;
     const command = input.commands.find((candidate) => candidate.name === BANG_COMMAND_NAME);
     return command ? { command, args: bang[1]!.trim() } : null;
   }
   const match = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(input.text.trim());
   if (!match) return null;
   const command = input.commands.find((candidate) => candidate.name === match[1]);
+  // CUSTOM(btw): only explicitly opted-in commands accept image-only attachments.
+  if (input.hasAttachments && !(input.attachmentsAreImagesOnly && command?.acceptsImages))
+    return null;
   return command ? { command, args: (match[2] ?? "").trim() } : null;
 }
 
 export function executePluginClientSlashCommand(input: {
-  command: { run(args: string): Promise<void> };
+  command: {
+    run(args: string, options?: { images?: { data: string; mimeType: string }[] }): Promise<void>;
+  };
   args: string;
+  images?: { data: string; mimeType: string }[]; // CUSTOM(btw)
   onError(error: unknown): void;
 }): void {
   try {
-    void input.command.run(input.args).catch(input.onError);
+    void (
+      input.images
+        ? input.command.run(input.args, { images: input.images })
+        : input.command.run(input.args)
+    ).catch(input.onError);
   } catch (error) {
     input.onError(error);
   }
