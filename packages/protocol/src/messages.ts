@@ -1607,6 +1607,10 @@ export const AgentSideQuestionRequestSchema = z.object({
   // Earlier questions and answers of the same /btw thread, oldest first. Older daemons ignore it
   // and answer without them.
   history: z.array(z.object({ question: z.string(), answer: z.string() })).optional(),
+  // CUSTOM(btw): images and effort are gated on `features.agentSideQuestionImages`.
+  images: z.array(ImageAttachmentSchema).optional(),
+  // The composer's thinking option, which the answer uses. Absent: the session's own.
+  thinkingOptionId: z.string().optional(),
 });
 
 // CUSTOM(history-ai-search): ask the metadata model which sessions answer a question.
@@ -4242,6 +4246,8 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceContentSearch: z.boolean().optional(),
         // CUSTOM(btw): agent.side_question.request.
         agentSideQuestion: z.boolean().optional(),
+        // CUSTOM(btw): agent.side_question.request takes `images` and `thinkingOptionId`.
+        agentSideQuestionImages: z.boolean().optional(),
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         relayConfig: z.boolean().optional(),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.

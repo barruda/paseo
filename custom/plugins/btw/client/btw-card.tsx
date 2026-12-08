@@ -1,4 +1,4 @@
-import { useRpc, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
+import { useAgent, useRpc, type PluginTimelineItemProps } from "@getpaseo/plugin/client";
 import {
   AgentForkMenu,
   copyText,
@@ -179,6 +179,8 @@ export function BtwCard({
   const data = item.data;
   const toast = useToast();
   const followUp = useRpc(followUpBtwRpc);
+  // The composer's effort selector sets the agent's thinking option; follow-ups answer with it.
+  const thinkingOptionId = useAgent(agentId, (agent) => agent.thinkingOptionId);
   const [expanded, setExpanded] = useState(true);
   const [composerOpen, setComposerOpen] = useState(false);
   const styles = useCardStyles(theme, layout.compact);
@@ -198,11 +200,12 @@ export function BtwCard({
         kind,
         question: submission?.text ?? "",
         files: submission?.files ?? [],
+        ...(thinkingOptionId ? { thinkingOptionId } : {}),
       }).catch((error: unknown) =>
         toast.error(error instanceof Error ? error.message : String(error)),
       );
     },
-    [agentId, cardId, data, followUp, toast],
+    [agentId, cardId, data, followUp, thinkingOptionId, toast],
   );
   const askTldr = useCallback(() => ask("tldr"), [ask]);
   const submitFollowUp = useCallback(
@@ -228,6 +231,9 @@ export function BtwCard({
         <Text style={styles.tag}>btw</Text>
         <Text style={styles.question} numberOfLines={expanded ? undefined : 1}>
           {data.question}
+          {data.fileNames?.length ? (
+            <Text style={styles.muted}>{`  📎 ${data.fileNames.join(", ")}`}</Text>
+          ) : null}
         </Text>
         <Text style={data.status === "failed" ? styles.failedStatus : styles.status}>
           {statusLabel(data)}

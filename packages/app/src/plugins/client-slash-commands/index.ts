@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import type { PluginSlashCommandImage } from "@getpaseo/plugin/client";
 import { createPluginAgentActionContext, createPluginWorkspaceActionContext } from "../actions";
 import { createPluginClientStateSource } from "../client-state/source";
 import { createPluginNavigation } from "../navigation";
@@ -10,7 +11,8 @@ export interface PluginClientSlashCommand {
   description: string;
   argumentHint: string;
   context: "workspace" | "agent";
-  run(args: string): Promise<void>;
+  acceptsImages: boolean; // CUSTOM(btw)
+  run(args: string, options?: { images?: PluginSlashCommandImage[] }): Promise<void>;
 }
 
 export function usePluginClientSlashCommands(input: {
@@ -48,7 +50,9 @@ export function usePluginClientSlashCommands(input: {
               context: contribution.context,
               description: plugin.i18n.resolve(contribution.description, plugin.locale),
               argumentHint: plugin.i18n.resolve(contribution.argumentHint, plugin.locale),
-              async run(args: string) {
+              acceptsImages:
+                contribution.context === "agent" && contribution.acceptsImages === true, // CUSTOM(btw)
+              async run(args: string, options?: { images?: PluginSlashCommandImage[] }) {
                 // CUSTOM(draft-composer-ready): create the draft's agent first. A session started
                 // in a new worktree belongs to that worktree's workspace.
                 if (needsAgent && createAgent && contribution.context === "agent") {
@@ -66,7 +70,7 @@ export function usePluginClientSlashCommands(input: {
                     agentId,
                   });
                   if (!context) throw new Error(`The new agent ${agentId} has no workspace`);
-                  await contribution.onSubmit({ ...context, args });
+                  await contribution.onSubmit({ ...context, args, images: options?.images }); // CUSTOM(btw)
                   return;
                 }
                 const context =
@@ -85,7 +89,7 @@ export function usePluginClientSlashCommands(input: {
                         workspaceId,
                       });
                 if (contribution.context === "agent" && context?.context === "agent")
-                  await contribution.onSubmit({ ...context, args });
+                  await contribution.onSubmit({ ...context, args, images: options?.images }); // CUSTOM(btw)
                 else if (contribution.context === "workspace" && context?.context === "workspace")
                   await contribution.onSubmit({ ...context, args });
               },

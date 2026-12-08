@@ -930,7 +930,9 @@ client.addSlashCommand({
 Paseo owns the autocomplete row, input clearing, and error toast. It never sends the command text to
 the agent. Built-in client commands win name and alias collisions, plugin commands win
 provider-command collisions, and the first plugin in stable catalog order wins collisions between
-plugins. Plugin slash commands do not run when the composer has attachments.
+plugins. Agent commands can opt into image attachments with `acceptsImages: true`, which supplies
+encoded images to `onSubmit`. A composer submission containing other attachments uses the normal
+message path.
 
 ## Contribute composer attachments
 

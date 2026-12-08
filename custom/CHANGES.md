@@ -2793,33 +2793,71 @@ paseo-warp-new-tab event` listens for that window event. Paseo runs `executeJava
     the live context, with no tools and outside the transcript. Same process, model, system prompt
     and tools as the main session, so the request reuses its prompt cache. The SDK ships the method
     without declaring it in `sdk.d.ts`; the provider types it locally.
-  - An idle agent with no running CLI gets one started (resume), as `listCommands` does.
+  - For text at the current effort, an idle agent with no running CLI starts one (resume),
+    as `listCommands` does. Isolated forks can start without opening the main query.
+  - **Images and effort** (2026-12-08): `/btw` takes images pasted or attached in the composer
+    (the plugin command opts in with `acceptsImages`), and every question carries the agent's
+    thinking option, which the composer's effort selector sets right away. The CLI's
+    `side_question` takes text only and answers with the effort the process runs with (it passes
+    no `pinnedEffort` to its fork), so a question with images, or with a thinking option the
+    process is not running with (a change still waiting for the turn to end), goes through
+    `providers/claude/side-question-fork.ts`: a one-off `query()` that resumes a fork of the
+    transcript (`forkSession`) with the session's system prompt, tools disabled, and one turn.
+    The fork disables local settings, local hooks and configured MCP startup. Administrative
+    policies can keep managed hooks active. The fork can reduce prompt-cache reuse.
+    The card runs in the background after publishing its pending state. Closing
+    the app leaves the question active until it completes or reaches the 170-second daemon deadline.
+    Disconnecting the plugin IPC cancels the question. For an SDK fork, the daemon closes the query,
+    terminates its process and deletes the fork transcript if the SDK reported its ID. With SDK
+    0.3.326 and Claude Code 2.1.326, an isolated signed-out resume passed `--no-session-persistence`
+    and made no transcript writes through the login error. A control run with persistence enabled
+    wrote a fork transcript. Pre-init writes on an authenticated resume remain unverified.
+    Older hosts retain text-only questions with the live effort. The fork costs a process start
+    (seconds) and does not see a running turn's unsaved partial output. The daemon logs the route
+    as `provider.claude.side_question` (`route`, `thinkingOptionId`, `images`). Images over 5 MB
+    or of a type Claude does not read go in as a note.
   - Other providers answer with an error in the card.
   - Cards live in daemon memory, like other plugin rows: a daemon restart drops them.
 - **Files:** `custom/plugins/btw/` (slash command `btw`, RPC `ask`, card renderer, `answeredData`
-  test); `packages/server/src/server/plugins/custom-btw-plugin.e2e.test.ts`. New files.
+  test); `packages/server/src/server/plugins/custom-btw-plugin.e2e.test.ts`,
+  `providers/claude/side-question-fork.ts`, `providers/claude/agent.side-question.test.ts`,
+  `packages/app/src/plugins/client-slash-commands/pasted-images.ts` (+ test). New files.
 - **Core files touched** (each marked `CUSTOM(btw)`):
   - Protocol `messages.ts`: `agent.side_question.request` / `.response` (`answer`, `error`) in the
-    session unions, `AgentSideQuestionResponse`, and `features.agentSideQuestion`.
+    session unions, `AgentSideQuestionResponse`, and `features.agentSideQuestion`. Optional
+    `images` and `thinkingOptionId` on the request, gated on `features.agentSideQuestionImages`.
   - Server: `agent/agent-sdk-types.ts` (optional `AgentSession.askSideQuestion`),
     `agent/provider-registry.ts` (binds it), `agent/providers/claude/agent.ts` (calls
-    `query.askSideQuestion`), `session.ts` (`handleAgentSideQuestion`, chained in
+    `query.askSideQuestion`, or the fork for images/another effort; tracks
+    `liveQueryThinkingOptionId`; `resolveThinkingConfig` takes the option), `session.ts`
+    (`handleAgentSideQuestion`, chained in
     `dispatchWorkspaceLifecycleMessage` next to History AI search), `websocket-server.ts`
     (advertises the feature), `authorization/operation-permissions.ts` (same permissions as
     `send_agent_message`), `test-utils/fake-agent-client.ts` (echo answer for tests).
   - Client: `daemon-client.ts` `askAgentSideQuestion`; `index.ts` `PaseoAgentHandle.askSideQuestion`,
-    which the plugin's server handler calls.
+    which the plugin's server handler calls (both pass `images` and `thinkingOptionId`).
+  - Plugin SDK `client/contracts.ts`: `acceptsImages` on agent slash commands and `images`
+    (`PluginSlashCommandImage`) in their `onSubmit`. App: `plugins/client-slash-commands/model.ts`
+    resolves an opted-in command when the composer holds only images, `index.ts` passes them on,
+    `composer/index.tsx` encodes them before clearing the draft.
 - **Re-apply:** Add the RPC pair gated on a feature flag. In the session, load the unarchived agent
   and call the optional `askSideQuestion` on its session; the Claude session gets it from
   `ensureQuery()` and the SDK's `query.askSideQuestion(question)` (`{ response } | null`). Expose it
   on the SDK agent handle for the plugin. If a newer SDK declares `askSideQuestion` on `Query`, drop
-  the local type.
+  the local type. Images/effort: if a newer CLI's `side_question` takes content blocks or an effort,
+  pass them there and drop the fork; otherwise keep routing images and a thinking option other
+  than the live one to `side-question-fork.ts`, and keep the `acceptsImages` opt-in in
+  `resolvePluginClientSlashCommand` (it returned null for any attachment before).
 - **Setup:** One-time plugin install per daemon. See [README.md](README.md#one-time-setup-plugins).
   Needs a daemon from this build (otherwise the card says "Update the host to use /btw.").
 - **Verify:** `npx vitest run custom/plugins/btw` and
   `(cd packages/server && npx vitest run src/server/plugins/custom-btw-plugin.e2e.test.ts)` (the
-  update script runs both). In the app, while a Claude agent runs a long command, send
-  `/btw what are you doing right now?`: a BTW card answers in about a second and the turn goes on.
+  update script runs both), plus `src/server/agent/providers/claude/agent.side-question.test.ts`
+  and the app's `src/plugins/client-slash-commands/{model,pasted-images}.test.ts`. In the app,
+  while a Claude agent runs a long command, send `/btw what are you doing right now?`: a BTW card
+  answers in about a second and the turn goes on. Paste a screenshot and send `/btw what is in
+this image?`: the card shows `📎 image-1.png` and the answer describes the image (a few seconds:
+  it is the fork). The daemon log shows `provider.claude.side_question` with `route: "fork"`.
 
 ## btw-actions: follow-ups, TLDR, branch and copy icons in the BTW card
 
@@ -2833,9 +2871,10 @@ paseo-warp-new-tab event` listens for that window event. Paseo runs `executeJava
     later **copy** (the latest answer).
   - **TLDR** asks the side thread for the gist of its last answer; it shows in the same card.
   - **Ask follow up** on the left opens, under it, a half-width composer: dictation, **+** to
-    upload files, send, Esc closes. The answer lands in the same card. Side questions take text
-    only, so the daemon inlines attached text files into the question (64 KiB each); images and
-    binary files go in as a note that they were left out.
+    upload files (or paste an image), send, Esc closes. The answer lands in the same card. The
+    daemon inlines attached text files into the question (64 KiB each), sends PNG/JPEG/GIF/WebP
+    images as images (see [btw](#btw-btw-asks-about-the-session-without-interrupting-the-agent)),
+    and notes binary files as left out.
   - Follow-ups and TLDR pass the card's earlier answered questions as `history` of Claude Code's
     `side_question`, so the fork answers in the thread.
   - **Branch** forks the whole chat (no boundary, so it includes a running turn) and appends the
@@ -9167,7 +9206,7 @@ tests/drag-area.test.ts`. Needs only `paseo plugin reload power-workboard`. In t
   tells the user which agent is in the checkout and which tasks are waiting on it. If no agent is
   working there, it saves `git diff` and the untracked files in
   `/home/bruno/uprojects/tmp/<project>-dirty-backup-<YYYY-MM-DD>/`; runs
-  `git stash push -u -m "assistant: <origin>, reaplicar após merges"` in that checkout; runs the
+  `git stash push -u -m "assistant: <origin>, reapply after merges"` in that checkout; runs the
   tests of each approved task that was waiting; runs `merge-now` with `wait=true` on them, one at
   a time, checking `git log` for the commits on the base branch and Done on the cards; then
   `git stash pop` right after and tells the user what merged, where the backup is and that the
@@ -11658,3 +11697,37 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   color on `deskTabSelected` and on the active workspace chip.
 - **Verify:** `src/styles/theme.test.ts` in `packages/app`. In a dark theme, the selected chip in the
   Desk header and in the agent tab row has a thin lighter outline; the others are unchanged.
+
+## pm-language: the Project Manager follows the user's language
+
+- **Added:** 2026-12-08
+- **Commit:** `custom: pm follows the user's language and keeps instructions in English`
+- **Why:** A Project Manager chat opened by the automatic first message (in English) answered in
+  Portuguese. Possible cues are the Portuguese examples in the reply protocol and the bilingual
+  labels in `board_overview`'s result; the history shows the order of events but not which cue
+  weighed. "Answer in the user's language" did not say what the user's language is before the
+  user writes.
+- **What:** `LANGUAGE_RULE` in `server/assistant/chat.ts`: every visible text (opening line,
+  replies, notices, the `pwb` block's free text) follows an explicit preference, else the user's
+  latest human message, else English in the automatic opening. Examples, instructions, automatic
+  messages, tool results and board labels never set it. The `pwb` keys and reserved values
+  (verbs, evidence words, `ganha`/`custa`, `próximo` values, `seu: nada`) are named as fixed
+  syntax; only the global `LANGUAGE_RULE` adds `seu: reiniciar paseo daemons`, whose button a
+  scoped PM does not have (`SCOPED_LANGUAGE_RULE`). The seed role (global and scoped) and
+  `CHAT_RULES` (every new chat's first message) carry it; the `[Board]` wake repeats the order.
+  The reply rule's `seu` examples and the dirty-checkout stash message are in English, and the
+  protocol doc's block template and example are in English with the fixed syntax marked and a
+  Language section. No protocol format change.
+- **Core files touched:** none. Plugin files: `server/assistant/chat.ts`, `server/workboard.ts`,
+  `docs/assistant-reply-protocol.md`, `tests/reply-protocol.test.ts`, `tests/profiles.test.ts`.
+  Not changed: the live `~/.paseo/factory/pm/worker.md` (factory active mode) and the seeded
+  `profiles/assistant/system-prompt.md` still say "Answer in the user's language, briefly."; a
+  new chat gets the rule through `CHAT_RULES`.
+- **Re-apply:** Keep one `languageRule(scoped)` builder and add its result to `roleParagraphs`
+  and `chatRules`. Build its list of fixed words from `REPLY_KEYS`, `YOURS_NONE` and, for the
+  global PM only, `YOURS_RESTART_DAEMONS`, so a protocol change updates it.
+- **Verify:** `cd custom/plugins/power-workboard && npx vitest run tests/reply-protocol.test.ts
+tests/profiles.test.ts --bail=1` ("the PM's language" block). Needs only
+  `paseo plugin reload power-workboard`; then start a new Project Manager chat and check the
+  opening line is in English, and that a message in Portuguese gets a Portuguese reply with the
+  same `pwb` keys.

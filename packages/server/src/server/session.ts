@@ -1,3 +1,4 @@
+import { abortable } from "../utils/abortable.js"; // CUSTOM(btw)
 import { DiffSession } from "./diff/index.js";
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import type { AgentMessageDelivery } from "./agent/agent-messages/index.js";
@@ -7258,28 +7259,52 @@ export class Session {
     request: Extract<SessionInboundMessage, { type: "agent.side_question.request" }>,
   ): Promise<void> {
     const { requestId, agentId } = request;
+    const sourceSignal = this.delivery.requestSignal;
+    const deadline = new AbortController();
+    const timeout = setTimeout(
+      () => deadline.abort(new Error("Side question timed out.")),
+      170_000,
+    );
+    const signal = AbortSignal.any([sourceSignal, deadline.signal]);
     try {
+      signal.throwIfAborted();
       const question = request.question.trim();
       if (!question) throw new Error("Type a question after /btw.");
-      const agent = await ensureUnarchivedAgentLoaded(agentId, {
-        agentManager: this.agentManager,
-        agentStorage: this.agentStorage,
-        logger: this.sessionLogger,
-      });
+      const agent = await abortable(
+        ensureUnarchivedAgentLoaded(agentId, {
+          agentManager: this.agentManager,
+          agentStorage: this.agentStorage,
+          logger: this.sessionLogger,
+        }),
+        signal,
+      );
+      signal.throwIfAborted();
       if (!agent.session?.askSideQuestion) {
         throw new Error(`${agent.provider} agents do not answer side questions.`);
       }
-      const answer = await agent.session.askSideQuestion(question, { history: request.history });
+      const answer = await abortable(
+        agent.session.askSideQuestion(question, {
+          signal,
+          history: request.history,
+          images: request.images,
+          thinkingOptionId: request.thinkingOptionId,
+        }),
+        signal,
+      );
+      signal.throwIfAborted();
       this.emit({
         type: "agent.side_question.response",
         payload: { requestId, agentId, answer, error: null },
       });
     } catch (error) {
+      if (sourceSignal.aborted) return;
       this.sessionLogger.error({ err: error, agentId }, "Side question failed");
       this.emit({
         type: "agent.side_question.response",
         payload: { requestId, agentId, answer: null, error: getErrorMessage(error) },
       });
+    } finally {
+      clearTimeout(timeout);
     }
   }
 
