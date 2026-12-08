@@ -11575,8 +11575,9 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   - **Data.** Tasks record `createdStage` when they are created (`newTask`); tasks from before stay
     `null` and show only the icon. `workboard.assistant.tasks.state` answers two new optional
     fields, `project` (id, name, accent, letter fill from the host inventory) and `createdColumn`.
-    The card adds its `criei` ids to the same per-host query its `seu` ids use; project images come
-    from `workboard.project-icons`, cached for 5 minutes.
+    The card adds its `criei` ids to the same per-host query its `seu` ids use. The poll reserves
+    capacity for `seu` before adding creation ids. Project lookup uses the board's workspace
+    fallback for older tasks. Project images come from `workboard.project-icons`, cached for 5 minutes.
   - **`seu` pill.** Right after the `próximo` chip instead of the right margin, labelled
     "Pra você: X" and "Nada pra você agora" ("For you:" / "Nothing for you now" in English). The
     protocol key stays `seu` and the parser is unchanged.
@@ -11604,18 +11605,21 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   without one becomes the draft's pending project: the composer shows its icon and name (no branch
   hint) and nothing is created. Clicking it in the project menu or the model picker, Enter on the
   empty prompt, or sending the draft creates the workspace and moves the draft. A message sent
-  from a pending project is carried across the move (`draft-project-send-store.ts`) and sent as the
+  from a pending project is carried across the move (`draft-project-handoff.ts`) and sent as the
   first message once the draft is ready in the new workspace; a failure puts it back in the draft.
-- **Core files touched:** `packages/app/src/model-picker/{project.ts,use-draft-tab-project-source.ts,draft-project-send-store.ts}`,
+  Voice and commands also start in the confirmed workspace. Concurrent confirmations share the
+  same workspace creation, and the first requested action owns the handoff to the destination.
+- **Core files touched:** `packages/app/src/model-picker/{project.ts,use-draft-tab-project-source.ts,draft-project-handoff.ts}`,
   `packages/app/src/composer/draft/workspace-tab.tsx`, `packages/app/src/composer/project-icon.tsx`.
 - **Re-apply:** `ModelPickerProjectSource` gets optional `pendingId` and `browse`;
   `planProjectPick` still selects the pending id. `useDraftTabProjectSource` keeps `pendingId` in
   state, routes `browse`/`select` through one step planned by `planDraftProjectStep` (move, pending,
   create), and returns `confirmPending()`. The draft's ↑/↓ handler calls `browse`; its
   `onSubmitMessage` confirms a pending project first (with `allowEmptySubmit` while one is pending)
-  and queues the payload, which an effect in the destination draft consumes. The project menu item
+  and queues the payload, which an effect in the destination draft consumes. Route voice and
+  command creation through the same handoff. The project menu item
   confirms on click when it is the pending one, and the composer icon resolves the pending project.
-- **Verify:** `src/model-picker/project.test.ts` and `src/model-picker/draft-project-send-store.test.ts`
+- **Verify:** `src/model-picker/project.test.ts` and `src/model-picker/draft-project-handoff.test.ts`
   in `packages/app`. In Tasks mode, open an empty agent tab and press ↑/↓ past a project with no
   workspace: its icon shows and no workspace appears in the sidebar. Press Enter (or send a
   message): the workspace is created and the draft (and message) lands there.

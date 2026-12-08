@@ -6713,7 +6713,9 @@ export class Workboard {
       orchestrations: data.orchestrations,
       groups: data.settings.groups,
       stageOf: (task) => this.taskStage(task, data),
-      projects: this.inventory.projects, // CUSTOM(pm-reply-created)
+      // CUSTOM(pm-reply-created): the project the rest of the board uses, for the `criei` icon.
+      projectOf: (task) => this.projectIdOf(task),
+      projects: this.inventory.projects,
     });
   }
   // CUSTOM(pm-board): the Project Manager's own cards. They never touch a task, a workspace or an

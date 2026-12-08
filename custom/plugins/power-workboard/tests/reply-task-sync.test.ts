@@ -18,6 +18,7 @@ import {
   replyTaskLabel,
   replyTaskPhase,
   replyTaskView,
+  TASK_STATES_MAX,
   type ReplyTaskState,
 } from "../shared/reply-task-sync";
 
@@ -385,6 +386,27 @@ describe("the chat's shared task query", () => {
     expect(citedTaskKey("host-1")).toBe("");
     expect(citedTaskKey("host-2")).toBe("");
   });
+
+  // CUSTOM(pm-reply-created): `criei` ids never push a `seu` id out of the 200-id cap.
+  it("keeps the `seu` ids within the cap when `criei` ids fill it", () => {
+    const hex = (n: number) => n.toString(16).padStart(8, "0");
+    const created = Array.from({ length: TASK_STATES_MAX }, (_, n) => hex(n));
+    const yours = ["ffffff01", "ffffff02"];
+    const dropCreated = citeTaskIds("host-cap", created, "created");
+    const dropYours = citeTaskIds("host-cap", yours);
+    const key = citedTaskKey("host-cap").split(",");
+    expect(key).toHaveLength(TASK_STATES_MAX);
+    expect(key).toEqual(expect.arrayContaining(yours));
+    expect(key).toEqual([...key].sort());
+    // An id cited by both kinds counts as a `seu` id, and leaves only when both go.
+    const both = citeTaskIds("host-cap", [hex(5)]);
+    dropYours();
+    expect(citedTaskKey("host-cap").split(",")).toContain(hex(5));
+    both();
+    expect(citedTaskKey("host-cap").split(",")).not.toContain("ffffff01");
+    dropCreated();
+    expect(citedTaskKey("host-cap")).toBe("");
+  });
 });
 
 // CUSTOM(pm-reply-created): a `criei` line shows the task's project icon and creation column.
@@ -444,6 +466,21 @@ describe("the `criei` line's project and column", () => {
     expect(
       build(rawTask(ID_A, 1, { createdStage: "gone" })).at(0)?.createdColumn,
     ).toBeNull();
+  });
+
+  it("falls back to the workspace's project, as the board does", () => {
+    const [state] = buildReplyTaskStates(["10b1b0d7"], {
+      tasks: [
+        rawTask(ID_A, 1, { projectId: null, workspaceId: "w1" }) as never,
+      ],
+      deliveries: {},
+      orchestrations: {},
+      groups,
+      stageOf: () => "review",
+      projectOf: (task) => (task.workspaceId === "w1" ? "p" : null),
+      projects: [{ id: "p", name: "paseo" }],
+    });
+    expect(state.project).toEqual({ id: "p", name: "paseo", accent: null });
   });
 
   it("keeps the task's project name when the host no longer lists the project", () => {

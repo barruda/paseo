@@ -3,7 +3,7 @@ import { useTaskNavigationStore } from "@/task-navigation/store";
 import { activeDeskTab, useDesksStore } from "@/task-navigation/desks-store";
 import { useSessionStore } from "@/stores/session-store";
 import { router } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useRef } from "react";
 import {
   getHostProjectId,
   getHostProjectSourceDirectory,
@@ -20,6 +20,7 @@ import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { createSingleFlight } from "./draft-project-handoff";
 import { planDraftProjectStep, type ModelPickerProjectSource } from "./project";
 
 /**
@@ -38,6 +39,7 @@ export function useDraftTabProjectSource(
   setup?: Omit<WorkspaceDraftTabSetup, "cwd">,
   draftId?: string,
 ): (ModelPickerProjectSource & { confirmPending(): Promise<WorkspaceDescriptor | null> }) | null {
+  const flight = useRef(createSingleFlight<WorkspaceDescriptor | null>());
   const [pendingId, setPendingId] = useState<string | null>(null);
   const tasksMode = useTaskNavigationStore((s) => s.enabled);
   const workspaces = useSessionStore((s) => s.sessions[serverId]?.workspaces);
@@ -62,6 +64,10 @@ export function useDraftTabProjectSource(
   // CUSTOM(draft-project-browse): a browse step moves only when a workspace already exists.
   const step = useCallback(
     async (viewKey: string, intent: "browse" | "confirm") => {
+      if (flight.current.active) {
+        if (intent === "browse") return null;
+        return flight.current.run(viewKey, async () => null);
+      }
       const project = choices.find((entry) => entry.viewKey === viewKey);
       if (!project) throw new Error("Project is unavailable");
       if (!tabId) {
@@ -84,40 +90,43 @@ export function useDraftTabProjectSource(
         setPendingId(viewKey);
         return null;
       }
-      let workspace = target;
-      if (!workspace) {
-        const rootPath = getHostProjectSourceDirectory(project, serverId);
-        if (!projectId || !rootPath) throw new Error("Project directory is unavailable");
-        if (!client) throw new Error("Host is disconnected");
-        workspace = await createProjectWorkspace(client, serverId, { projectId, rootPath });
-      }
-      setPendingId(null);
-      if (!tasksMode) {
-        moveWorkspaceDraft({
-          serverId,
-          fromWorkspaceId: workspaceId,
-          tabId,
-          draftId: draftId ?? tabId,
-          setup,
-          workspace,
-        });
-      } else {
-        const store = useDesksStore.getState();
-        const tab = activeDeskTab(store);
-        if (tab?.id !== tabId || tab.target.kind !== "draft")
-          throw new Error("Draft is no longer active");
-        const selectedSetup = setup ?? tab.target.setup;
-        store.updateTab(tabId, {
-          workspaceId: workspace.id,
-          target: {
-            ...tab.target,
-            setup: selectedSetup
-              ? { ...selectedSetup, cwd: workspace.workspaceDirectory }
-              : undefined,
-          },
-        });
-      }
-      return workspace;
+      // CUSTOM(draft-project-browse): one workspace creation and move per draft.
+      return flight.current.run(viewKey, async () => {
+        let workspace = target;
+        if (!workspace) {
+          const rootPath = getHostProjectSourceDirectory(project, serverId);
+          if (!projectId || !rootPath) throw new Error("Project directory is unavailable");
+          if (!client) throw new Error("Host is disconnected");
+          workspace = await createProjectWorkspace(client, serverId, { projectId, rootPath });
+        }
+        setPendingId(null);
+        if (!tasksMode) {
+          moveWorkspaceDraft({
+            serverId,
+            fromWorkspaceId: workspaceId,
+            tabId,
+            draftId: draftId ?? tabId,
+            setup,
+            workspace,
+          });
+        } else {
+          const store = useDesksStore.getState();
+          const tab = activeDeskTab(store);
+          if (tab?.id !== tabId || tab.target.kind !== "draft")
+            throw new Error("Draft is no longer active");
+          const selectedSetup = setup ?? tab.target.setup;
+          store.updateTab(tabId, {
+            workspaceId: workspace.id,
+            target: {
+              ...tab.target,
+              setup: selectedSetup
+                ? { ...selectedSetup, cwd: workspace.workspaceDirectory }
+                : undefined,
+            },
+          });
+        }
+        return workspace;
+      });
     },
     [choices, client, serverId, tasksMode, tabId, workspaces, setup, workspaceId, draftId],
   );

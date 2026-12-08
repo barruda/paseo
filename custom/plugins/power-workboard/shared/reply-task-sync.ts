@@ -151,6 +151,11 @@ export function buildReplyTaskStates(
     }[];
     /** The column the board shows the task in (`Workboard.snapshot`'s `stage`). */
     stageOf: (task: Task) => string;
+    /**
+     * CUSTOM(pm-reply-created): the task's project as the board resolves it (`projectId`, else
+     * its workspace's project). Defaults to `projectId`.
+     */
+    projectOf?: (task: Task) => string | null;
     /** CUSTOM(pm-reply-created): the host's projects, for the task's name and colors. */
     projects?: readonly {
       id: string;
@@ -174,8 +179,9 @@ export function buildReplyTaskStates(
     const created = task.createdStage
       ? source.groups.find((item) => item.id === task.createdStage)
       : undefined;
-    const known = task.projectId
-      ? source.projects?.find((item) => item.id === task.projectId)
+    const projectId = source.projectOf?.(task) ?? task.projectId;
+    const known = projectId
+      ? source.projects?.find((item) => item.id === projectId)
       : undefined;
     const phase = replyTaskPhase({
       archived,
@@ -198,10 +204,12 @@ export function buildReplyTaskStates(
         run?.startedAt,
         task.archived?.archivedAt,
       ),
-      project: task.projectId
+      project: projectId
         ? {
-            id: task.projectId,
-            name: known?.name ?? task.projectName,
+            id: projectId,
+            name:
+              known?.name ??
+              (task.projectId === projectId ? task.projectName : ""),
             accent: known?.accent ?? null,
             ...(known?.letterFill ? { letterFill: known.letterFill } : {}),
           }

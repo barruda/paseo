@@ -380,8 +380,7 @@ function ReplyCard({
       : [];
   // CUSTOM(pm-reply-created): the `criei` lines ask for their task too, for its project and column.
   const createdIds = createdTaskIds(reply.done);
-  const citedIds = [...new Set([...yoursTaskIds, ...createdIds])];
-  const taskStates = useCitedTaskStates(hostId, citedIds);
+  const taskStates = useCitedTaskStates(hostId, yoursTaskIds, createdIds);
   const citedStates = taskStates.isError ? undefined : taskStates.data?.tasks;
   const projectIcons = useHostProjectIcons(
     hostId,

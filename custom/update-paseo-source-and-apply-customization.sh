@@ -276,7 +276,7 @@ if $VERIFY; then
   (cd packages/app && npx vitest run src/hooks/use-settings/storage.test.ts --bail=1)
   (cd packages/app && npx vitest run src/command-center/tabs.test.ts --bail=1)
   (cd packages/app && npx vitest run src/components/ui/control-geometry.test.ts --bail=1)
-  (cd packages/app && npx vitest run src/model-picker/project.test.ts src/model-picker/draft-project-send-store.test.ts --bail=1)
+  (cd packages/app && npx vitest run src/model-picker/project.test.ts src/model-picker/draft-project-handoff.test.ts --bail=1)
   (cd packages/app && npx vitest run src/styles/theme.test.ts --bail=1)
   npm run test:e2e:renderer --workspace=@getpaseo/desktop -- e2e/task-navigation.spec.ts --grep 'Desk header actions hide' --workers=1
   (cd packages/app && npx vitest run src/composer/input/state.test.ts --bail=1)

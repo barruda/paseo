@@ -1,5 +1,9 @@
 // CUSTOM(draft-project-browse): transfer a pending first message to the selected project.
-import { useDraftProjectSendStore } from "@/model-picker/draft-project-send-store";
+import {
+  useDraftProjectHandoffStore,
+  routeDraftCreate,
+  applyDraftHandoff,
+} from "@/model-picker/draft-project-handoff";
 import type { MessagePayload } from "@/composer/types";
 import { isFocusedComposerCaretAtEnd } from "@/jev-router/cycle"; // CUSTOM(jev-router)
 import { isComposerKeyboardTarget } from "@/composer/focused-composer"; // CUSTOM(model-picker-focus)
@@ -750,14 +754,14 @@ export function WorkspaceDraftComposer({
     projectSetup,
     draftId, // CUSTOM(draft-project-move)
   );
-  // CUSTOM(draft-project-browse): consume only after the destination draft is ready.
-  const pendingProjectSend = useDraftProjectSendStore((state) => {
+  // CUSTOM(draft-project-browse): dispatch creation only in the confirmed destination.
+  const pendingHandoff = useDraftProjectHandoffStore((state) => {
     const pending = state.pending[draftId];
     return pending?.serverId === serverId && pending.workspaceId === workspaceId ? pending : null;
   });
   useEffect(() => {
     if (
-      !pendingProjectSend ||
+      !pendingHandoff ||
       !workspaceFields ||
       !draftInput.isHydrated ||
       !draftWorkingDirectory ||
@@ -765,18 +769,31 @@ export function WorkspaceDraftComposer({
       composerState.isModelLoading
     )
       return;
-    const submission = useDraftProjectSendStore.getState().consume(draftId, serverId, workspaceId);
-    if (!submission) return;
-    void handleCreateFromInput({
-      text: submission.text,
-      attachments: submission.attachments,
-      cwd: composerState.workingDir,
-    }).catch(() => {
-      replaceDraftText(submission.text);
-      setDraftAttachments(composerWorkspaceAttachment.userAttachmentsOnly(submission.attachments));
+    const request = useDraftProjectHandoffStore
+      .getState()
+      .consume(draftId, serverId, workspaceId, Date.now());
+    if (!request) return;
+    applyDraftHandoff(request.handoff, {
+      send: ({ text, attachments }) => {
+        void handleCreateFromInput({ text, attachments, cwd: composerState.workingDir }).catch(
+          () => {
+            replaceDraftText(text);
+            setDraftAttachments(composerWorkspaceAttachment.userAttachmentsOnly(attachments));
+          },
+        );
+      },
+      startVoice: () => setVoiceStartRequested(true),
+      command: (command) =>
+        setCommandCreateRequest((current) => {
+          if (current) {
+            command.reject(new Error(t("composer.errors.alreadyLoading")));
+            return current;
+          }
+          return command;
+        }),
     });
   }, [
-    pendingProjectSend,
+    pendingHandoff,
     workspaceFields,
     draftInput.isHydrated,
     draftWorkingDirectory,
@@ -789,27 +806,48 @@ export function WorkspaceDraftComposer({
     handleCreateFromInput,
     replaceDraftText,
     setDraftAttachments,
+    t,
   ]);
+  const pendingProject = useMemo(
+    () => (modelPickerProject?.pendingId ? { confirm: modelPickerProject.confirmPending } : null),
+    [modelPickerProject],
+  );
   const submitDraft = useCallback(
     async (payload: MessagePayload) => {
-      if (!modelPickerProject?.pendingId) return handleCreateFromInput(payload);
-      const workspace = await modelPickerProject.confirmPending();
-      if (!workspace) throw new Error("Could not open the project");
-      if (payload.text.trim() || payload.attachments.length) {
-        // CUSTOM(draft-project-browse): let the original composer finish clearing its draft first.
-        setTimeout(() => {
-          useDraftProjectSendStore.getState().request({
-            draftId,
-            serverId,
-            workspaceId: workspace.id,
-            text: payload.text,
-            attachments: payload.attachments,
-          });
-        }, 0);
-      }
+      await routeDraftCreate({
+        draftId,
+        serverId,
+        pending: pendingProject,
+        handoff:
+          payload.text.trim() || payload.attachments.length ? { kind: "send", payload } : null,
+        createHere: () => handleCreateFromInput(payload),
+      });
     },
-    [modelPickerProject, handleCreateFromInput, draftId, serverId],
+    [draftId, serverId, pendingProject, handleCreateFromInput],
   );
+  const startVoiceInProject = useCallback(() => {
+    void routeDraftCreate({
+      draftId,
+      serverId,
+      pending: pendingProject,
+      handoff: { kind: "voice" },
+      createHere: handleStartVoice,
+    }).catch((error: unknown) =>
+      toast.error(error instanceof Error ? error.message : String(error)),
+    );
+  }, [draftId, serverId, pendingProject, handleStartVoice, toast]);
+  const createCommandInProject = useCallback(() => {
+    if (!pendingProject) return handleCreateAgentForCommand();
+    return new Promise<string>((resolve, reject) => {
+      void routeDraftCreate({
+        draftId,
+        serverId,
+        pending: pendingProject,
+        handoff: { kind: "command", resolve, reject },
+        createHere: () => {},
+      }).catch(reject);
+    });
+  }, [draftId, serverId, pendingProject, handleCreateAgentForCommand]);
   // CUSTOM(model-picker-focus): ←/↑/↓/→ only drive this draft while its composer has the caret.
   const composerKeyboardTargetId = `draft-tab:${tabId}`;
   // CUSTOM(task-shortcuts): only an untouched prompt yields arrow keys to draft selection.
@@ -944,8 +982,8 @@ export function WorkspaceDraftComposer({
         commandDraft={composerState.commandDraft}
         agentControls={composerAgentControls}
         isCompactLayout={isCompactComposerLayout}
-        onStartVoice={voice ? handleStartVoice : undefined}
-        onCreateAgentForCommand={handleCreateAgentForCommand}
+        onStartVoice={voice ? startVoiceInProject : undefined}
+        onCreateAgentForCommand={createCommandInProject}
       />
     </View>
   );

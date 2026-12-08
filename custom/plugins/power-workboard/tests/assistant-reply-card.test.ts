@@ -34,8 +34,12 @@ vi.mock("../client/assistant/pm-board/pm-cards-query", () => ({
   useRefreshPmCards: () => async () => {},
 }));
 vi.mock("../client/assistant/task-states-query", () => ({
-  useCitedTaskStates: (_host: string, ids: readonly string[]) => {
-    taskStates.calls.push([...ids]);
+  useCitedTaskStates: (
+    _host: string,
+    ids: readonly string[],
+    createdIds: readonly string[] = [],
+  ) => {
+    taskStates.calls.push([...ids, ...createdIds]);
     return { data: taskStates.data, isError: false };
   },
 }));
