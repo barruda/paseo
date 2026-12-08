@@ -1,3 +1,4 @@
+import { watchDraftDiscard } from "./draft-discard";
 import { draftCreationKey } from "@/composer/draft/creation-key";
 import type { WorkspaceDraftTabSetup } from "@/workspace-tabs/model";
 import { useTaskNavigationStore } from "@/task-navigation/store";
@@ -110,13 +111,16 @@ export function useDraftTabProjectSource(
         const rootPath = getHostProjectSourceDirectory(project, serverId);
         if (!projectId || !rootPath) throw new Error("Project directory is unavailable");
         if (!client) throw new Error("Host is disconnected");
-        return waitForDraftCreation(client, () =>
-          createProjectWorkspace(
-            client,
-            serverId,
-            { projectId, rootPath },
-            draftCreationKey(`draft-project:${draftId ?? tabId}`, { projectId, rootPath }),
-          ),
+        return waitForDraftCreation(
+          client,
+          () =>
+            createProjectWorkspace(
+              client,
+              serverId,
+              { projectId, rootPath },
+              draftCreationKey(`draft-project:${draftId ?? tabId}`, { projectId, rootPath }),
+            ),
+          draftId ? (onDiscard) => watchDraftDiscard(draftId, onDiscard) : undefined,
         );
       };
       return flight.current.run(viewKey, () =>

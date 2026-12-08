@@ -1717,58 +1717,59 @@ function ComposerContentImpl({
       resolved: { command: (typeof pluginClientSlashCommands)[number]; args: string },
       outgoingAttachments: ComposerAttachment[],
     ): boolean => {
-      if (pendingCommandProject && resolved.command.context === "workspace") {
-        setSendError("Confirm the project in the picker before running this workspace command.");
-        return true;
-      }
-      // CUSTOM(btw): keep the draft intact until its image bytes have been read.
-      const run = async () => {
-        const images =
-          outgoingAttachments.length > 0
-            ? await encodeImages(
-                outgoingAttachments.flatMap((attachment) =>
-                  attachment.kind === "image" ? [attachment.metadata] : [],
+      executePluginClientSlashCommand({
+        args: resolved.args,
+        projectPreview: pendingCommandProject
+          ? {
+              context: resolved.command.context,
+              onConfirmationRequired: () =>
+                setSendError(
+                  "Confirm the project in the picker before running this workspace command.",
                 ),
-              )
-            : undefined;
-        if (outgoingAttachments.length > 0 && images?.length !== outgoingAttachments.length) {
-          throw new Error("Failed to encode plugin command images."); // CUSTOM(btw)
-        }
-        if (blurOnSubmit) messageInputRef.current?.blur();
-        if (!pendingCommandProject) {
-          clearDraft("sent");
-          replaceUserInput("");
-          setSelectedAttachments([]);
-          resetSuppression();
-        }
-        setSendError(null);
-        executePluginClientSlashCommand({
-          command: resolved.command,
-          args: resolved.args,
-          images,
-          onError(error) {
-            console.error("[Composer] Failed to run plugin client slash command:", error);
-            toastErrorRef.current(error instanceof Error ? error.message : String(error));
+            }
+          : undefined,
+        command: {
+          async run(args) {
+            // CUSTOM(btw): keep attachment references until the image bytes are read.
+            let images: Awaited<ReturnType<typeof encodeImages>> | undefined;
+            if (outgoingAttachments.length > 0) {
+              setIsProcessing(true);
+              try {
+                images = await encodeImages(
+                  outgoingAttachments.flatMap((attachment) =>
+                    attachment.kind === "image" ? [attachment.metadata] : [],
+                  ),
+                );
+                if (images?.length !== outgoingAttachments.length) {
+                  throw new Error("Failed to encode plugin command images.");
+                }
+              } finally {
+                setIsProcessing(false);
+              }
+            }
+            if (blurOnSubmit) messageInputRef.current?.blur();
+            if (submitBehavior !== "preserve-and-lock") {
+              clearDraft("sent");
+              replaceUserInput("");
+              setSelectedAttachments([]);
+              resetSuppression();
+            }
+            setSendError(null);
+            await resolved.command.run(args, images ? { images } : undefined);
           },
-        });
-      };
-      if (outgoingAttachments.length === 0) {
-        void run();
-      } else {
-        setIsProcessing(true);
-        void run()
-          .catch((error) => {
-            console.error("[Composer] Failed to encode plugin command images:", error);
-            toastErrorRef.current(error instanceof Error ? error.message : String(error));
-          })
-          .finally(() => setIsProcessing(false));
-      }
+        },
+        onError(error) {
+          console.error("[Composer] Failed to run plugin client slash command:", error);
+          toastErrorRef.current(error instanceof Error ? error.message : String(error));
+        },
+      });
       return true;
     },
     [
       blurOnSubmit,
       clearDraft,
       pendingCommandProject,
+      submitBehavior,
       replaceUserInput,
       resetSuppression,
       setSelectedAttachments,

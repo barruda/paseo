@@ -11650,7 +11650,10 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   handoff expires after two minutes even when the destination never mounts. Confirmation
   and agent creation each have a two-minute wait and end early when the host disconnects.
   The source must still be active when confirmation completes. Retrying the same content
-  can recover the result of the original RPC without sending it again. Workspace plugin
+  can recover the result of the original RPC without sending it again. Closing the draft cancels
+  its waits. The client keeps the latest creation per draft for up to four minutes so a late
+  response can be recovered after the two-minute UI wait. A changed submission replaces that
+  entry. Workspace plugin
   commands require explicit project confirmation while the picker shows a preview.
   Voice and agent commands also start in the confirmed workspace. Concurrent confirmations share the
   same workspace creation, and the first requested action owns the handoff to the destination.

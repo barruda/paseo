@@ -120,7 +120,8 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
   const { t } = useTranslation();
   const [localMachine, dispatch] = useReducer(
     reducer<TDraftAgent>,
-    initialAttempt,
+    // A bounded request derives its preview from the live attempt on remount.
+    waitForCreation ? null : initialAttempt,
     (attempt): DraftAgentMachineState<TDraftAgent> =>
       attempt
         ? prepareCreateAttempt(attempt, buildDraftAgent)
@@ -207,11 +208,15 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
         const resolved =
           error instanceof Error ? error : new Error(t("composer.errors.failedToCreateAgent"));
         dispatch({ type: "CREATE_FAILED", message: resolved.message });
-        markPendingCreateLifecycle({
-          draftId,
-          lifecycle: "abandoned",
-          errorMessage: resolved.message,
-        });
+        if (waitForCreation) {
+          useCreateFlowStore.getState().clear({ draftId });
+        } else {
+          markPendingCreateLifecycle({
+            draftId,
+            lifecycle: "abandoned",
+            errorMessage: resolved.message,
+          });
+        }
         onCreateError?.(resolved);
         throw error;
       }

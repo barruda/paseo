@@ -299,7 +299,7 @@ describe("draft project handoff", () => {
         const deliver = vi.fn();
         const attempt = () =>
           waitForDraftCreation(client, async (checkActive) => {
-            const agent = await cache.start("same draft and content", rpc);
+            const agent = await cache.start("draft", "same content", rpc);
             checkActive();
             deliver(agent);
             return agent;
@@ -312,6 +312,7 @@ describe("draft project handoff", () => {
         }[outcome]!;
         const rejected = expect(result).rejects.toThrow(message);
         await Promise.resolve();
+        await Promise.resolve();
         if (outcome === "timeout") await vi.advanceTimersByTimeAsync(120_000);
         else if (outcome === "disconnect") connectionChanged({ status: "connecting" });
         else fail(new Error(message));
@@ -321,6 +322,7 @@ describe("draft project handoff", () => {
 
         if (outcome === "failure") {
           const retry = attempt();
+          await Promise.resolve();
           await Promise.resolve();
           finish("agent");
           await expect(retry).resolves.toBe("agent");
@@ -338,6 +340,106 @@ describe("draft project handoff", () => {
       }
     },
   );
+
+  it("releases a superseded creation even when the old request rejects late", async () => {
+    const cache = createDraftCreationCache<string>();
+    let fail!: (error: Error) => void;
+    const previous = cache.start(
+      "draft",
+      "original",
+      () =>
+        new Promise((_, reject) => {
+          fail = reject;
+        }),
+    );
+    const current = cache.start("draft", "edited", async () => "edited agent");
+    const rejected = expect(previous).rejects.toThrow("late failure");
+    await Promise.resolve();
+    fail(new Error("late failure"));
+    await rejected;
+    expect(cache.start("draft", "edited", vi.fn())).toBe(current);
+    await expect(current).resolves.toBe("edited agent");
+  });
+
+  it("ends the wait and releases its RPC when discarded, even if the draft reopens", async () => {
+    const listeners = new Set<() => void>();
+    const watch = (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    };
+    const client = { subscribeConnectionStatus: () => () => {} };
+    const cache = createDraftCreationCache<string>();
+    let finish!: (value: string) => void;
+    const rpc = vi.fn(
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const deliver = vi.fn();
+    const promise = waitForDraftCreation(
+      client,
+      async (checkActive) => {
+        const result = await cache.start("draft", "command", rpc, watch);
+        checkActive();
+        deliver(result);
+      },
+      watch,
+    );
+    const rejected = expect(promise).rejects.toThrow("Draft was closed");
+    await Promise.resolve();
+    await Promise.resolve();
+    for (const listener of listeners) listener();
+    await rejected;
+    expect(listeners.size).toBe(0);
+    finish("closed agent");
+    await expect(
+      cache.start("draft", "command", async () => "reopened agent", watch),
+    ).resolves.toBe("reopened agent");
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("rejects a queued command on discard and does not run it after reopening", async () => {
+    let discard!: () => void;
+    const resolve = vi.fn();
+    const reject = vi.fn();
+    const unsubscribe = vi.fn();
+    const store = useDraftProjectHandoffStore.getState();
+    await routeDraftCreate({
+      draftId: "command-draft",
+      serverId: "host",
+      pending: { confirm: async () => ({ id: "destination" }) },
+      handoff: { kind: "command", resolve, reject },
+      createHere: vi.fn(),
+      watchDiscard: (listener) => {
+        discard = listener;
+        return unsubscribe;
+      },
+    });
+    discard();
+    expect(reject).toHaveBeenCalledExactlyOnceWith(new Error("Draft was closed"));
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(store.consume("command-draft", "host", "destination", Date.now())).toBeNull();
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("expires pending requests and late results after the retry window", async () => {
+    vi.useFakeTimers();
+    try {
+      const cache = createDraftCreationCache<string>();
+      const never = new Promise<string>(() => {});
+      void cache.start("pending", "key", () => never);
+      await cache.start("late", "key", async () => "old");
+      await vi.advanceTimersByTimeAsync(240_000);
+      for (const draft of ["pending", "late"]) {
+        await expect(cache.start(draft, "key", async () => "new")).resolves.toBe("new");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("shares a flight and releases it after success or rejection", async () => {
     const flight = createSingleFlight<number>();

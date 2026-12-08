@@ -1,3 +1,4 @@
+import { watchDraftDiscard } from "@/model-picker/draft-discard";
 // CUSTOM(draft-project-browse): transfer a pending first message to the selected project.
 import {
   useDraftProjectHandoffStore,
@@ -221,56 +222,63 @@ async function submitDraftCreateRequest(input: {
     attachments,
     worktree: input.worktree,
   });
-  const result = await draftCreations.start(creationKey, async () => {
-    // CUSTOM(jev-router): a first message typed by the user may start on a cheaper model; the
-    // labels record Jev's pick either way.
-    const { config, createOptions: jevOptions } = await routeDraftAgent({
-      serverId: input.serverId,
-      prompt: text,
-      images,
-      autoSubmitted: Boolean(autoSubmitConfig),
-      attachments,
-      config: selectedConfig,
-    });
-
-    // CUSTOM(draft-composer-ready): what the flame and critic were set to before the session.
-    const extras = draftComposerCreateExtras({
-      draftKey: input.draftId,
-      prompt: text,
-      labels: jevOptions.labels,
-    });
-
-    const attachmentsArray = Array.isArray(attachments) ? attachments : undefined;
-    const request = {
-      config: withDraftAgentTitle(input.draftId, config), // CUSTOM(draft-agent-title)
-      workspaceId,
-      initialPrompt: extras.prompt, // CUSTOM(draft-composer-ready)
-      clientMessageId: attempt.clientMessageId,
-      ...extras.createOptions, // CUSTOM(jev-router, draft-composer-ready): labels
-      ...(Object.keys(composerState.metadata).length > 0
-        ? { metadata: composerState.metadata }
-        : {}),
-      ...(imagesData && imagesData.length > 0 ? { images: imagesData } : {}),
-      ...(attachmentsArray && attachmentsArray.length > 0 ? { attachments: attachmentsArray } : {}),
-    };
-    input.checkActive?.();
-    // CUSTOM(draft-worktree): a new worktree gets its own workspace, created with the agent.
-    if (input.worktree) {
-      const { workspaceId: _sourceWorkspaceId, ...agent } = request;
-      return createDraftAgentInWorktree({
-        client,
+  const result = await draftCreations.start(
+    input.draftId,
+    creationKey,
+    async () => {
+      // CUSTOM(jev-router): a first message typed by the user may start on a cheaper model; the
+      // labels record Jev's pick either way.
+      const { config, createOptions: jevOptions } = await routeDraftAgent({
         serverId: input.serverId,
-        draftId: input.draftId,
-        sourceDirectory: workspaceDirectory,
-        worktree: input.worktree,
-        agent,
+        prompt: text,
+        images,
+        autoSubmitted: Boolean(autoSubmitConfig),
+        attachments,
+        config: selectedConfig,
       });
-    }
-    return client.createAgent({
-      ...request,
-      idempotencyKey: creationKey,
-    });
-  });
+
+      // CUSTOM(draft-composer-ready): what the flame and critic were set to before the session.
+      const extras = draftComposerCreateExtras({
+        draftKey: input.draftId,
+        prompt: text,
+        labels: jevOptions.labels,
+      });
+
+      const attachmentsArray = Array.isArray(attachments) ? attachments : undefined;
+      const request = {
+        config: withDraftAgentTitle(input.draftId, config), // CUSTOM(draft-agent-title)
+        workspaceId,
+        initialPrompt: extras.prompt, // CUSTOM(draft-composer-ready)
+        clientMessageId: attempt.clientMessageId,
+        ...extras.createOptions, // CUSTOM(jev-router, draft-composer-ready): labels
+        ...(Object.keys(composerState.metadata).length > 0
+          ? { metadata: composerState.metadata }
+          : {}),
+        ...(imagesData && imagesData.length > 0 ? { images: imagesData } : {}),
+        ...(attachmentsArray && attachmentsArray.length > 0
+          ? { attachments: attachmentsArray }
+          : {}),
+      };
+      input.checkActive?.();
+      // CUSTOM(draft-worktree): a new worktree gets its own workspace, created with the agent.
+      if (input.worktree) {
+        const { workspaceId: _sourceWorkspaceId, ...agent } = request;
+        return createDraftAgentInWorktree({
+          client,
+          serverId: input.serverId,
+          draftId: input.draftId,
+          sourceDirectory: workspaceDirectory,
+          worktree: input.worktree,
+          agent,
+        });
+      }
+      return client.createAgent({
+        ...request,
+        idempotencyKey: creationKey,
+      });
+    },
+    (onDiscard) => watchDraftDiscard(input.draftId, onDiscard),
+  );
   input.checkActive?.();
   await applyDraftComposerExtras({
     client,
@@ -280,7 +288,7 @@ async function submitDraftCreateRequest(input: {
     prompt: text,
   });
   input.checkActive?.();
-  draftCreations.acknowledge(creationKey);
+  draftCreations.acknowledge(input.draftId, creationKey);
 
   return {
     agentId: result.id,
@@ -549,6 +557,10 @@ export function WorkspaceDraftComposer({
   // CUSTOM(draft-worktree): Tasks mode has no New workspace step, so the draft offers the worktree.
   const worktreeSource = useDraftWorktreeSource(serverId, workspaceId, !pendingAutoSubmit);
 
+  const watchDiscard = useCallback(
+    (onDiscard: () => void) => watchDraftDiscard(draftId, onDiscard),
+    [draftId],
+  );
   const { formErrorMessage, isSubmitting, handleCreateFromInput, continueCreateFromAttempt } =
     useDraftAgentCreateFlow<Agent, AgentSnapshotPayload>({
       draftId,
@@ -586,7 +598,7 @@ export function WorkspaceDraftComposer({
           composerState,
           selectModelMessage: t("workspaceSetup.errors.selectModel"),
         }),
-      waitForCreation: (run) => waitForDraftCreation(client, run),
+      waitForCreation: (run) => waitForDraftCreation(client, run, watchDiscard),
       createRequest: async ({ attempt, text, images, attachments, cwd, checkActive }) => {
         if (pendingAutoSubmit?.agentCreation) {
           const result = await pendingAutoSubmit.agentCreation.result;
@@ -833,11 +845,11 @@ export function WorkspaceDraftComposer({
   const submitDraft = useCallback(
     (payload: MessagePayload) =>
       submitDraftInProject(
-        { draftId, serverId, client, pending: pendingProject },
+        { draftId, serverId, client, pending: pendingProject, watchDiscard },
         payload,
         handleCreateFromInput,
       ),
-    [draftId, serverId, client, pendingProject, handleCreateFromInput],
+    [draftId, serverId, client, pendingProject, watchDiscard, handleCreateFromInput],
   );
   const startVoiceInProject = useCallback(() => {
     void routeDraftCreate({
@@ -845,25 +857,33 @@ export function WorkspaceDraftComposer({
       serverId,
       client,
       pending: pendingProject,
+      watchDiscard,
       handoff: { kind: "voice" },
       createHere: handleStartVoice,
     }).catch((error: unknown) =>
       toast.error(error instanceof Error ? error.message : String(error)),
     );
-  }, [draftId, serverId, client, pendingProject, handleStartVoice, toast]);
+  }, [draftId, serverId, client, pendingProject, watchDiscard, handleStartVoice, toast]);
   const createCommandInProject = useCallback(() => {
-    if (!pendingProject) return handleCreateAgentForCommand();
-    return new Promise<string>((resolve, reject) => {
+    let unwatch: (() => void) | undefined;
+    const command = new Promise<string>((resolve, reject) => {
+      unwatch = watchDiscard(() => reject(new Error("Draft was closed")));
+      if (!pendingProject) {
+        void handleCreateAgentForCommand().then(resolve, reject);
+        return;
+      }
       void routeDraftCreate({
         draftId,
         serverId,
         client,
         pending: pendingProject,
+        watchDiscard,
         handoff: { kind: "command", resolve, reject },
         createHere: () => {},
       }).catch(reject);
     });
-  }, [draftId, serverId, client, pendingProject, handleCreateAgentForCommand]);
+    return command.finally(() => unwatch?.());
+  }, [draftId, serverId, client, pendingProject, watchDiscard, handleCreateAgentForCommand]);
   // CUSTOM(model-picker-focus): ←/↑/↓/→ only drive this draft while its composer has the caret.
   const composerKeyboardTargetId = `draft-tab:${tabId}`;
   // CUSTOM(task-shortcuts): only an untouched prompt yields arrow keys to draft selection.
