@@ -71,8 +71,19 @@ export function executePluginClientSlashCommand(input: {
   command: { run(args: string): Promise<void> };
   args: string;
   onError(error: unknown): void;
+  onStart?(): void;
+  // CUSTOM(draft-project-browse): a workspace command is still bound to the source workspace.
+  projectPreview?: {
+    context: "workspace" | "agent";
+    onConfirmationRequired(): void;
+  };
 }): void {
+  if (input.projectPreview?.context === "workspace") {
+    input.projectPreview.onConfirmationRequired();
+    return;
+  }
   try {
+    input.onStart?.();
     void input.command.run(input.args).catch(input.onError);
   } catch (error) {
     input.onError(error);

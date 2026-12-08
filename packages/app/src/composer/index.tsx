@@ -1711,17 +1711,31 @@ function ComposerContentImpl({
     ],
   );
 
+  const pendingCommandProject = agentControls?.modelPickerProject?.pendingId;
   const runPluginClientSlashCommand = useCallback(
     (resolved: { command: (typeof pluginClientSlashCommands)[number]; args: string }): boolean => {
-      if (blurOnSubmit) messageInputRef.current?.blur();
-      clearDraft("sent");
-      replaceUserInput("");
-      setSelectedAttachments([]);
-      resetSuppression();
-      setSendError(null);
       executePluginClientSlashCommand({
         command: resolved.command,
         args: resolved.args,
+        projectPreview: pendingCommandProject
+          ? {
+              context: resolved.command.context,
+              onConfirmationRequired: () =>
+                setSendError(
+                  "Confirm the project in the picker before running this workspace command.",
+                ),
+            }
+          : undefined,
+        onStart() {
+          if (blurOnSubmit) messageInputRef.current?.blur();
+          if (!pendingCommandProject) {
+            clearDraft("sent");
+            replaceUserInput("");
+            setSelectedAttachments([]);
+            resetSuppression();
+          }
+          setSendError(null);
+        },
         onError(error) {
           console.error("[Composer] Failed to run plugin client slash command:", error);
           toastErrorRef.current(error instanceof Error ? error.message : String(error));
@@ -1729,7 +1743,14 @@ function ComposerContentImpl({
       });
       return true;
     },
-    [blurOnSubmit, clearDraft, replaceUserInput, resetSuppression, setSelectedAttachments],
+    [
+      blurOnSubmit,
+      clearDraft,
+      pendingCommandProject,
+      replaceUserInput,
+      resetSuppression,
+      setSelectedAttachments,
+    ],
   );
 
   const { pickImages } = useImageAttachmentPicker();

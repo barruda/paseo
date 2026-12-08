@@ -3,6 +3,8 @@ import {
   useDraftProjectHandoffStore,
   routeDraftCreate,
   applyDraftHandoff,
+  createDraftCreationCache,
+  waitForDraftCreation,
   submitDraftInProject,
 } from "@/model-picker/draft-project-handoff";
 import type { MessagePayload } from "@/composer/types";
@@ -143,10 +145,14 @@ function resolveDraftModeId(input: {
   return null;
 }
 
+// CUSTOM(draft-project-browse): a retry can observe the original agent creation.
+const draftCreations = createDraftCreationCache<AgentSnapshotPayload>();
+
 async function submitDraftCreateRequest(input: {
   draftId: string;
   serverId: string;
   attempt: { clientMessageId: string };
+  checkActive?: () => void;
   text: string;
   images?: UserMessageImageAttachment[];
   attachments?: unknown;
@@ -204,60 +210,68 @@ async function submitDraftCreateRequest(input: {
       autoSubmitConfig?.thinkingOptionId ?? (composerState.effectiveThinkingOptionId || undefined),
     providerOptions: autoSubmitConfig?.providerOptions ?? composerState.providerOptions,
   });
-  // CUSTOM(jev-router): a first message typed by the user may start on a cheaper model; the
-  // labels record Jev's pick either way.
-  const { config, createOptions: jevOptions } = await routeDraftAgent({
-    serverId: input.serverId,
-    prompt: text,
-    images,
-    autoSubmitted: Boolean(autoSubmitConfig),
-    attachments,
-    config: selectedConfig,
-  });
-
-  // CUSTOM(draft-composer-ready): what the flame and critic were set to before the session.
-  const extras = draftComposerCreateExtras({
-    draftKey: input.draftId,
-    prompt: text,
-    labels: jevOptions.labels,
-  });
-
-  const attachmentsArray = Array.isArray(attachments) ? attachments : undefined;
   const imagesData = await encodeImages(images);
-  const request = {
-    config: withDraftAgentTitle(input.draftId, config), // CUSTOM(draft-agent-title)
+  input.checkActive?.();
+  const creationKey = draftCreationKey(input.draftId, {
+    serverId: input.serverId,
     workspaceId,
-    initialPrompt: extras.prompt, // CUSTOM(draft-composer-ready)
-    clientMessageId: attempt.clientMessageId,
-    ...extras.createOptions, // CUSTOM(jev-router, draft-composer-ready): labels
-    ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
-    ...(imagesData && imagesData.length > 0 ? { images: imagesData } : {}),
-    ...(attachmentsArray && attachmentsArray.length > 0 ? { attachments: attachmentsArray } : {}),
-  };
-  // CUSTOM(draft-worktree): a new worktree gets its own workspace, created with the agent.
-  if (input.worktree) {
-    const { workspaceId: _sourceWorkspaceId, ...agent } = request;
-    const result = await createDraftAgentInWorktree({
-      client,
-      serverId: input.serverId,
-      draftId: input.draftId,
-      sourceDirectory: workspaceDirectory,
-      worktree: input.worktree,
-      agent,
-    });
-    await applyDraftComposerExtras({
-      client,
-      serverId: input.serverId,
-      draftKey: input.draftId,
-      agentId: result.id,
-      prompt: text,
-    });
-    return { agentId: result.id, result };
-  }
-  const result = await client.createAgent({
-    ...request,
-    idempotencyKey: draftCreationKey(input.draftId, request),
+    config: selectedConfig,
+    text,
+    imagesData,
+    attachments,
+    worktree: input.worktree,
   });
+  const result = await draftCreations.start(creationKey, async () => {
+    // CUSTOM(jev-router): a first message typed by the user may start on a cheaper model; the
+    // labels record Jev's pick either way.
+    const { config, createOptions: jevOptions } = await routeDraftAgent({
+      serverId: input.serverId,
+      prompt: text,
+      images,
+      autoSubmitted: Boolean(autoSubmitConfig),
+      attachments,
+      config: selectedConfig,
+    });
+
+    // CUSTOM(draft-composer-ready): what the flame and critic were set to before the session.
+    const extras = draftComposerCreateExtras({
+      draftKey: input.draftId,
+      prompt: text,
+      labels: jevOptions.labels,
+    });
+
+    const attachmentsArray = Array.isArray(attachments) ? attachments : undefined;
+    const request = {
+      config: withDraftAgentTitle(input.draftId, config), // CUSTOM(draft-agent-title)
+      workspaceId,
+      initialPrompt: extras.prompt, // CUSTOM(draft-composer-ready)
+      clientMessageId: attempt.clientMessageId,
+      ...extras.createOptions, // CUSTOM(jev-router, draft-composer-ready): labels
+      ...(Object.keys(composerState.metadata).length > 0
+        ? { metadata: composerState.metadata }
+        : {}),
+      ...(imagesData && imagesData.length > 0 ? { images: imagesData } : {}),
+      ...(attachmentsArray && attachmentsArray.length > 0 ? { attachments: attachmentsArray } : {}),
+    };
+    input.checkActive?.();
+    // CUSTOM(draft-worktree): a new worktree gets its own workspace, created with the agent.
+    if (input.worktree) {
+      const { workspaceId: _sourceWorkspaceId, ...agent } = request;
+      return createDraftAgentInWorktree({
+        client,
+        serverId: input.serverId,
+        draftId: input.draftId,
+        sourceDirectory: workspaceDirectory,
+        worktree: input.worktree,
+        agent,
+      });
+    }
+    return client.createAgent({
+      ...request,
+      idempotencyKey: creationKey,
+    });
+  });
+  input.checkActive?.();
   await applyDraftComposerExtras({
     client,
     serverId: input.serverId,
@@ -265,6 +279,8 @@ async function submitDraftCreateRequest(input: {
     agentId: result.id,
     prompt: text,
   });
+  input.checkActive?.();
+  draftCreations.acknowledge(creationKey);
 
   return {
     agentId: result.id,
@@ -570,7 +586,8 @@ export function WorkspaceDraftComposer({
           composerState,
           selectModelMessage: t("workspaceSetup.errors.selectModel"),
         }),
-      createRequest: async ({ attempt, text, images, attachments, cwd }) => {
+      waitForCreation: (run) => waitForDraftCreation(client, run),
+      createRequest: async ({ attempt, text, images, attachments, cwd, checkActive }) => {
         if (pendingAutoSubmit?.agentCreation) {
           const result = await pendingAutoSubmit.agentCreation.result;
           return { agentId: result.id, result };
@@ -579,6 +596,7 @@ export function WorkspaceDraftComposer({
           draftId,
           serverId,
           attempt,
+          checkActive,
           text,
           images,
           attachments,
@@ -753,6 +771,7 @@ export function WorkspaceDraftComposer({
     tabId,
     projectSetup,
     draftId, // CUSTOM(draft-project-move)
+    isPaneFocused,
   );
   // CUSTOM(draft-project-browse): dispatch creation only in the confirmed destination.
   const pendingHandoff = useDraftProjectHandoffStore((state) => {
@@ -760,8 +779,13 @@ export function WorkspaceDraftComposer({
     return pending?.serverId === serverId && pending.workspaceId === workspaceId ? pending : null;
   });
   useEffect(() => {
+    if (pendingHandoff && !isConnected) {
+      pendingHandoff.expire(new Error("Host is disconnected"));
+      return;
+    }
     if (
       !pendingHandoff ||
+      !isPaneFocused ||
       !workspaceFields ||
       !draftInput.isHydrated ||
       !draftWorkingDirectory ||
@@ -788,6 +812,8 @@ export function WorkspaceDraftComposer({
     });
   }, [
     pendingHandoff,
+    isConnected,
+    isPaneFocused,
     workspaceFields,
     draftInput.isHydrated,
     draftWorkingDirectory,
@@ -807,35 +833,37 @@ export function WorkspaceDraftComposer({
   const submitDraft = useCallback(
     (payload: MessagePayload) =>
       submitDraftInProject(
-        { draftId, serverId, pending: pendingProject },
+        { draftId, serverId, client, pending: pendingProject },
         payload,
         handleCreateFromInput,
       ),
-    [draftId, serverId, pendingProject, handleCreateFromInput],
+    [draftId, serverId, client, pendingProject, handleCreateFromInput],
   );
   const startVoiceInProject = useCallback(() => {
     void routeDraftCreate({
       draftId,
       serverId,
+      client,
       pending: pendingProject,
       handoff: { kind: "voice" },
       createHere: handleStartVoice,
     }).catch((error: unknown) =>
       toast.error(error instanceof Error ? error.message : String(error)),
     );
-  }, [draftId, serverId, pendingProject, handleStartVoice, toast]);
+  }, [draftId, serverId, client, pendingProject, handleStartVoice, toast]);
   const createCommandInProject = useCallback(() => {
     if (!pendingProject) return handleCreateAgentForCommand();
     return new Promise<string>((resolve, reject) => {
       void routeDraftCreate({
         draftId,
         serverId,
+        client,
         pending: pendingProject,
         handoff: { kind: "command", resolve, reject },
         createHere: () => {},
       }).catch(reject);
     });
-  }, [draftId, serverId, pendingProject, handleCreateAgentForCommand]);
+  }, [draftId, serverId, client, pendingProject, handleCreateAgentForCommand]);
   // CUSTOM(model-picker-focus): ←/↑/↓/→ only drive this draft while its composer has the caret.
   const composerKeyboardTargetId = `draft-tab:${tabId}`;
   // CUSTOM(task-shortcuts): only an untouched prompt yields arrow keys to draft selection.

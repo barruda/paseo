@@ -11558,14 +11558,12 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
 - **Re-apply:** Restore the `compactSidebarRows` boolean with a false default. Apply half the shared tree padding to Files and Changes rows, and reduce the fixed Docs row heights while preserving their content.
 - **Verify:** Toggle Compact sidebar rows and compare Files, Changes, and Docs. Reopen the desktop app and check that the preference persists.
 
-## pm-reply-created, pm-reply-labels: the PM's `criei` lines show the project and column, and `seu` reads "Pra você"
+## pm-reply-created: the PM's `criei` lines show the project and column
 
 - **Added:** 2026-12-08
 - **Commit:** `custom: show project and creation column on PM created lines, relabel the seu pill`
 - **Why:** In the Project Manager's chat a `feito: criei <title>` line gave no hint of the ticket's
-  project or of where it landed, and the user found "seu: X" / "seu: nada" confusing (card
-  pm-cacae642, option a4). The `seu` pill also sat at the far right, away from the `próximo` chip it
-  answers.
+  project or where it landed.
 - **What:**
   - **`criei` lines.** The task's project icon (the board's `ProjectIcon`, with the project's
     accent, letter fill and image) before the title, and a discreet chip after it with the column
@@ -11578,22 +11576,24 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
     The card adds its `criei` ids to the same per-host query its `seu` ids use. The poll reserves
     capacity for `seu` before adding creation ids. Project lookup uses the board's workspace
     fallback for older tasks. Project images come from `workboard.project-icons`, cached for 5 minutes.
-  - **`seu` pill.** Right after the `próximo` chip instead of the right margin, labelled
-    "Pra você: X" and "Nada pra você agora" ("For you:" / "Nothing for you now" in English). The
-    protocol key stays `seu` and the parser is unchanged.
 - **Core files touched:** none.
-- **Re-apply:** Plugin-only, marked `CUSTOM(pm-reply-created)` / `CUSTOM(pm-reply-labels)` in
-  `custom/plugins/power-workboard`: `shared/model.ts` (`createdStage` on the task and in `newTask`),
-  `shared/reply-task-sync.ts` (the two state fields, `createdColumnLabel`, `replyCreatedView`,
-  `createdTaskIds`), `server/workboard.ts` (`replyTaskStates` passes the inventory's projects),
-  `client/project-icons.ts` (`useHostProjectIcons`), `client/assistant/reports-strings.ts`
-  (`forYou`, `nothingForYou`) and `client/assistant/AssistantReplyCard.tsx` (`lead`/`trail` on
-  `IconLine`, `CreatedProjectIcon`, `ColumnChip`, the labels, no `marginLeft: "auto"` on the `seal`
-  and `yours` styles). Doc: `docs/assistant-reply-protocol.md` (`feito` and `seu`).
-- **Verify:** `tests/assistant-reply-card.test.ts` and `tests/reply-task-sync.test.ts` in the
-  plugin. After a `plugin reload power-workboard`, ask the Project Manager to create a ticket: its
-  `criei` line shows the project icon and "Backlog" or "Ready"; the pill under the block reads
-  "Pra você: …" or "Nada pra você agora" next to the `próximo` chip.
+- **Re-apply:** Follow `CUSTOM(pm-reply-created)` in the Power Workboard plugin. Record
+  `createdStage` at creation and return the optional project and column from the assistant's
+  task-state query. Reuse the board's project icons in `AssistantReplyCard.tsx`.
+- **Verify:** Run `tests/assistant-reply-card.test.ts` and `tests/reply-task-sync.test.ts`.
+  After plugin reload, ask the PM to create a ticket and check its project icon and column.
+
+## pm-reply-labels: show "Pra você" beside the PM's next action
+
+- **Added:** 2026-12-08
+- **Commit:** `custom: show project and creation column on PM created lines, relabel the seu pill`
+- **Why:** The user chose option a4 in card pm-cacae642 to make the `seu` pill clearer.
+- **What:** "Pra você: X" and "Nada pra você agora" ("For you: X" and "Nothing for you now")
+  appear next to the `próximo` chip. The protocol still uses `seu`.
+- **Core files touched:** none.
+- **Re-apply:** Follow `CUSTOM(pm-reply-labels)` in `client/assistant/AssistantReplyCard.tsx`
+  and use `forYou` and `nothingForYou` from `reports-strings.ts`.
+- **Verify:** Run `tests/assistant-reply-card.test.ts` and check both pill states after plugin reload.
 
 ## draft-project-browse: ↑/↓ in an empty agent tab no longer create workspaces
 
@@ -11608,12 +11608,17 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   from a pending project is carried across the move (`draft-project-handoff.ts`) and sent as the
   first message once the draft is ready in the new workspace. The composer keeps the persisted
   draft and its attachment references until the destination confirms agent creation. An unconsumed
-  handoff expires after two minutes even when the destination never mounts, releasing waiting sends
-  and commands.
-  Voice and commands also start in the confirmed workspace. Concurrent confirmations share the
+  handoff expires after two minutes even when the destination never mounts. Confirmation
+  and agent creation each have a two-minute wait and end early when the host disconnects.
+  The source must still be active when confirmation completes. Retrying the same content
+  can recover the result of the original RPC without sending it again. Workspace plugin
+  commands require explicit project confirmation while the picker shows a preview.
+  Voice and agent commands also start in the confirmed workspace. Concurrent confirmations share the
   same workspace creation, and the first requested action owns the handoff to the destination.
 - **Core files touched:** `packages/app/src/model-picker/{project.ts,use-draft-tab-project-source.ts,draft-project-handoff.ts}`,
-  `packages/app/src/composer/{draft/workspace-tab.tsx,index.tsx,project-icon.tsx}`.
+  `packages/app/src/composer/{draft/create-flow.ts,draft/workspace-tab.tsx,index.tsx,project-icon.tsx}`,
+  `packages/app/src/new-agent-projects/create-project-workspace.ts` and
+  `packages/app/src/plugins/client-slash-commands/{index.ts,model.ts}`.
 - **Re-apply:** `ModelPickerProjectSource` gets optional `pendingId` and `browse`;
   `planProjectPick` still selects the pending id. `useDraftTabProjectSource` keeps `pendingId` in
   state, routes `browse`/`select` through one step planned by `planDraftProjectStep` (move, pending,
@@ -11621,7 +11626,9 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   `onSubmitMessage` confirms a pending project first (with `allowEmptySubmit` while one is pending)
   and queues the payload, which an effect in the destination draft consumes. Use the composer's
   preserve-and-lock submit behavior and settle the source submit from the destination create result.
-  Start the handoff expiration timer on enqueue. Route voice and
+  Bound the queue and each creation wait, check source focus before moving, and retain the
+  agent creation result for identical retries until the composer acknowledges it.
+  Require picker confirmation before running a workspace-scoped plugin command. Route voice and
   command creation through the same handoff. The project menu item
   confirms on click when it is the pending one, and the composer icon resolves the pending project.
 - **Verify:** `src/model-picker/project.test.ts` and `src/model-picker/draft-project-handoff.test.ts`

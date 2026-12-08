@@ -8,6 +8,80 @@ export type DraftProjectHandoff =
   | { kind: "command"; resolve(agentId: string): void; reject(error: Error): void };
 const handoffTimeoutMs = 120_000;
 
+interface CreationConnection {
+  subscribeConnectionStatus(listener: (state: { status: string }) => void): () => void;
+}
+
+// The client can recover an accepted creation on reconnect. Bound the UI wait separately and
+// let the caller reuse the creation key if the user retries.
+export async function waitForDraftCreation<T>(
+  client: CreationConnection | null,
+  run: (checkActive: () => void) => Promise<T>,
+): Promise<T> {
+  if (!client) throw new Error("Host is disconnected");
+  let failure: Error | undefined;
+  let interrupt!: (error: Error) => void;
+  const interrupted = new Promise<never>((_, reject) => {
+    interrupt = reject;
+  });
+  const stop = (error: Error) => {
+    failure ??= error;
+    interrupt(error);
+  };
+  const timer = setTimeout(() => stop(new Error("Project creation timed out")), handoffTimeoutMs);
+  const unsubscribe = client.subscribeConnectionStatus(({ status }) => {
+    if (status !== "connected") stop(new Error("Host is disconnected"));
+  });
+  const checkActive = () => {
+    if (failure) throw failure;
+  };
+  try {
+    return await Promise.race([
+      interrupted,
+      Promise.resolve().then(() => {
+        checkActive();
+        return run(checkActive);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    unsubscribe();
+  }
+}
+
+// Keep an ambiguous RPC available to an identical retry, even if routing the model again would
+// pick different options. Release it after a caller sees success or the RPC rejects.
+export function createDraftCreationCache<T>() {
+  const pending = new Map<string, Promise<T>>();
+  return {
+    start(key: string, run: () => Promise<T>): Promise<T> {
+      const existing = pending.get(key);
+      if (existing) return existing;
+      const creation = run().catch((error: unknown) => {
+        pending.delete(key);
+        throw error;
+      });
+      pending.set(key, creation);
+      return creation;
+    },
+    acknowledge(key: string) {
+      pending.delete(key);
+    },
+  };
+}
+
+export async function confirmActiveDraft<T>(
+  isActive: () => boolean,
+  getWorkspace: () => Promise<T>,
+  move: (workspace: T) => void,
+): Promise<T> {
+  if (!isActive()) throw new Error("Draft is no longer active");
+  const workspace = await getWorkspace();
+  if (!isActive()) throw new Error("Draft is no longer active");
+  move(workspace);
+  return workspace;
+}
+
 interface Request {
   draftId: string;
   serverId: string;
@@ -15,8 +89,9 @@ interface Request {
   handoff: DraftProjectHandoff;
   at: number;
   delivery?: { resolve(): void; reject(error: unknown): void };
+  client?: CreationConnection | null;
   cancelExpiry(): void;
-  expire(): void;
+  expire(error?: Error): void;
 }
 interface Store {
   pending: Record<string, Request>;
@@ -26,17 +101,28 @@ interface Store {
 export const useDraftProjectHandoffStore = create<Store>((set, get) => ({
   pending: {},
   request: (input) => {
-    const expire = () => {
+    const expire = (error = new Error("Project handoff expired")) => {
       if (get().pending[input.draftId] !== request) return;
       request.cancelExpiry();
       removePending(input.draftId);
-      const error = new Error("Project handoff expired");
       input.delivery?.reject(error);
       if (input.handoff.kind === "command") input.handoff.reject(error);
     };
     const timer = setTimeout(expire, handoffTimeoutMs);
-    const request = { ...input, expire, cancelExpiry: () => clearTimeout(timer) };
+    let unsubscribe: (() => void) | undefined;
+    const request = {
+      ...input,
+      expire,
+      cancelExpiry: () => {
+        clearTimeout(timer);
+        unsubscribe?.();
+      },
+    };
     set((state) => ({ pending: { ...state.pending, [input.draftId]: request } }));
+    unsubscribe = input.client?.subscribeConnectionStatus(({ status }) => {
+      if (status !== "connected") expire(new Error("Host is disconnected"));
+    });
+    if (get().pending[input.draftId] !== request) unsubscribe?.();
   },
   consume: (draftId, serverId, workspaceId, now) => {
     const request = get().pending[draftId];
@@ -63,6 +149,7 @@ function removePending(draftId: string) {
 interface RouteInput {
   draftId: string;
   serverId: string;
+  client?: CreationConnection | null;
   pending: { confirm(): Promise<{ id: string } | null> } | null;
   handoff: DraftProjectHandoff | null;
   createHere(): void | Promise<void>;
@@ -89,6 +176,7 @@ export async function routeDraftCreate(input: RouteInput): Promise<"here" | "mov
         serverId: input.serverId,
         workspaceId: workspace.id,
         handoff,
+        client: input.client,
         at: (input.now ?? Date.now)(),
       };
       if (handoff.kind === "send") {
@@ -105,7 +193,7 @@ export async function routeDraftCreate(input: RouteInput): Promise<"here" | "mov
   }
 }
 export async function submitDraftInProject(
-  input: Pick<RouteInput, "draftId" | "serverId" | "pending">,
+  input: Pick<RouteInput, "draftId" | "serverId" | "pending" | "client">,
   payload: MessagePayload,
   createHere: (payload: MessagePayload) => Promise<void>,
 ): Promise<void> {

@@ -9,6 +9,7 @@ export interface PluginClientSlashCommand {
   name: string;
   description: string;
   argumentHint: string;
+  context: "workspace" | "agent";
   run(args: string): Promise<void>;
 }
 
@@ -44,6 +45,7 @@ export function usePluginClientSlashCommands(input: {
             {
               pluginId: plugin.id,
               name: contribution.name,
+              context: contribution.context,
               description: plugin.i18n.resolve(contribution.description, plugin.locale),
               argumentHint: plugin.i18n.resolve(contribution.argumentHint, plugin.locale),
               async run(args: string) {

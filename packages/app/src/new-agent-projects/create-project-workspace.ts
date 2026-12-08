@@ -9,9 +9,10 @@ export async function createProjectWorkspace(
   client: NonNullable<ReturnType<typeof useHostRuntimeClient>>,
   serverId: string,
   project: { projectId: string; rootPath: string },
+  idempotencyKey = generateDraftId(), // CUSTOM(draft-project-browse): retry the same creation.
 ): Promise<WorkspaceDescriptor> {
   const payload = await client.createWorkspace({
-    idempotencyKey: generateDraftId(),
+    idempotencyKey,
     source: { kind: "directory", path: project.rootPath, projectId: project.projectId },
   });
   if (payload.error || !payload.workspace) {

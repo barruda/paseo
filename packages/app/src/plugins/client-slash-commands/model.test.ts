@@ -6,6 +6,34 @@ import {
 } from "./model";
 
 describe("plugin client slash commands", () => {
+  it("keeps the workspace command in the composer until the project is confirmed", () => {
+    const sourceCommand = { run: vi.fn().mockResolvedValue(undefined) };
+    const destinationCommand = { run: vi.fn().mockResolvedValue(undefined) };
+    const onStart = vi.fn();
+    const onConfirmationRequired = vi.fn();
+    const onError = vi.fn();
+    executePluginClientSlashCommand({
+      command: sourceCommand,
+      args: "details",
+      onStart,
+      onError,
+      projectPreview: { context: "workspace", onConfirmationRequired },
+    });
+    expect(onConfirmationRequired).toHaveBeenCalledOnce();
+    expect(sourceCommand.run).not.toHaveBeenCalled();
+    expect(onStart).not.toHaveBeenCalled();
+
+    executePluginClientSlashCommand({
+      command: destinationCommand,
+      args: "details",
+      onStart,
+      onError,
+    });
+    expect(destinationCommand.run).toHaveBeenCalledWith("details");
+    expect(onStart).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it("uses built-in, plugin, then provider precedence", () => {
     const collision = vi.fn();
     const result = mergeSlashCommandSources({

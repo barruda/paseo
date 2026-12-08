@@ -80,6 +80,7 @@ interface SubmitContext {
 }
 
 interface CreateRequestContext {
+  checkActive?: () => void; // CUSTOM(draft-project-browse): stop an interrupted creation before dispatch.
   attempt: CreateAttempt;
   text: string;
   images?: UserMessageImageAttachment[];
@@ -95,6 +96,7 @@ interface UseDraftAgentCreateFlowOptions<TDraftAgent, TCreateResult> {
   validateBeforeSubmit?: (ctx: SubmitContext) => string | null;
   onBeforeSubmit?: (ctx: CreateRequestContext) => Promise<void> | void;
   onCreateStart?: () => void;
+  waitForCreation?: <T>(run: (checkActive: () => void) => Promise<T>) => Promise<T>;
   createRequest: (ctx: CreateRequestContext) => Promise<CreateRequestResult<TCreateResult>>;
   buildDraftAgent: (attempt: CreateAttempt) => TDraftAgent;
   onCreateSuccess: (ctx: { result: TCreateResult; attempt: CreateAttempt }) => Promise<void> | void;
@@ -110,6 +112,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
   onBeforeSubmit,
   onCreateStart,
   createRequest,
+  waitForCreation,
   buildDraftAgent,
   onCreateSuccess,
   onCreateError,
@@ -169,20 +172,19 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
       }
 
       try {
-        await onBeforeSubmit?.({
-          attempt,
-          text: attempt.text,
-          images: attempt.images,
-          attachments: attempt.attachments,
-          cwd,
-        });
-        const createResult = await createRequest({
-          attempt,
-          text: attempt.text,
-          images: attempt.images,
-          attachments: attempt.attachments,
-          cwd,
-        });
+        const create = async (checkActive?: () => void) => {
+          const context = {
+            attempt,
+            text: attempt.text,
+            images: attempt.images,
+            attachments: attempt.attachments,
+            cwd,
+          };
+          await onBeforeSubmit?.(context);
+          checkActive?.();
+          return createRequest({ ...context, checkActive });
+        };
+        const createResult = await (waitForCreation ? waitForCreation(create) : create());
 
         if (createResult.agentId) {
           updatePendingAgentId({ draftId, agentId: createResult.agentId });
@@ -224,6 +226,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
       onCreateSuccess,
       t,
       updatePendingAgentId,
+      waitForCreation,
     ],
   );
 

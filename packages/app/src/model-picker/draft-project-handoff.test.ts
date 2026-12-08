@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   applyDraftHandoff,
   createSingleFlight,
+  confirmActiveDraft,
+  createDraftCreationCache,
+  waitForDraftCreation,
   routeDraftCreate,
   submitDraftInProject,
   useDraftProjectHandoffStore,
@@ -110,7 +113,7 @@ describe("draft project handoff", () => {
     }
   });
 
-  it.each(["success", "failure", "expiry"] as const)(
+  it.each(["success", "failure", "expiry", "disconnect", "timeout"] as const)(
     "preserves a submitted draft until destination %s",
     async (outcome) => {
       vi.useFakeTimers();
@@ -169,12 +172,28 @@ describe("draft project handoff", () => {
             .getState()
             .consume(outcome, "s", "w", Date.now());
           if (!request) throw new Error("Missing destination request");
-          const destination = vi.fn(async () => {
+          let connectionChanged!: (status: { status: string }) => void;
+          const create = async () => {
             if (outcome === "failure") throw new Error("Destination rejected the message");
-          });
+            if (outcome !== "success") await new Promise(() => {});
+          };
+          const destination = vi.fn(() =>
+            waitForDraftCreation(
+              {
+                subscribeConnectionStatus(listener) {
+                  connectionChanged = listener;
+                  listener({ status: "connected" });
+                  return () => {};
+                },
+              },
+              create,
+            ),
+          );
           applyDraftHandoff(request, { send: destination, startVoice: vi.fn(), command: vi.fn() });
           expect(destination).toHaveBeenCalledWith({ text, attachments, cwd });
           expect(clearDraft).not.toHaveBeenCalled();
+          if (outcome === "timeout") await vi.advanceTimersByTimeAsync(120_000);
+          if (outcome === "disconnect") connectionChanged({ status: "connecting" });
         }
         if (outcome === "success") {
           await expect(submit).resolves.toBe("submitted");
@@ -182,7 +201,12 @@ describe("draft project handoff", () => {
         } else {
           await expect(submit).resolves.toBe("failed");
           expect(setSendError).toHaveBeenLastCalledWith(
-            outcome === "expiry" ? "Project handoff expired" : "Destination rejected the message",
+            {
+              expiry: "Project handoff expired",
+              failure: "Destination rejected the message",
+              disconnect: "Host is disconnected",
+              timeout: "Project creation timed out",
+            }[outcome],
           );
           expect(clearDraft).not.toHaveBeenCalled();
           expect(setUserInput).not.toHaveBeenCalled();
@@ -202,6 +226,119 @@ describe("draft project handoff", () => {
     expect(actions.startVoice).toHaveBeenCalledOnce();
     expect(actions.command).toHaveBeenCalledWith(command);
   });
+  it.each(["Tasks", "workspace"])("leaves an inactive %s draft in place", async () => {
+    let finish!: (workspace: string) => void;
+    let active = true;
+    const move = vi.fn();
+    const result = confirmActiveDraft(
+      () => active,
+      () =>
+        new Promise<string>((resolve) => {
+          finish = resolve;
+        }),
+      move,
+    );
+    active = false;
+    finish("destination");
+    await expect(result).rejects.toThrow("Draft is no longer active");
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  it("releases confirmation on disconnect and leaves late workspace creation in the source", async () => {
+    let connectionChanged!: (status: { status: string }) => void;
+    let finish!: (workspace: string) => void;
+    const client = {
+      subscribeConnectionStatus(listener: typeof connectionChanged) {
+        connectionChanged = listener;
+        listener({ status: "connected" });
+        return () => {};
+      },
+    };
+    const getWorkspace = () =>
+      new Promise<string>((resolve) => {
+        finish = resolve;
+      });
+    const move = vi.fn();
+    const result = confirmActiveDraft(
+      () => true,
+      () => waitForDraftCreation(client, getWorkspace),
+      move,
+    );
+    await Promise.resolve();
+    connectionChanged({ status: "connecting" });
+    await expect(result).rejects.toThrow("Host is disconnected");
+    finish("destination");
+    await Promise.resolve();
+    expect(move).not.toHaveBeenCalled();
+  });
+
+  it.each(["timeout", "disconnect", "failure"])(
+    "ends a running creation on %s and ignores a late response until retry",
+    async (outcome) => {
+      vi.useFakeTimers();
+      try {
+        let connectionChanged!: (status: { status: string }) => void;
+        const unsubscribe = vi.fn();
+        const client = {
+          subscribeConnectionStatus(listener: typeof connectionChanged) {
+            connectionChanged = listener;
+            listener({ status: "connected" });
+            return unsubscribe;
+          },
+        };
+        const cache = createDraftCreationCache<string>();
+        let finish!: (agent: string) => void;
+        let fail!: (error: Error) => void;
+        const rpc = vi.fn(
+          () =>
+            new Promise<string>((resolve, reject) => {
+              finish = resolve;
+              fail = reject;
+            }),
+        );
+        const deliver = vi.fn();
+        const attempt = () =>
+          waitForDraftCreation(client, async (checkActive) => {
+            const agent = await cache.start("same draft and content", rpc);
+            checkActive();
+            deliver(agent);
+            return agent;
+          });
+        const result = attempt();
+        const message = {
+          timeout: "Project creation timed out",
+          disconnect: "Host is disconnected",
+          failure: "Creation failed",
+        }[outcome]!;
+        const rejected = expect(result).rejects.toThrow(message);
+        await Promise.resolve();
+        if (outcome === "timeout") await vi.advanceTimersByTimeAsync(120_000);
+        else if (outcome === "disconnect") connectionChanged({ status: "connecting" });
+        else fail(new Error(message));
+        await rejected;
+        expect(unsubscribe).toHaveBeenCalledOnce();
+        expect(deliver).not.toHaveBeenCalled();
+
+        if (outcome === "failure") {
+          const retry = attempt();
+          await Promise.resolve();
+          finish("agent");
+          await expect(retry).resolves.toBe("agent");
+          expect(rpc).toHaveBeenCalledTimes(2);
+        } else {
+          finish("agent");
+          await Promise.resolve();
+          expect(deliver).not.toHaveBeenCalled();
+          await expect(attempt()).resolves.toBe("agent");
+          expect(rpc).toHaveBeenCalledOnce();
+        }
+        expect(deliver).toHaveBeenCalledExactlyOnceWith("agent");
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("shares a flight and releases it after success or rejection", async () => {
     const flight = createSingleFlight<number>();
     let finish!: (n: number) => void;
