@@ -5,7 +5,15 @@
 // without a board or a renderer.
 import { z } from "zod";
 import type { Delivery } from "./assistant";
-import type { Orchestration, StageKind, Task } from "./model";
+import {
+  projectAccentSchema,
+  stageKindSchema,
+  type Orchestration,
+  type ProjectAccent,
+  type StageKind,
+  type Task,
+} from "./model";
+import type { DoneLine } from "./reply-protocol";
 
 /** A cited task id: the first 8 hex characters or the whole UUID (as `splitReplyIds` reads it). */
 export const TASK_REF_PATTERN =
@@ -45,6 +53,27 @@ export const replyTaskStateSchema = z.object({
   needsYou: z.boolean(),
   /** The last change the board knows of: the task, its delivery or its agent run. */
   changedAt: z.string().nullable(),
+  /**
+   * CUSTOM(pm-reply-created): the task's project, for the icon on the chat's `criei` line. Null
+   * when the task has none; absent from an older board.
+   */
+  project: z
+    .object({
+      id: z.string(),
+      name: z.string(),
+      accent: projectAccentSchema.nullable().optional(),
+      letterFill: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
+  /**
+   * CUSTOM(pm-reply-created): the column the task was created in. Null on tasks created before
+   * the board recorded it, or when that column is gone; absent from an older board.
+   */
+  createdColumn: z
+    .object({ id: z.string(), kind: stageKindSchema, name: z.string() })
+    .nullable()
+    .optional(),
 });
 export type ReplyTaskState = z.infer<typeof replyTaskStateSchema>;
 
@@ -122,6 +151,13 @@ export function buildReplyTaskStates(
     }[];
     /** The column the board shows the task in (`Workboard.snapshot`'s `stage`). */
     stageOf: (task: Task) => string;
+    /** CUSTOM(pm-reply-created): the host's projects, for the task's name and colors. */
+    projects?: readonly {
+      id: string;
+      name: string;
+      accent?: ProjectAccent | null;
+      letterFill?: string;
+    }[];
   },
 ): ReplyTaskState[] {
   const states: ReplyTaskState[] = [];
@@ -135,6 +171,12 @@ export function buildReplyTaskStates(
     const archived =
       task.archived?.status === "archived" ||
       task.archived?.status === "external";
+    const created = task.createdStage
+      ? source.groups.find((item) => item.id === task.createdStage)
+      : undefined;
+    const known = task.projectId
+      ? source.projects?.find((item) => item.id === task.projectId)
+      : undefined;
     const phase = replyTaskPhase({
       archived,
       kind: group?.kind,
@@ -156,6 +198,21 @@ export function buildReplyTaskStates(
         run?.startedAt,
         task.archived?.archivedAt,
       ),
+      project: task.projectId
+        ? {
+            id: task.projectId,
+            name: known?.name ?? task.projectName,
+            accent: known?.accent ?? null,
+            ...(known?.letterFill ? { letterFill: known.letterFill } : {}),
+          }
+        : null,
+      createdColumn: created
+        ? {
+            id: created.id,
+            kind: created.kind,
+            name: created.name ?? created.label,
+          }
+        : null,
     });
   }
   return states;
@@ -212,4 +269,54 @@ export function replyTaskLabel(
         : (task.column ?? task.columnId ?? "");
   const number = task.number > 0 ? `#${task.number}` : task.id.slice(0, 8);
   return state ? `${number} ${state}` : number;
+}
+
+/**
+ * CUSTOM(pm-reply-created): the short name of the column a task was created in: "Backlog" and
+ * "Ready" for the board's two draft columns, whatever they are called, else the column's name.
+ */
+export function createdColumnLabel(column: {
+  kind: StageKind;
+  name: string;
+}): string {
+  if (column.kind === "todo") return "Backlog";
+  if (column.kind === "ready") return "Ready";
+  return column.name;
+}
+
+/**
+ * CUSTOM(pm-reply-created): what a `feito: criei <title> [<id>]` line adds to its text: the
+ * task's project (for its icon) and the column it was created in. Null for any other line, a line
+ * without a task id, or a task the board does not know (deleted, unknown id): the line then draws
+ * as before. Either part is null when the task has no project or no recorded column.
+ */
+export function replyCreatedView(
+  line: Pick<DoneLine, "verb" | "taskIds">,
+  states: readonly ReplyTaskState[] | undefined,
+): {
+  project: NonNullable<ReplyTaskState["project"]> | null;
+  column: string | null;
+} | null {
+  if (line.verb !== "criei" || !states) return null;
+  const ref = line.taskIds[0]?.toLowerCase();
+  if (!ref) return null;
+  const state = states.find((item) => item.ref === ref);
+  if (!state) return null;
+  const project = state.project ?? null;
+  const column = state.createdColumn
+    ? createdColumnLabel(state.createdColumn)
+    : null;
+  if (!project && !column) return null;
+  return { project, column };
+}
+
+/** CUSTOM(pm-reply-created): the task ids of a block's `criei` lines, for the states query. */
+export function createdTaskIds(
+  done: readonly Pick<DoneLine, "verb" | "taskIds">[],
+): string[] {
+  return done.flatMap((line) =>
+    line.verb === "criei" && line.taskIds[0]
+      ? [line.taskIds[0].toLowerCase()]
+      : [],
+  );
 }

@@ -11557,3 +11557,39 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
 - **Core files touched:** App settings storage, Bruno config import/export and Tabs settings, tree primitives, Files explorer, Changes rows, and Desk Docs.
 - **Re-apply:** Restore the `compactSidebarRows` boolean with a false default. Apply half the shared tree padding to Files and Changes rows, and reduce the fixed Docs row heights while preserving their content.
 - **Verify:** Toggle Compact sidebar rows and compare Files, Changes, and Docs. Reopen the desktop app and check that the preference persists.
+
+## pm-reply-created, pm-reply-labels: the PM's `criei` lines show the project and column, and `seu` reads "Pra você"
+
+- **Added:** 2026-12-08
+- **Commit:** `custom: show project and creation column on PM created lines, relabel the seu pill`
+- **Why:** In the Project Manager's chat a `feito: criei <title>` line gave no hint of the ticket's
+  project or of where it landed, and the user found "seu: X" / "seu: nada" confusing (card
+  pm-cacae642, option a4). The `seu` pill also sat at the far right, away from the `próximo` chip it
+  answers.
+- **What:**
+  - **`criei` lines.** The task's project icon (the board's `ProjectIcon`, with the project's
+    accent, letter fill and image) before the title, and a discreet chip after it with the column
+    the task was created in: "Backlog" or "Ready" for the board's `todo` and `ready` columns, the
+    column's name for any other. No project, no recorded column, or an id the board doesn't know:
+    that part (or the whole line) draws as before.
+  - **Data.** Tasks record `createdStage` when they are created (`newTask`); tasks from before stay
+    `null` and show only the icon. `workboard.assistant.tasks.state` answers two new optional
+    fields, `project` (id, name, accent, letter fill from the host inventory) and `createdColumn`.
+    The card adds its `criei` ids to the same per-host query its `seu` ids use; project images come
+    from `workboard.project-icons`, cached for 5 minutes.
+  - **`seu` pill.** Right after the `próximo` chip instead of the right margin, labelled
+    "Pra você: X" and "Nada pra você agora" ("For you:" / "Nothing for you now" in English). The
+    protocol key stays `seu` and the parser is unchanged.
+- **Core files touched:** none.
+- **Re-apply:** Plugin-only, marked `CUSTOM(pm-reply-created)` / `CUSTOM(pm-reply-labels)` in
+  `custom/plugins/power-workboard`: `shared/model.ts` (`createdStage` on the task and in `newTask`),
+  `shared/reply-task-sync.ts` (the two state fields, `createdColumnLabel`, `replyCreatedView`,
+  `createdTaskIds`), `server/workboard.ts` (`replyTaskStates` passes the inventory's projects),
+  `client/project-icons.ts` (`useHostProjectIcons`), `client/assistant/reports-strings.ts`
+  (`forYou`, `nothingForYou`) and `client/assistant/AssistantReplyCard.tsx` (`lead`/`trail` on
+  `IconLine`, `CreatedProjectIcon`, `ColumnChip`, the labels, no `marginLeft: "auto"` on the `seal`
+  and `yours` styles). Doc: `docs/assistant-reply-protocol.md` (`feito` and `seu`).
+- **Verify:** `tests/assistant-reply-card.test.ts` and `tests/reply-task-sync.test.ts` in the
+  plugin. After a `plugin reload power-workboard`, ask the Project Manager to create a ticket: its
+  `criei` line shows the project icon and "Backlog" or "Ready"; the pill under the block reads
+  "Pra você: …" or "Nada pra você agora" next to the `próximo` chip.

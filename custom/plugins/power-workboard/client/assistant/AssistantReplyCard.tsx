@@ -2,7 +2,7 @@
 // with (docs/assistant-reply-protocol.md) as icons, a `próximo` chip, the `seu` line and a details
 // expander. The transformer only emits this item in the assistant's chat, so other agents' replies
 // never reach it.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import {
   useAgent,
@@ -52,12 +52,19 @@ import type { CardOption } from "./card-parts";
 import { usePmCards, useRefreshPmCards } from "./pm-board/pm-cards-query";
 // CUSTOM(pm-chat-task-sync)
 import {
+  createdTaskIds,
+  replyCreatedView,
   replyTaskLabel,
   replyTaskView,
+  type ReplyTaskState,
   type ReplyTaskView,
 } from "../../shared/reply-task-sync";
 import { useCitedTaskStates } from "./task-states-query";
 import { RestartDaemonsButton } from "./RestartDaemonsButton"; // CUSTOM(pm-restart-button)
+// CUSTOM(pm-reply-created)
+import { ProjectIcon } from "../ProjectIcon";
+import { projectIconFor, useHostProjectIcons } from "../project-icons";
+import { projectAccentColor, projectLetterFill } from "../colors";
 
 type Theme = PluginTimelineItemProps["theme"];
 type Layout = PluginTimelineItemProps["layout"];
@@ -177,6 +184,8 @@ function IconLine({
   labels,
   hoverable,
   oneLine,
+  lead,
+  trail,
 }: {
   icon: string;
   iconColor: string;
@@ -189,6 +198,9 @@ function IconLine({
   hoverable?: boolean;
   /** CUSTOM(pm-cards-look): the title on one line with an ellipsis. */
   oneLine?: boolean;
+  /** CUSTOM(pm-reply-created): drawn before and after the text (project icon, column chip). */
+  lead?: ReactNode;
+  trail?: ReactNode;
 }) {
   const row = (
     <View style={styles.rowTop}>
@@ -200,12 +212,14 @@ function IconLine({
           {label}
         </Text>
       ) : null}
+      {lead}
       <LineText
         line={line}
         color={textColor ?? theme.colors.foreground}
         theme={theme}
         oneLine={oneLine}
       />
+      {trail}
     </View>
   );
   if (!onFeedback || !labels) return row;
@@ -364,11 +378,18 @@ function ReplyCard({
     cardId === null && reply.yours && !reply.yours.none
       ? reply.yours.taskIds
       : [];
-  const taskStates = useCitedTaskStates(hostId, yoursTaskIds);
-  const taskView = replyTaskView(
-    yoursTaskIds,
-    taskStates.isError ? undefined : taskStates.data?.tasks,
+  // CUSTOM(pm-reply-created): the `criei` lines ask for their task too, for its project and column.
+  const createdIds = createdTaskIds(reply.done);
+  const citedIds = [...new Set([...yoursTaskIds, ...createdIds])];
+  const taskStates = useCitedTaskStates(hostId, citedIds);
+  const citedStates = taskStates.isError ? undefined : taskStates.data?.tasks;
+  const projectIcons = useHostProjectIcons(
+    hostId,
+    citedStates?.some(
+      (state) => state.project && createdIds.includes(state.ref),
+    ) ?? false,
   );
+  const taskView = replyTaskView(yoursTaskIds, citedStates);
   const sayPick = (option: CardOption) =>
     say(optionAnswer(reply.question?.text ?? "", option));
   // A tap on a waiting card decides it through the board, which also tells the PM. A block whose
@@ -411,22 +432,39 @@ function ReplyCard({
         },
       ]}
     >
-      {reply.done.map((line, index) => (
-        <IconLine
-          key={`done-${index}`}
-          icon={line.verb ? DONE_VERB_ICON[line.verb] : DONE_FALLBACK_ICON}
-          iconColor={c.statusSuccess}
-          label={line.verb ?? undefined}
-          line={line}
-          theme={theme}
-          labels={labels}
-          hoverable={hoverable}
-          oneLine
-          onFeedback={
-            live ? (text) => say(itemFeedback(line.text, text)) : undefined
-          }
-        />
-      ))}
+      {reply.done.map((line, index) => {
+        const created = replyCreatedView(line, citedStates);
+        return (
+          <IconLine
+            key={`done-${index}`}
+            icon={line.verb ? DONE_VERB_ICON[line.verb] : DONE_FALLBACK_ICON}
+            iconColor={c.statusSuccess}
+            label={line.verb ?? undefined}
+            line={line}
+            theme={theme}
+            labels={labels}
+            hoverable={hoverable}
+            oneLine
+            lead={
+              created?.project ? (
+                <CreatedProjectIcon
+                  project={created.project}
+                  icons={projectIcons}
+                  theme={theme}
+                />
+              ) : undefined
+            }
+            trail={
+              created?.column ? (
+                <ColumnChip column={created.column} theme={theme} />
+              ) : undefined
+            }
+            onFeedback={
+              live ? (text) => say(itemFeedback(line.text, text)) : undefined
+            }
+          />
+        );
+      })}
       <OutcomeMap
         outcomes={reply.outcomes}
         notDone={reply.notDone.map((line) => ({
@@ -518,11 +556,11 @@ function ReplyCard({
                 styles.seal,
                 { borderColor: c.border, backgroundColor: c.surface2 },
               ]}
-              accessibilityLabel="seu: nada"
+              accessibilityLabel={labels.nothingForYou}
             >
               <Icon name="Check" size={12} color={c.foregroundMuted} />
               <Text style={[styles.sealText, { color: c.foregroundMuted }]}>
-                seu: nada
+                {labels.nothingForYou}
               </Text>
             </View>
           ) : null}
@@ -603,7 +641,9 @@ function YoursBox({
       </View>
       <View style={[styles.yoursBody, styles.shrink]}>
         <View style={styles.rowTop}>
-          <Text style={[styles.yoursLabel, { color: tone }]}>seu:</Text>
+          <Text style={[styles.yoursLabel, { color: tone }]}>
+            {labels.forYou}
+          </Text>
           <LineText
             line={line}
             color={decided || archived ? c.foregroundMuted : c.foreground}
@@ -618,6 +658,55 @@ function YoursBox({
           <TaskResolution view={taskView} theme={theme} labels={labels} />
         ) : null}
       </View>
+    </View>
+  );
+}
+
+/** CUSTOM(pm-reply-created): the created task's project icon, as the board draws it. */
+function CreatedProjectIcon({
+  project,
+  icons,
+  theme,
+}: {
+  project: NonNullable<ReplyTaskState["project"]>;
+  icons: ReturnType<typeof useHostProjectIcons>;
+  theme: Theme;
+}) {
+  return (
+    <View
+      style={styles.projectSlot}
+      accessible
+      accessibilityLabel={project.name}
+    >
+      <ProjectIcon
+        name={project.name}
+        color={projectAccentColor(project.accent, project.id, theme)}
+        fillColor={projectLetterFill(
+          project.letterFill,
+          project.accent,
+          project.id,
+        )}
+        size={14}
+        icon={projectIconFor(icons, project.id)}
+      />
+    </View>
+  );
+}
+
+/** CUSTOM(pm-reply-created): the discreet "Backlog" / "Ready" chip after a created task. */
+function ColumnChip({ column, theme }: { column: string; theme: Theme }) {
+  const c = theme.colors;
+  return (
+    <View
+      style={[styles.columnChip, { borderColor: c.border }]}
+      accessibilityLabel={column}
+    >
+      <Text
+        numberOfLines={1}
+        style={[styles.columnChipText, { color: c.foregroundMuted }]}
+      >
+        {column}
+      </Text>
     </View>
   );
 }
@@ -864,8 +953,8 @@ const styles = StyleSheet.create({
     minWidth: 52,
   },
   legendText: { fontSize: 12, lineHeight: 16, flexShrink: 1 },
+  // CUSTOM(pm-reply-labels): the `seu` pill sits right after the `próximo` chip.
   seal: {
-    marginLeft: "auto",
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
@@ -879,7 +968,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "flex-start",
     gap: 6,
-    marginLeft: "auto",
     maxWidth: "100%",
     flexShrink: 1,
     borderWidth: 1,
@@ -893,6 +981,17 @@ const styles = StyleSheet.create({
   resolutionRow: { marginTop: 2 },
   resolutionText: { fontSize: 12, lineHeight: 18, fontWeight: "600" },
   details: { position: "relative" },
+  // CUSTOM(pm-reply-created)
+  projectSlot: { height: 20, justifyContent: "center" },
+  columnChip: {
+    flexShrink: 0,
+    alignSelf: "center",
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    paddingVertical: 0,
+  },
+  columnChipText: { fontSize: 11, lineHeight: 16 },
   detailsLabel: { fontSize: 12, fontWeight: "600" },
   detailsBody: { paddingLeft: 22, paddingTop: 4 },
 });

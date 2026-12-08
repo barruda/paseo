@@ -11,7 +11,10 @@ import {
 } from "../client/assistant/task-states-query";
 import {
   buildReplyTaskStates,
+  createdColumnLabel,
+  createdTaskIds,
   findTaskByRef,
+  replyCreatedView,
   replyTaskLabel,
   replyTaskPhase,
   replyTaskView,
@@ -305,6 +308,8 @@ describe("workboard.assistant.tasks.state", () => {
           phase: "needs-you",
           needsYou: true,
           changedAt: "2026-11-20T11:00:00.000Z",
+          project: { id: "p", name: "Project", accent: null },
+          createdColumn: null,
         },
         {
           ref: ID_B,
@@ -315,6 +320,8 @@ describe("workboard.assistant.tasks.state", () => {
           phase: "done",
           needsYou: false,
           changedAt: "2026-11-20T10:00:00.000Z",
+          project: { id: "p", name: "Project", accent: null },
+          createdColumn: null,
         },
         {
           ref: "3f00aa11",
@@ -325,6 +332,8 @@ describe("workboard.assistant.tasks.state", () => {
           phase: "running",
           needsYou: false,
           changedAt: "2026-11-20T12:00:00.000Z",
+          project: { id: "p", name: "Project", accent: null },
+          createdColumn: null,
         },
       ]);
 
@@ -375,5 +384,106 @@ describe("the chat's shared task query", () => {
     other();
     expect(citedTaskKey("host-1")).toBe("");
     expect(citedTaskKey("host-2")).toBe("");
+  });
+});
+
+// CUSTOM(pm-reply-created): a `criei` line shows the task's project icon and creation column.
+describe("the `criei` line's project and column", () => {
+  const groups = [
+    {
+      id: "backlog",
+      kind: "todo" as const,
+      name: "Backlog",
+      label: "pwb:backlog",
+    },
+    {
+      id: "ready",
+      kind: "ready" as const,
+      name: "Ready to start",
+      label: "pwb:ready",
+    },
+    { id: "review", kind: "review" as const, name: null, label: "pwb:review" },
+  ];
+  const build = (task: object) =>
+    buildReplyTaskStates(["10b1b0d7"], {
+      tasks: [task as never],
+      deliveries: {},
+      orchestrations: {},
+      groups,
+      stageOf: () => "review",
+      projects: [
+        {
+          id: "p",
+          name: "paseo",
+          accent: { light: "#111111", dark: "#eeeeee" },
+          letterFill: "#123456",
+        },
+      ],
+    });
+
+  it("answers the task's project and the column it was created in", () => {
+    const [state] = build(rawTask(ID_A, 186, { createdStage: "ready" }));
+    expect(state.project).toEqual({
+      id: "p",
+      name: "paseo",
+      accent: { light: "#111111", dark: "#eeeeee" },
+      letterFill: "#123456",
+    });
+    expect(state.createdColumn).toEqual({
+      id: "ready",
+      kind: "ready",
+      name: "Ready to start",
+    });
+    expect(assistantTaskStatesRpc.output.parse({ tasks: [state] })).toEqual({
+      tasks: [state],
+    });
+  });
+
+  it("has no column for a task created before the board recorded it, or in a removed column", () => {
+    expect(build(rawTask(ID_A, 1)).at(0)?.createdColumn).toBeNull();
+    expect(
+      build(rawTask(ID_A, 1, { createdStage: "gone" })).at(0)?.createdColumn,
+    ).toBeNull();
+  });
+
+  it("keeps the task's project name when the host no longer lists the project", () => {
+    const [state] = build(
+      rawTask(ID_A, 1, { projectId: "other", projectName: "Old" }),
+    );
+    expect(state.project).toEqual({ id: "other", name: "Old", accent: null });
+    expect(
+      build(rawTask(ID_A, 1, { projectId: null })).at(0)?.project,
+    ).toBeNull();
+  });
+
+  it("names the draft columns Backlog and Ready, others by their name", () => {
+    expect(createdColumnLabel({ kind: "todo", name: "Caixa" })).toBe("Backlog");
+    expect(createdColumnLabel({ kind: "ready", name: "Ready to start" })).toBe(
+      "Ready",
+    );
+    expect(createdColumnLabel({ kind: "scheduled", name: "Noite" })).toBe(
+      "Noite",
+    );
+  });
+
+  it("reads only `criei` lines with a task the board knows", () => {
+    const done = splitReply(
+      "```pwb\nfeito: criei Melhorias [10b1b0d7]\nfeito: movi Outra [2c3d4e5f]\nfeito: criei Sem id\n```",
+    )!.reply.done;
+    expect(createdTaskIds(done)).toEqual(["10b1b0d7"]);
+    const known = state({
+      project: { id: "p", name: "paseo", accent: null },
+      createdColumn: { id: "backlog", kind: "todo", name: "Backlog" },
+    });
+    expect(replyCreatedView(done[0], [known])).toEqual({
+      project: { id: "p", name: "paseo", accent: null },
+      column: "Backlog",
+    });
+    expect(replyCreatedView(done[1], [known])).toBeNull();
+    expect(replyCreatedView(done[2], [known])).toBeNull();
+    expect(replyCreatedView(done[0], [])).toBeNull();
+    expect(replyCreatedView(done[0], undefined)).toBeNull();
+    // An older board answers without the new fields: the line draws as before.
+    expect(replyCreatedView(done[0], [state()])).toBeNull();
   });
 });

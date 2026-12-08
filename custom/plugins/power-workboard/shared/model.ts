@@ -588,6 +588,11 @@ export const taskSchema = z.object({
   projectName: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  /**
+   * CUSTOM(pm-reply-created): the column the task was created in, for the chat's `criei` line.
+   * Null on tasks created before the field existed.
+   */
+  createdStage: stageSchema.nullable().default(null),
   draftStage: stageSchema,
   lastStage: z.union([stageSchema, z.literal("conflict")]),
   lastConversationAt: z.string().nullable(),
@@ -1062,6 +1067,7 @@ export function newTask(
     projectName: "",
     createdAt: now,
     updatedAt: now,
+    createdStage: stage, // CUSTOM(pm-reply-created)
     draftStage: stage,
     lastStage: stage,
     lastConversationAt: null,

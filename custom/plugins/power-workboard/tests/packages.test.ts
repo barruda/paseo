@@ -42,6 +42,7 @@ const task = (
   projectName: "Project",
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
+  createdStage: null,
   draftStage: "backlog",
   lastStage: "backlog",
   lastConversationAt: null,

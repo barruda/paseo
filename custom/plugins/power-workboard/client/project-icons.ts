@@ -46,3 +46,31 @@ export function projectIconFor(
 ): ProjectIconData | null {
   return (projectId && icons.get(projectId)) || null;
 }
+
+/**
+ * CUSTOM(pm-reply-created): every project icon of the host, for a view without the board
+ * snapshot (the Project Manager chat's `criei` lines). It holds the answer for a few minutes
+ * instead of following each icon's revision.
+ */
+export function useHostProjectIcons(
+  hostId: string,
+  enabled: boolean,
+): ProjectIcons {
+  const call = useRpc(projectIconsRpc);
+  const query = useQuery({
+    queryKey: ["power-workboard", "project-icons", hostId, "chat"],
+    queryFn: () => call({}),
+    staleTime: 5 * 60_000,
+    enabled,
+  });
+  return useMemo(
+    () =>
+      new Map(
+        (query.data?.projects ?? []).map((project) => [
+          project.id,
+          project.icon,
+        ]),
+      ),
+    [query.data],
+  );
+}

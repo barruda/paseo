@@ -61,6 +61,10 @@ characters, `[10b1b0d7]`, or the whole id. Other brackets (a date, a commit hash
 chat hides the id and turns the line into a link to that task in the board's Reports tab.
 `aviso`, `bloqueio` and `seu` take a trailing `[id]` the same way.
 
+A `criei` line with an id also shows the task's project icon before the title and a small chip
+with the column the task was created in (`Backlog` or `Ready`). Tasks created before the board
+recorded that column show only the icon; an id the board does not know draws the line as before.
+
 ### `pedido` and `fora`: the review map
 
 After a review, one `pedido` line per thing the user asked for, quoted in their words, with the
@@ -122,6 +126,10 @@ so older blocks get the button as well; every other `seu` draws as before.
 
 A `seu` other than `nada` reads `próximo` as `você`, whatever the PM wrote: a queue that waits on
 the user says so (`parseReplyBlock`).
+
+The chat shows the line as a pill right after the `próximo` chip, labelled **Pra você: <x>**, and
+`nada` as **Nada pra você agora** (in English: "For you:", "Nothing for you now"). Only the label
+changed; the key is still `seu`.
 
 ### `[pm:<card id>]`: the Project Manager board
 

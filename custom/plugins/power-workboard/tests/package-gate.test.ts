@@ -50,6 +50,7 @@ const task = (id: string, number: number): Task => ({
   projectName: "Project",
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
+  createdStage: null,
   draftStage: "done",
   lastStage: "done",
   lastConversationAt: null,

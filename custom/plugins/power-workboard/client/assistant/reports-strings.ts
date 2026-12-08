@@ -38,6 +38,9 @@ export interface CardLabels {
   restartDaemons: string;
   restartDaemonsConfirm: string;
   restartDaemonsFailed: string;
+  /** CUSTOM(pm-reply-labels): the `seu` pill: "Pra você: X" and "Nada pra você agora". */
+  forYou: string;
+  nothingForYou: string;
 }
 
 const en = {
@@ -113,6 +116,8 @@ const en = {
     restartDaemonsConfirm:
       "Builds and installs Paseo if the installed build is behind the committed source, then restarts the Paseo daemons and windows. Every running agent stops.",
     restartDaemonsFailed: "Could not start the redeploy.",
+    forYou: "For you:",
+    nothingForYou: "Nothing for you now",
   },
   reportStatus: {
     done: "Done",
@@ -235,6 +240,8 @@ const pt: ReportsStrings = {
     restartDaemonsConfirm:
       "Faz o build e instala o Paseo se o build instalado estiver atrás do código commitado, depois reinicia os daemons e as janelas do Paseo. Todo agente rodando para.",
     restartDaemonsFailed: "Não foi possível iniciar o redeploy.",
+    forYou: "Pra você:",
+    nothingForYou: "Nada pra você agora",
   },
   reportStatus: {
     done: "Concluído",

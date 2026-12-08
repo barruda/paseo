@@ -6701,7 +6701,8 @@ export class Workboard {
       : task.draftStage;
   }
   /**
-   * CUSTOM(pm-chat-task-sync): the state of the tasks a chat reply's `seu` line cites, without
+   * CUSTOM(pm-chat-task-sync): the state of the tasks a chat reply's `seu` (and, for
+   * CUSTOM(pm-reply-created), `criei`) lines cite, without
    * the board snapshot (the chat polls this every few seconds).
    */
   replyTaskStates(refs: readonly string[]): ReplyTaskState[] {
@@ -6712,6 +6713,7 @@ export class Workboard {
       orchestrations: data.orchestrations,
       groups: data.settings.groups,
       stageOf: (task) => this.taskStage(task, data),
+      projects: this.inventory.projects, // CUSTOM(pm-reply-created)
     });
   }
   // CUSTOM(pm-board): the Project Manager's own cards. They never touch a task, a workspace or an
