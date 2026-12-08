@@ -509,6 +509,12 @@ interface PluginClientSlashCommandBase<Text extends PluginText = string> {
   argumentHint: Text;
 }
 
+/** CUSTOM(btw): an image attached in the composer when the command was sent, base64-encoded. */
+export interface PluginSlashCommandImage {
+  data: string;
+  mimeType: string;
+}
+
 export type PluginClientSlashCommandContribution<Text extends PluginText = string> =
   | (PluginClientSlashCommandBase<Text> & {
       context: "workspace";
@@ -516,7 +522,11 @@ export type PluginClientSlashCommandContribution<Text extends PluginText = strin
     })
   | (PluginClientSlashCommandBase<Text> & {
       context: "agent";
-      onSubmit(context: PluginAgentCommandContext & { args: string }): void | Promise<void>;
+      /** CUSTOM(btw): the command also runs when the composer holds only image attachments; they arrive in `images`. */
+      acceptsImages?: boolean;
+      onSubmit(
+        context: PluginAgentCommandContext & { args: string; images?: PluginSlashCommandImage[] },
+      ): void | Promise<void>;
     });
 
 export type SettingsState<Schema extends ZodType> = (

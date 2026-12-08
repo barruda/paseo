@@ -1514,15 +1514,46 @@ export const AgentControls = memo(function AgentControls({
           console.warn("[AgentControls] persist thinking preference failed", error);
         });
       }
+      // CUSTOM(btw): publish the selection before the daemon acknowledges it, so a command
+      // submitted immediately uses the same selection as the composer.
+      const store = useSessionStore.getState();
+      const updateSelection = (agents: NonNullable<(typeof store.sessions)[string]>["agents"]) => {
+        const current = agents.get(agentId);
+        if (!current) return agents;
+        return new Map(agents).set(agentId, {
+          ...current,
+          thinkingOptionId,
+          runtimeInfo: current.runtimeInfo && { ...current.runtimeInfo, thinkingOptionId },
+        });
+      };
+      const previous = store.sessions[serverId];
+      store.setAgents(serverId, updateSelection);
+      store.setAgentDetails(serverId, updateSelection);
+      const optimistic = useSessionStore.getState().sessions[serverId];
       void client
         .setAgentThinkingOption(agentId, thinkingOptionId)
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
+          const restore =
+            (before: typeof previous.agents, after: typeof previous.agents) =>
+            (agents: typeof previous.agents) => {
+              const original = before.get(agentId);
+              return original && agents.get(agentId) === after.get(agentId)
+                ? new Map(agents).set(agentId, original)
+                : agents;
+            };
+          if (previous && optimistic) {
+            store.setAgents(serverId, restore(previous.agents, optimistic.agents));
+            store.setAgentDetails(
+              serverId,
+              restore(previous.agentDetails, optimistic.agentDetails),
+            );
+          }
           console.warn("[AgentControls] setAgentThinkingOption failed", error);
           toast.error(toErrorMessage(error));
         });
     },
-    [activeModelId, agentId, agentProvider, client, toast, updatePreferences],
+    [activeModelId, agentId, agentProvider, client, serverId, toast, updatePreferences],
   );
 
   const handleSetOption = useCallback(

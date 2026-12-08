@@ -64,6 +64,35 @@ describe("plugin client slash commands", () => {
     ).toBeNull();
   });
 
+  it("only resolves opted-in commands for image-only attachments", () => {
+    const command = { name: "btw", acceptsImages: true };
+    const input = {
+      text: "/btw question",
+      hasAttachments: true,
+      attachmentsAreImagesOnly: true,
+      commands: [command],
+    };
+    expect(resolvePluginClientSlashCommand(input)).toEqual({ command, args: "question" });
+    expect(
+      resolvePluginClientSlashCommand({ ...input, attachmentsAreImagesOnly: false }),
+    ).toBeNull();
+    expect(resolvePluginClientSlashCommand({ ...input, commands: [{ name: "btw" }] })).toBeNull();
+    expect(
+      resolvePluginClientSlashCommand({
+        ...input,
+        text: "!ls",
+        commands: [{ name: "sh", acceptsImages: true }],
+      }),
+    ).toBeNull();
+    expect(
+      resolvePluginClientSlashCommand({
+        ...input,
+        text: "git status",
+        commands: [{ name: "sh", acceptsImages: true }],
+      }),
+    ).toBeNull();
+  });
+
   it("routes !<command> to the sh plugin command", () => {
     const sh = { name: "sh" };
     expect(

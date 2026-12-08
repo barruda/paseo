@@ -51,6 +51,7 @@ export type {
   PluginAgentCommandContext,
   PluginCommandCenterItemContribution,
   PluginClientSlashCommandContribution,
+  PluginSlashCommandImage, // CUSTOM(btw)
   SettingsState,
 } from "./contracts.js";
 export type {

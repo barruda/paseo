@@ -472,7 +472,14 @@ export interface PaseoAgentHandle {
    */
   askSideQuestion(
     question: string,
-    options?: { history?: { question: string; answer: string }[] },
+    options?: {
+      history?: { question: string; answer: string }[];
+      // CUSTOM(btw): optional enhanced side question inputs.
+      /** Base64 images the model sees with the question. */
+      images?: { data: string; mimeType: string }[];
+      /** The thinking option the answer uses; absent uses the session's own. */
+      thinkingOptionId?: string | null;
+    },
   ): Promise<{ answer: string | null; error: string | null }>;
   archive(): Promise<{ archivedAt: string }>;
   detach(): Promise<void>;
@@ -1228,7 +1235,11 @@ function createAgentHandleFactory(
       commands: (options) => daemonClient.listCommands({ agentId: id, ...options }),
       // CUSTOM(btw)
       askSideQuestion: (question, options) =>
-        daemonClient.askAgentSideQuestion(id, question, { history: options?.history }),
+        daemonClient.askAgentSideQuestion(id, question, {
+          history: options?.history,
+          images: options?.images,
+          thinkingOptionId: options?.thinkingOptionId,
+        }),
       archive: async () => {
         const result = await daemonClient.archiveAgent(id);
         if (current) {

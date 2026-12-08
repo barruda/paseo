@@ -115,6 +115,57 @@ test("answers a side question in a plugin row and leaves the agent's history alo
       answer: expect.stringMatching(/^side answer: TLDR of your last answer.*\(after 2\)$/),
     });
 
+    // CUSTOM(btw): images reach the provider as images, and the composer's effort with them.
+    const png = { data: Buffer.from("not really a png").toString("base64"), mimeType: "image/png" };
+    await expect(
+      client.askAgentSideQuestion(agent.id, "what is in it?", {
+        images: [png],
+        thinkingOptionId: "high",
+      }),
+    ).resolves.toMatchObject({
+      answer: "side answer: what is in it? [images: image/png] [effort: high]",
+      error: null,
+    });
+    const withImage = await client.invokePluginRpc("btw", "ask", {
+      agentId: agent.id,
+      question: "describe this",
+      images: [png],
+      thinkingOptionId: "high",
+    });
+    const imageCardId = (withImage as { id: string }).id;
+    const imageRow = await waitForBtwRow(client, agent.id, imageCardId);
+    expect(imageRow).toMatchObject({
+      question: "describe this",
+      fileNames: ["image-1.png"],
+      status: "answered",
+      answer: "side answer: describe this [images: image/png] [effort: high]",
+    });
+    const shot = path.join(workspace, "shot.png");
+    await writeFile(shot, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+    const blob = path.join(workspace, "blob.bin");
+    await writeFile(blob, Buffer.from([0x00, 0x01, 0x02]));
+    const svg = path.join(workspace, "unsupported.svg");
+    await writeFile(svg, "<svg>never send this body</svg>");
+    await client.invokePluginRpc("btw", "follow-up", {
+      agentId: agent.id,
+      cardId: imageCardId,
+      card: imageRow,
+      kind: "question",
+      question: "and this one?",
+      files: [
+        { fileName: "shot.png", mimeType: "image/png", path: shot },
+        { fileName: "blob.bin", mimeType: "application/octet-stream", path: blob },
+        { fileName: "unsupported.svg", mimeType: "image/svg+xml", path: svg },
+      ],
+      thinkingOptionId: "low",
+    });
+    const imageFollowUp = await waitForBtwRow(client, agent.id, imageCardId, 1);
+    expect((imageFollowUp.followUps as { answer: string }[])[0]?.answer).toBe(
+      "side answer: and this one?\n\n[Attached binary file blob.bin: not included.]" +
+        "\n\n[Attached image unsupported.svg: image/svg+xml is not supported.]" +
+        " (after 1) [images: image/png] [effort: low]",
+    );
+
     const timeline = await client.fetchAgentTimeline(agent.id, { projection: "projected" });
     expect(timeline.entries.filter((entry) => entry.item.type === "user_message")).toEqual([]);
 

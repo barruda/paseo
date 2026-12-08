@@ -21,6 +21,7 @@ import type {
   AgentStreamEvent,
   AgentSlashCommand,
   AgentUsage,
+  AgentSideQuestionOptions,
   FetchCatalogOptions,
 } from "../agent/agent-sdk-types.js";
 import type { AgentPermissionRequest, AgentPermissionResponse } from "../agent/agent-sdk-types.js";
@@ -983,13 +984,18 @@ class FakeAgentSession implements AgentSession {
     await this.closeSession?.();
   }
 
-  // CUSTOM(btw): echoes the question so tests can tell which one was answered.
+  // CUSTOM(btw): echoes the question, and what came with it, so tests can tell which one was
+  // answered and what reached the provider.
   async askSideQuestion(
     question: string,
-    options?: { history?: { question: string; answer: string }[] },
+    options?: AgentSideQuestionOptions,
   ): Promise<string | null> {
     const history = options?.history?.length ? ` (after ${options.history.length})` : "";
-    return `side answer: ${question}${history}`;
+    const images = options?.images?.length
+      ? ` [images: ${options.images.map((image) => image.mimeType).join(", ")}]`
+      : "";
+    const effort = options?.thinkingOptionId ? ` [effort: ${options.thinkingOptionId}]` : "";
+    return `side answer: ${question}${history}${images}${effort}`;
   }
 
   async listCommands(): Promise<AgentSlashCommand[]> {

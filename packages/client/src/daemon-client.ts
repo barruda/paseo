@@ -3002,10 +3002,20 @@ export class DaemonClient {
   async askAgentSideQuestion(
     agentId: string,
     question: string,
-    options?: { requestId?: string; history?: { question: string; answer: string }[] },
+    options?: {
+      requestId?: string;
+      history?: { question: string; answer: string }[];
+      images?: { data: string; mimeType: string }[];
+      thinkingOptionId?: string | null;
+    },
   ): Promise<AgentSideQuestionResponse["payload"]> {
-    if (this.lastServerInfoMessage?.features?.agentSideQuestion !== true) {
+    const features = this.lastServerInfoMessage?.features;
+    if (features?.agentSideQuestion !== true) {
       throw new Error("Update the host to use /btw.");
+    }
+    const supportsEnhancements = features.agentSideQuestionImages === true;
+    if (options?.images?.length && !supportsEnhancements) {
+      throw new Error("Update the host to show images to /btw.");
     }
     return this.sendNamespacedCorrelatedSessionRequest<"agent.side_question.response">({
       requestId: options?.requestId,
@@ -3014,6 +3024,10 @@ export class DaemonClient {
         agentId,
         question,
         ...(options?.history?.length ? { history: options.history } : {}),
+        ...(options?.images?.length ? { images: options.images } : {}),
+        ...(supportsEnhancements && options?.thinkingOptionId
+          ? { thinkingOptionId: options.thinkingOptionId }
+          : {}),
       },
       timeout: 180_000,
     });
