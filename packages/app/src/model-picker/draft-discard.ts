@@ -41,3 +41,39 @@ export function watchDraftDiscard(draftId: string, onDiscard: () => void): () =>
   check();
   return cleanup;
 }
+
+// CUSTOM(draft-project-browse): resolve the owner at completion, since moving to a Desk creates a new tab ID.
+export function reconcileDraftTab(input: {
+  draftId: string;
+  serverId: string;
+  workspaceId: string;
+  agentId: string;
+}): boolean {
+  const target = { kind: "agent", agentId: input.agentId } as const;
+  const matches = (tab: WorkspaceTabTarget) =>
+    tab.kind === "draft" && tab.draftId === input.draftId;
+  const desks = useDesksStore.getState();
+  for (const desk of desks.desks) {
+    const owner = deskTabs(desk).find(
+      (tab) => tab.serverId === input.serverId && matches(tab.target),
+    );
+    if (owner) {
+      desks.updateTab(owner.id, { workspaceId: input.workspaceId, target });
+      return true;
+    }
+  }
+  const workspaces = useWorkspaceLayoutStore.getState();
+  const workspaceKeys = new Set([
+    ...Object.keys(workspaces.layoutByWorkspace),
+    ...Object.keys(workspaces.sheetsByWorkspace),
+  ]);
+  for (const key of workspaceKeys) {
+    if (!key.startsWith(`${input.serverId}:`)) continue;
+    const layout = workspaces.layoutByWorkspace[key];
+    const owner =
+      (layout && collectAllTabs(layout.root).find((tab) => matches(tab.target))) ||
+      workspaces.sheetsByWorkspace[key]?.find(({ tab }) => matches(tab.target))?.tab;
+    if (owner) return workspaces.replaceTab(key, owner.tabId, target) !== null;
+  }
+  return false;
+}

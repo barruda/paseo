@@ -6,6 +6,7 @@ import {
   createSingleFlight,
   confirmActiveDraft,
   createDraftCreationCache,
+  createDraftCreationIntents,
   waitForDraftCreation,
   routeDraftCreate,
   submitDraftInProject,
@@ -423,6 +424,45 @@ describe("draft project handoff", () => {
     expect(unsubscribe).toHaveBeenCalledOnce();
     expect(store.consume("command-draft", "host", "destination", Date.now())).toBeNull();
     expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it("replays the accepted intent after response loss, promise expiry and edits", async () => {
+    vi.useFakeTimers();
+    try {
+      const promises = createDraftCreationCache<string>();
+      const intents = createDraftCreationIntents<{ model: string }>();
+      const accepted = new Map<string, { model: string }>();
+      let discard!: () => void;
+      const watch = (listener: () => void) => {
+        discard = listener;
+        return () => {};
+      };
+      const route = vi.fn((model: string) => ({ model }));
+      const submit = (key: string, decision: string, responseLost = false) =>
+        promises.start("draft", key, async () => {
+          const request =
+            intents.get("draft", key) ?? intents.remember("draft", key, route(decision), watch);
+          const previous = accepted.get(key);
+          if (previous) expect(request).toBe(previous);
+          else accepted.set(key, request);
+          if (responseLost) throw new Error("Lost response");
+          return key;
+        });
+
+      await expect(submit("original", "first-model", true)).rejects.toThrow("Lost response");
+      await expect(submit("original", "second-model")).resolves.toBe("original");
+      await vi.advanceTimersByTimeAsync(240_000);
+      await expect(submit("original", "third-model")).resolves.toBe("original");
+      await expect(submit("edited", "edited-model")).resolves.toBe("edited");
+      await expect(submit("original", "undo-model")).resolves.toBe("original");
+      expect(route.mock.calls).toEqual([["first-model"], ["edited-model"]]);
+      expect(accepted.size).toBe(2);
+      discard();
+      expect(intents.get("draft", "original")).toBeUndefined();
+      expect(intents.get("draft", "edited")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("expires pending requests and late results after the retry window", async () => {

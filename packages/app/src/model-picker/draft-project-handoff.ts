@@ -55,7 +55,7 @@ export async function waitForDraftCreation<T>(
 }
 
 // Keep an ambiguous RPC available to an identical retry, even if routing the model again would
-// pick different options. Release it after a caller sees success or the RPC rejects.
+// pick different options. Release it on expiry, supersession, rejection or draft removal.
 export function createDraftCreationCache<T>() {
   const pending = new Map<string, { key: string; promise: Promise<T>; release(): void }>();
   return {
@@ -87,9 +87,31 @@ export function createDraftCreationCache<T>() {
       unwatch = watchDiscard?.(release);
       return promise;
     },
-    acknowledge(draftId: string, key: string) {
-      const entry = pending.get(draftId);
-      if (entry?.key === key) entry.release();
+  };
+}
+
+// CUSTOM(draft-project-browse): a lost response must replay the same daemon intent.
+export function createDraftCreationIntents<T>() {
+  const drafts = new Map<string, Map<string, T>>();
+  return {
+    get(draftId: string, key: string): T | undefined {
+      return drafts.get(draftId)?.get(key);
+    },
+    remember(draftId: string, key: string, intent: T, watchDiscard: WatchDraftDiscard): T {
+      let intents = drafts.get(draftId);
+      if (!intents) {
+        intents = new Map();
+        drafts.set(draftId, intents);
+        let stop: (() => void) | undefined;
+        stop = watchDiscard(() => {
+          drafts.delete(draftId);
+          stop?.();
+        });
+      }
+      const existing = intents.get(key);
+      if (existing !== undefined) return existing;
+      intents.set(key, intent);
+      return intent;
     },
   };
 }

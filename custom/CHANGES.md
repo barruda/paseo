@@ -11650,15 +11650,17 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   handoff expires after two minutes even when the destination never mounts. Confirmation
   and agent creation each have a two-minute wait and end early when the host disconnects.
   The source must still be active when confirmation completes. Retrying the same content
-  can recover the result of the original RPC without sending it again. Closing the draft cancels
-  its waits. The client keeps the latest creation per draft for up to four minutes so a late
-  response can be recovered after the two-minute UI wait. A changed submission replaces that
-  entry. Workspace plugin
+  can recover the result of the original RPC. The promise cache keeps the latest result per draft
+  for up to four minutes. The prepared RPC parameters and key survive promise expiry, response
+  loss, and editing and undoing an attempted submission while the draft stays open. Reconciliation
+  looks up the current tab by draft ID, including after a Desk transfer, before clearing the input.
+  Closing the draft cancels its waits and releases the saved requests. Workspace plugin
   commands require explicit project confirmation while the picker shows a preview.
   Voice and agent commands also start in the confirmed workspace. Concurrent confirmations share the
   same workspace creation, and the first requested action owns the handoff to the destination.
 - **Core files touched:** `packages/app/src/model-picker/{project.ts,use-draft-tab-project-source.ts,draft-project-handoff.ts}`,
   `packages/app/src/composer/{draft/create-flow.ts,draft/workspace-tab.tsx,index.tsx,project-icon.tsx}`,
+  `packages/app/src/{draft-worktree/create.ts,model-picker/draft-discard.ts,panels/agent-panel.tsx}`,
   `packages/app/src/new-agent-projects/create-project-workspace.ts` and
   `packages/app/src/plugins/client-slash-commands/{index.ts,model.ts}`.
 - **Re-apply:** `ModelPickerProjectSource` gets optional `pendingId` and `browse`;
@@ -11669,7 +11671,9 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   and queues the payload, which an effect in the destination draft consumes. Use the composer's
   preserve-and-lock submit behavior and settle the source submit from the destination create result.
   Bound the queue and each creation wait, check source focus before moving, and retain the
-  agent creation result for identical retries until the composer acknowledges it.
+  agent creation result for identical retries until the composer acknowledges it. Keep dispatched
+  intents by submission key while the draft remains open and reuse their exact parameters.
+  Resolve the owning tab by draft ID before clearing the composer.
   Require picker confirmation before running a workspace-scoped plugin command. Route voice and
   command creation through the same handoff. The project menu item
   confirms on click when it is the pending one, and the composer icon resolves the pending project.

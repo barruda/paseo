@@ -142,6 +142,63 @@ test("creation progresses before agent readiness and continues after the disconn
   }
 }, 60000);
 
+test("replays an accepted agent creation after the caller loses the response", async () => {
+  const started = deferred<void>();
+  const release = deferred<void>();
+  const directory = await mkdtemp(join(tmpdir(), "creation-agent-replay-"));
+  let sessions = 0;
+  let prompts = 0;
+  const daemon = await createCreationDaemon({
+    agentClients: createTestAgentClients({
+      beforeCreateSession: async (config) => {
+        if (config.internal) return;
+        sessions++;
+        started.resolve();
+        await release.promise;
+      },
+      onStartTurn: (_prompt, config) => {
+        if (!config.internal) prompts++;
+      },
+    }),
+  });
+  const clientOptions = { url: `ws://127.0.0.1:${daemon.port}/ws`, appVersion: "0.8.0" };
+  const first = new DaemonClient({ ...clientOptions, clientId: "draft-first" });
+  const retry = new DaemonClient({ ...clientOptions, clientId: "draft-retry" });
+  const request = {
+    config: { provider: "codex", cwd: directory },
+    initialPrompt: "Create once",
+    clientMessageId: "draft:initial-message",
+    idempotencyKey: "draft:original",
+  };
+  try {
+    await first.connect();
+    const attempt = first.createAgent(request);
+    const lost = expect(attempt).rejects.toThrow("closed");
+    void lost.catch(() => {});
+    await started.promise;
+    await first.close();
+    await lost;
+    release.resolve();
+    await retry.connect();
+    const original = await retry.createAgent(request);
+    const edited = await retry.createAgent({
+      ...request,
+      idempotencyKey: "draft:edited",
+      initialPrompt: "Edited request",
+    });
+    expect((await retry.createAgent(request)).id).toBe(original.id);
+    expect(edited.id).not.toBe(original.id);
+    expect(sessions).toBe(2);
+    await expect.poll(() => prompts).toBe(2);
+  } finally {
+    release.resolve();
+    await first.close();
+    await retry.close();
+    await daemon.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+}, 60_000);
+
 async function connectCreationPeer(port: number) {
   const timeout = 30_000;
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);

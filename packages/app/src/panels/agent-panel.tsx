@@ -127,7 +127,7 @@ import { useHasRunningSubagent, withRunningSubagents } from "@/subagents/running
 import { getInitDeferred, getInitKey } from "@/utils/agent-initialization";
 import { derivePendingPermissionKey, normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { applyLegacyDaemonWorkspaceOwnership } from "@/workspace/legacy-daemon-workspaces";
-import { moveDeskTabToWorkspace } from "@/draft-worktree/create"; // CUSTOM(draft-worktree)
+import { reconcileDraftTab } from "@/model-picker/draft-discard";
 import type { WorkspaceFileOpenRequest } from "@/workspace/file-open";
 import { buildDraftAgentSetup, type ClientSlashCommand } from "@/client-slash-commands";
 // CUSTOM(clear-keeps-agent): /clear does not archive the agent; /exit archives it once.
@@ -1632,24 +1632,20 @@ function DraftComposerSection({
   isPaneFocused: boolean;
   editingSession: ComposerEditingSession;
 }) {
-  const { openImportSheet, retargetCurrentTab } = usePaneContext();
+  const { openImportSheet } = usePaneContext();
   const handleCreated = useCallback(
     (agentSnapshot: Parameters<typeof normalizeAgentSnapshot>[0]) => {
       const normalized = normalizeAgentSnapshot(agentSnapshot, serverId);
       const agent = applyLegacyDaemonWorkspaceOwnership({ serverId, agent: normalized });
       getHostRuntimeStore().acceptAgentSnapshot(serverId, agent);
-      const agentTarget = { kind: "agent", agentId: agentSnapshot.id } as const;
-      // CUSTOM(draft-worktree): an agent started in a new worktree belongs to its new workspace.
-      if (
-        agent.workspaceId &&
-        agent.workspaceId !== draft.workspaceId &&
-        moveDeskTabToWorkspace(draft.tabId, agent.workspaceId, agentTarget)
-      ) {
-        return;
-      }
-      retargetCurrentTab(agentTarget);
+      return reconcileDraftTab({
+        draftId: draft.draftId,
+        serverId,
+        workspaceId: agent.workspaceId ?? draft.workspaceId,
+        agentId: agent.id,
+      });
     },
-    [draft.tabId, draft.workspaceId, retargetCurrentTab, serverId],
+    [draft.draftId, draft.workspaceId, serverId],
   );
 
   return (

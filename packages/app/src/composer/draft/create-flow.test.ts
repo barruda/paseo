@@ -3,6 +3,14 @@
  */
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { reconcileDraftTab, watchDraftDiscard } from "@/model-picker/draft-discard";
+import { waitForDraftCreation } from "@/model-picker/draft-project-handoff";
+import {
+  activeDeskTab,
+  deskTabs,
+  initialDesks,
+  useDesksStore,
+} from "@/task-navigation/desks-store";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import type { UserMessageImageAttachment } from "@/types/stream";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
@@ -12,6 +20,85 @@ describe("useDraftAgentCreateFlow", () => {
   beforeEach(() => {
     useCreateFlowStore.setState({ pendingByDraftId: {} });
   });
+
+  it.each(["send", "command", "closed"])(
+    "reconciles %s after transferring the draft to another Desk during creation",
+    async (action) => {
+      const draftId = "transferred-draft";
+      const owner = { serverId: "home", workspaceId: "repo" };
+      const store = useDesksStore.getState();
+      const current = () => activeDeskTab(useDesksStore.getState());
+      useDesksStore.setState({ desks: initialDesks(), activeDeskId: "primary" });
+      store.createDesk("Destination");
+      const destination = useDesksStore.getState().activeDeskId;
+      store.selectDesk("primary");
+      store.openTab({ ...owner, target: { kind: "agent", agentId: "focused" } }, true);
+      store.openTab({ ...owner, target: { kind: "draft", draftId } }, true);
+      const sourceTab = current()!;
+      let complete!: (agentId: string) => void;
+      const rpc = new Promise<string>((resolve) => {
+        complete = resolve;
+      });
+      const delivered = vi.fn();
+      const createRequest = vi.fn(async ({ checkActive }: { checkActive?: () => void }) => {
+        const agentId = await rpc;
+        checkActive?.();
+        return { agentId, result: agentId };
+      });
+      const watch = (discard: () => void) => watchDraftDiscard(draftId, discard);
+      const { result, unmount } = renderHook(() =>
+        useDraftAgentCreateFlow({
+          draftId,
+          getPendingServerId: () => owner.serverId,
+          allowEmptyText: true,
+          buildDraftAgent: (attempt) => attempt,
+          waitForCreation: (run) =>
+            waitForDraftCreation({ subscribeConnectionStatus: () => () => {} }, run, watch),
+          createRequest,
+          onCreateSuccess: ({ result: agentId }) => {
+            if (!reconcileDraftTab({ ...owner, draftId, agentId }))
+              throw new Error("Draft was closed");
+            delivered(agentId);
+          },
+        }),
+      );
+      let submission!: Promise<void>;
+      await act(async () => {
+        submission = result.current.handleCreateFromInput({
+          text: action === "command" ? "" : "Build this",
+          attachments: [],
+          cwd: "/repo",
+        });
+      });
+      void submission.catch(() => {});
+      expect(createRequest).toHaveBeenCalledOnce();
+      expect(createRequest.mock.calls[0]?.[0]).toMatchObject({
+        text: action === "command" ? "" : "Build this",
+      });
+      store.moveTabToDesk(sourceTab.id, destination);
+      unmount();
+      const moved = deskTabs(
+        useDesksStore.getState().desks.find(({ id }) => id === destination)!,
+      )[0]!;
+      expect(moved.id).not.toBe(sourceTab.id);
+      if (action === "closed") {
+        store.selectDesk(destination);
+        store.closeTab(moved.id);
+        store.selectDesk("primary");
+        await expect(submission).rejects.toThrow("Draft was closed");
+      }
+      const focused = current();
+      complete("created");
+      if (action !== "closed") await submission;
+      expect(delivered.mock.calls).toEqual(action === "closed" ? [] : [["created"]]);
+      expect(useDesksStore.getState().activeDeskId).toBe("primary");
+      expect(current()).toEqual(focused);
+      store.selectDesk(destination);
+      expect(current()?.target).toEqual(
+        action === "closed" ? undefined : { kind: "agent", agentId: "created" },
+      );
+    },
+  );
 
   it("renders a prepared new-workspace submission before continuing it", async () => {
     const image: UserMessageImageAttachment = {

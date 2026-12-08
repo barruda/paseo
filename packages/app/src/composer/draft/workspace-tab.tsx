@@ -5,6 +5,7 @@ import {
   routeDraftCreate,
   applyDraftHandoff,
   createDraftCreationCache,
+  createDraftCreationIntents,
   waitForDraftCreation,
   submitDraftInProject,
 } from "@/model-picker/draft-project-handoff";
@@ -77,7 +78,7 @@ import { useSettings } from "@/hooks/use-settings";
 // CUSTOM(model-picker-project)
 import { useDraftTabProjectSource } from "@/model-picker/use-draft-tab-project-source";
 // CUSTOM(draft-worktree)
-import { createDraftAgentInWorktree } from "@/draft-worktree/create";
+import { prepareDraftAgentInWorktree } from "@/draft-worktree/create";
 import {
   type DraftWorktreeRequest,
   resolveDraftWorktreeRequest,
@@ -148,6 +149,8 @@ function resolveDraftModeId(input: {
 
 // CUSTOM(draft-project-browse): a retry can observe the original agent creation.
 const draftCreations = createDraftCreationCache<AgentSnapshotPayload>();
+const draftCreationIntents =
+  createDraftCreationIntents<(client: DaemonClient) => Promise<AgentSnapshotPayload>>();
 
 async function submitDraftCreateRequest(input: {
   draftId: string;
@@ -226,6 +229,11 @@ async function submitDraftCreateRequest(input: {
     input.draftId,
     creationKey,
     async () => {
+      const previous = draftCreationIntents.get(input.draftId, creationKey);
+      if (previous) {
+        input.checkActive?.();
+        return previous(client);
+      }
       // CUSTOM(jev-router): a first message typed by the user may start on a cheaper model; the
       // labels record Jev's pick either way.
       const { config, createOptions: jevOptions } = await routeDraftAgent({
@@ -261,21 +269,19 @@ async function submitDraftCreateRequest(input: {
       };
       input.checkActive?.();
       // CUSTOM(draft-worktree): a new worktree gets its own workspace, created with the agent.
-      if (input.worktree) {
-        const { workspaceId: _sourceWorkspaceId, ...agent } = request;
-        return createDraftAgentInWorktree({
-          client,
-          serverId: input.serverId,
-          draftId: input.draftId,
-          sourceDirectory: workspaceDirectory,
-          worktree: input.worktree,
-          agent,
-        });
-      }
-      return client.createAgent({
-        ...request,
-        idempotencyKey: creationKey,
-      });
+      const { workspaceId: _sourceWorkspaceId, ...agent } = request;
+      const dispatch = input.worktree
+        ? prepareDraftAgentInWorktree({
+            serverId: input.serverId,
+            creationKey,
+            sourceDirectory: workspaceDirectory,
+            worktree: input.worktree,
+            agent,
+          })
+        : (host: DaemonClient) => host.createAgent({ ...request, idempotencyKey: creationKey });
+      return draftCreationIntents.remember(input.draftId, creationKey, dispatch, (onDiscard) =>
+        watchDraftDiscard(input.draftId, onDiscard),
+      )(client);
     },
     (onDiscard) => watchDraftDiscard(input.draftId, onDiscard),
   );
@@ -288,7 +294,6 @@ async function submitDraftCreateRequest(input: {
     prompt: text,
   });
   input.checkActive?.();
-  draftCreations.acknowledge(input.draftId, creationKey);
 
   return {
     agentId: result.id,
@@ -389,7 +394,7 @@ interface WorkspaceDraftComposerProps {
   initialSetup?: WorkspaceDraftTabSetup | null;
   isPaneFocused: boolean;
   editingSession: ComposerEditingSession;
-  onCreated: (snapshot: AgentSnapshotPayload) => void;
+  onCreated: (snapshot: AgentSnapshotPayload) => boolean;
   onOpenImportSheet?: () => void;
 }
 
@@ -624,12 +629,12 @@ export function WorkspaceDraftComposer({
         });
       },
       onCreateSuccess: ({ result }) => {
+        if (!onCreated(result)) throw new Error("Draft was closed");
         useDraftWorktreeStore.getState().clear(draftId); // CUSTOM(draft-worktree)
         useDraftAgentTitleStore.getState().clear(draftId); // CUSTOM(draft-agent-title)
         clearDraftInput("sent");
         clearWorkspaceAttachments({ scopeKey: draftAttachmentScopeKey });
         useWorkspaceDraftSubmissionStore.getState().clearDraftSetup({ draftId });
-        onCreated(result);
         // CUSTOM(draft-composer-ready): the command waiting on this agent runs now.
         if (commandCreateRequest) {
           setCommandCreateRequest(null);

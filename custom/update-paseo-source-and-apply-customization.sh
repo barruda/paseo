@@ -276,7 +276,7 @@ if $VERIFY; then
   (cd packages/app && npx vitest run src/hooks/use-settings/storage.test.ts --bail=1)
   (cd packages/app && npx vitest run src/command-center/tabs.test.ts --bail=1)
   (cd packages/app && npx vitest run src/components/ui/control-geometry.test.ts --bail=1)
-  (cd packages/app && npx vitest run src/model-picker/project.test.ts src/model-picker/draft-project-handoff.test.ts --bail=1)
+  (cd packages/app && npx vitest run src/model-picker/project.test.ts src/model-picker/draft-project-handoff.test.ts src/composer/draft/create-flow.test.ts --bail=1)
   (cd packages/app && npx vitest run src/styles/theme.test.ts --bail=1)
   npm run test:e2e:renderer --workspace=@getpaseo/desktop -- e2e/task-navigation.spec.ts --grep 'Desk header actions hide' --workers=1
   (cd packages/app && npx vitest run src/composer/input/state.test.ts --bail=1)
@@ -362,6 +362,7 @@ if $VERIFY; then
   (cd packages/app && npx vitest run src/projects/remove-project-section.test.tsx --bail=1)
   (cd packages/server && npx vitest run src/server/paseo-worktree-service.test.ts -t "keeps a branch name the caller typed|worktrees folder beside the project" src/utils/project-worktrees-root.test.ts --bail=1)
   (cd packages/server && npx vitest run src/server/plugins/custom-shell-command-plugin.e2e.test.ts src/server/plugins/custom-workspace-tasks-plugin.e2e.test.ts src/server/plugins/custom-warp-plugin.e2e.test.ts src/server/plugins/custom-btw-plugin.e2e.test.ts src/server/plugins/custom-critic-plugin.e2e.test.ts src/server/plugins/custom-jev-router-plugin.e2e.test.ts src/server/plugins/custom-delegation-plugin.e2e.test.ts src/server/plugins/custom-pi-models-plugin.e2e.test.ts --bail=1)
+  (cd packages/server && npx vitest run src/server/creation/creation.e2e.test.ts --bail=1)
   # btw: images reach the side question (fork route), the composer's effort picks the route,
   # and /btw takes the composer's pasted images.
   (cd packages/server && npx vitest run src/server/agent/providers/claude/agent.side-question.test.ts --bail=1)
