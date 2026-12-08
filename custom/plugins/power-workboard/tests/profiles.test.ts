@@ -10,6 +10,7 @@ import { ASSISTANT_PROFILE, skillSelectionSchema } from "../shared/profiles";
 import {
   ASSISTANT_SEED_PROMPT,
   CHAT_INSTRUCTIONS,
+  LANGUAGE_RULE,
 } from "../server/assistant/chat";
 import { listSkills } from "../server/profile-skills";
 import { Profiles, buildAgentProfile, pluginNameFor } from "../server/profiles";
@@ -84,9 +85,8 @@ describe("profile folders", () => {
     });
     expect(view.pluginName).toBe("pwb-assistant");
     expect(view.systemPrompt).toContain("You are the Project Manager");
-    expect(view.systemPrompt).toContain(
-      "Answer in the user's language, briefly.",
-    );
+    expect(view.systemPrompt).toContain("Answer briefly.");
+    expect(view.systemPrompt).toContain(LANGUAGE_RULE); // CUSTOM(pm-language)
     expect(view.systemPrompt).toContain("memory folder");
     expect(view.systemPrompt).not.toContain("saying you're ready");
     expect(CHAT_INSTRUCTIONS).toMatch(/^Call board_overview/);
@@ -143,7 +143,7 @@ describe("profile folders", () => {
       "/home/bruno/uprojects/tmp/<project>-dirty-backup-<YYYY-MM-DD>/",
     );
     expect(ASSISTANT_SEED_PROMPT).toContain(
-      '`git stash push -u -m "assistant: <origin>, reaplicar após merges"`',
+      '`git stash push -u -m "assistant: <origin>, reapply after merges"`',
     );
     expect(ASSISTANT_SEED_PROMPT).toContain(
       "run the tests of each approved task that was waiting on the checkout",

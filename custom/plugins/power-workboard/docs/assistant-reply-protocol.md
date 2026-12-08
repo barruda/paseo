@@ -21,19 +21,25 @@ together and bump the version when the format changes.
 A fenced block with the language `pwb`, one `key: value` per line, no braces, in this order:
 
 ```
-feito: <verbo> <objeto curto> [id]                  (uma ou mais linhas)
-pedido: <evidência> | <o pedido, citado> | <prova>   (opcional; uma por pedido revisado)
-fora: <o que mudou sem ser pedido> [id]              (opcional)
-aviso: <texto curto>                                 (opcional; só quando existe)
-bloqueio: <texto curto>                              (opcional; só quando existe)
-pergunta: <pergunta> [id]                            (opcional)
-opção: <id> | <rótulo> | ganha: <x> | custa: <y>     (opcional; uma por opção)
-recomendo: <id> | <por quê>                          (opcional)
-próximo: <enum>
-seu: <nada | verbo curto + objeto>
+feito: <done verb> <short object> [id]                (one or more lines)
+pedido: <evidence> | <the ask, quoted> | <proof>      (optional; one per ask reviewed)
+fora: <what changed without being asked> [id]         (optional)
+aviso: <short text>                                   (optional; only when there is one)
+bloqueio: <short text>                                (optional; only when there is one)
+pergunta: <question> [id]                             (optional)
+opção: <id> | <label> | ganha: <x> | custa: <y>       (optional; one per option)
+recomendo: <id> | <why>                               (optional)
+próximo: <next value>
+seu: <nada | short verb + object>
 ---
-<detalhes em markdown, opcional>
+<details in markdown, optional>
 ```
+
+Everything outside angle brackets is fixed syntax: the keys, `ganha:` and `custa:`, and the words
+the sections below list (done verbs, evidence words, `próximo` values, `nada`,
+`reiniciar paseo daemons`). The parser and the chat card read those words, so they stay as listed
+whatever language the reply is in. The text in angle brackets is free text in the user's language
+([Language](#language)).
 
 The minimal block is `próximo` plus `seu`.
 
@@ -110,8 +116,8 @@ One word, who moves next:
 ### `seu`
 
 Always the **last** key line, so the user finds it in the same place every time. The value is
-`nada` or a short verb plus its object: `decidir <x>`, `aprovar <x>`, `testar <x>`,
-`reiniciar <x>`. Anything other than `nada` is highlighted. A trailing `[pm:<card id>]` names a
+`nada` or a short verb plus its object in the user's language: `decide <x>`, `approve <x>`,
+`test <x>`. Anything other than `nada` is highlighted. A trailing `[pm:<card id>]` names a
 card on the Project Manager board (see below); a bare `[<task id>]` opens the task.
 
 When the user must restart the Paseo daemons, write `seu: reiniciar paseo daemons`. The chat
@@ -143,7 +149,7 @@ the card id at the end of a line as `[pm:pm-abc12345]`:
 - **`notice`**: information the user should track. Use it sparingly, not for every event.
 
 The `seu` line of a reply that needs a decision ends with the proposal's id:
-`seu: decidir <x> [pm:pm-abc12345]`. A card id is stripped from the line's text and opens the
+`seu: decide <x> [pm:pm-abc12345]`. A card id is stripped from the line's text and opens the
 Decisões tab on that card; a bare task id still opens the ticket in Reports. The block then follows the card: green
 once it is decided, neutral once it is archived, pending again when it is reopened, and a tap on an
 option decides the card. [The chat follows the card](pm-board.md#the-chat-follows-the-card) has
@@ -163,21 +169,41 @@ in Needs you ([A `seu` that cites only tasks](pm-board.md#a-seu-that-cites-only-
 
 ````
 ```pwb
-feito: revisão abas internas do Workboard [10b1b0d7]
-pedido: testado | "abas internas no board" | tests/workboard-pages.test.ts
-pedido: visto | "Reports só abre quando pedido" | abri o board, a aba não carregou nada
-fora: renomeei o hook useBoardTabs
-aviso: abas internas só aparecem depois de instalar o app
-pergunta: Faço o merge agora ou espero o CI?
-opção: a | Merge agora | ganha: entrega hoje | custa: o CI pode quebrar depois
-opção: b | Esperar o CI | ganha: nenhum risco | custa: uns 20 minutos
-recomendo: a | só testes do plugin mudaram
+feito: revisão Workboard inner tabs [10b1b0d7]
+pedido: testado | "inner tabs on the board" | tests/workboard-pages.test.ts
+pedido: visto | "Reports only opens when asked" | opened the board, the tab loaded nothing
+fora: renamed the useBoardTabs hook
+aviso: inner tabs only show after the app is installed
+pergunta: Merge now or wait for CI?
+opção: a | Merge now | ganha: ships today | custa: CI may break later
+opção: b | Wait for CI | ganha: no risk | custa: about 20 minutes
+recomendo: a | only the plugin's tests changed
 próximo: você
-seu: decidir o merge [10b1b0d7]
+seu: decide the merge [10b1b0d7]
 ---
-- Critérios ok: abas, restauração, Reports sob pedido.
+- Criteria ok: tabs, restore, Reports on demand.
 ```
 ````
+
+The keys, `revisão`, `testado`, `visto`, `ganha:`, `custa:` and `você` are fixed syntax. Every
+other word is free text: to a user who writes in Portuguese, the same block keeps those words and
+writes the rest in Portuguese (`seu: decidir o merge [10b1b0d7]`).
+
+## Language
+
+Every text the user sees follows the user's language: the opening line, the replies, the notices
+and the free text of the block. The Project Manager picks the language in this order:
+
+1. a language the user asked for explicitly, in the chat or saved in the PM's memory;
+2. the language of the user's most recent message written by a human;
+3. English, in the automatic opening of a chat that has neither.
+
+Examples (this doc's included), the PM's instructions, automatic messages (the chat's first
+message, `[Board]` wakes, the `[Quick message <id> ...]` header, the `Resposta a ...` and
+`Sobre ...` messages a tap sends), tool results, and the board's titles, column names and labels
+never set the language. The fixed syntax above stays as listed in every language. The rule is
+`LANGUAGE_RULE` in [`server/assistant/chat.ts`](../server/assistant/chat.ts); the seed prompt and
+`CHAT_RULES` carry it, so every new chat gets it, global and scoped.
 
 ## Parsing rules
 
@@ -229,6 +255,8 @@ the old two-minute rule until they age out of the history.
 
 ## Changelog
 
+- **v3**, 2026-12-08: the [Language](#language) rule; the block template and the example
+  are in English, with the fixed syntax marked. No format change.
 - **v3**, 2026-11-24: `seu: reiniciar paseo daemons` draws a button that restarts the
   daemons. No format change.
 - **v3** (2026-11-20): `[pm:<card id>]` at the end of a line, for the Project Manager board's

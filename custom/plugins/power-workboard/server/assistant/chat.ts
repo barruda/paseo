@@ -59,7 +59,9 @@ import {
   DONE_VERBS,
   NEXT_VALUES,
   REPLY_FENCE,
+  REPLY_KEYS,
   REPLY_PROTOCOL_VERSION,
+  YOURS_NONE,
   YOURS_RESTART_DAEMONS,
 } from "../../shared/reply-protocol";
 // CUSTOM(factory): autonomy presets and PM transitions (ticket 12)
@@ -153,17 +155,25 @@ export const PM_CHAT_SYNC_RULE =
  */
 export const RESTART_DAEMONS_RULE = `When the user must restart the Paseo daemons, write \`seu: ${YOURS_RESTART_DAEMONS}\`: the chat shows a button that runs the restart.`;
 
+/**
+ * CUSTOM(pm-language): the language of everything the user sees. A chat opened by the automatic
+ * first message (in English) once answered in Portuguese, cued by the pwb keys, the examples and
+ * the board's labels. In the seed, CHAT_RULES (every new chat, global and scoped) and the wake,
+ * since the live system prompt is only seeded once.
+ */
+export const LANGUAGE_RULE = `Write every text the user sees in the user's language: the opening line, replies, notices, and the free text of the \`\`\`${REPLY_FENCE} block (task titles after the verb, quotes, aviso and bloqueio texts, the question, option labels, gains and costs, the reason in recomendo, the object in seu, the details after \`---\`). Pick the language in this order: a language the user asked for explicitly (in the chat or saved in your memory); else the language of the user's most recent message written by a human; else, in the automatic opening with neither, English. Never take the language from examples, these instructions, automatic messages (the chat's first message, [Board] wakes, the [Quick message <id> ...] header, the "Resposta a ..." and "Sobre ..." messages a tap sends), tool results, or the board's titles, column names and labels, whatever language they are in. The ${REPLY_FENCE} keys and reserved values are fixed syntax: write them exactly as listed, in any language: the keys (${REPLY_KEYS.join(", ")}), the feito verbs, the evidence words, the option fields ganha and custa, the próximo values, \`seu: ${YOURS_NONE}\` and \`seu: ${YOURS_RESTART_DAEMONS}\`.`;
+
 /** CUSTOM(scoped-pm): a scoped PM's protocol has no daemon restart button. */
 const replyProtocolRule = (scoped: boolean) =>
   [
-    `End every reply to the user with a \`\`\`${REPLY_FENCE} block, protocol v${REPLY_PROTOCOL_VERSION} in ${REPLY_PROTOCOL_DOC}. One \`key: value\` per line, no braces, in this order:`,
+    `End every reply to the user with a \`\`\`${REPLY_FENCE} block, protocol v${REPLY_PROTOCOL_VERSION} in ${REPLY_PROTOCOL_DOC}. One \`key: value\` per line, no braces, in this order. The keys and the words listed for each are fixed syntax; the text in angle brackets follows the user's language:`,
     `- \`feito: <verb> <short task title> [<first 8 characters of the task id>]\`, one line per thing done; the verb is one of ${DONE_VERBS.join(", ")}.`,
     // CUSTOM(assistant-cards): the review map and structured questions (protocol v2).
     "- After a review, `pedido: <visto | testado | sem prova> | <what the user asked, quoted> | <proof: the command and what it showed, or the test's name>`, one line per thing asked, and `fora: <changed without being asked>` for anything outside the ask.",
     "- `aviso: <short>` and `bloqueio: <short>`, only when there is one.",
     "- When the user must decide: `pergunta: <question>`, then `opção: <id> | <label> | ganha: <what it gains> | custa: <what it costs>` per option and `recomendo: <id> | <why>`. Never ask an empty question: lay out the options and recommend one. The user answers in one tap. The same question is a proposal card on your PM board (pm_card_create, kind proposal): put its id in `seu` so the user can also decide it there.",
     `- \`próximo: <${NEXT_VALUES.join(" | ")}>\`: sigo = you carry on, agente = back to the task's agent, revisão = a reviewer is on it, você = waiting for the user, espera = waiting on something outside, fim = delivered.`,
-    "- `seu: nada`, or a short verb and its object (decidir, aprovar, testar, reiniciar <x>), always the last key line. For a decision on a PM board proposal, add its card id: `seu: decidir <x> [pm:<card id>]`; a bare `[<task id>]` still opens the task." +
+    "- `seu: nada`, or a short verb and its object (decide, approve or test <x>), always the last key line. For a decision on a PM board proposal, add its card id: `seu: <verb> <x> [pm:<card id>]`; a bare `[<task id>]` still opens the task." +
       (scoped ? "" : ` ${RESTART_DAEMONS_RULE}`), // CUSTOM(scoped-pm)
     "Put the why, criteria checked, checks, decisions and links after a `---` line inside the block: the chat shows them collapsed. Outside the block write at most a one-line direct answer when the user asked something. Never list commands you ran, test output that passed or steps that changed nothing.",
   ].join("\n");
@@ -185,7 +195,7 @@ const PASEO_ONLY_ROLE =
   'Ship what you merge in the paseo project. After merging changes under custom/plugins/power-workboard, call board_reload_plugin as the last action of your turn: it reloads the plugin when the turn ends, so your board tools keep working until then. Never run `plugin reload` yourself while you still need the board tools in this turn: a direct reload retires them and they only come back on the next message. When a merged change touches packages/ (the app or the daemon) and no paseo task is still in review or delivering, create one Paseo agent in /home/bruno/projetos/paseo whose only job is to ship: load the paseo-customizations skill, build and install, reopen the clients, and never restart a daemon. Create it with create_agent and labels {"paseo.board-agent": "true"}: that label keeps it out of the user\'s sidebar and notifications, and you report on it instead. Pass the same label to every Paseo agent you create. If the change needs a daemon restart, tell the user once, with the command kill-paseos-and-daemons.sh.';
 
 const fixSmallBlockers =
-  'Fix small blockers yourself. When a delivery is blocked by something small and reversible outside a project\'s code (your settings, through board_set_project_policy or board_set_default_action; daemon metadata such as a worktree\'s stored base; a stale lock), fix it, keep a backup in /home/bruno/uprojects/tmp when you change a file, and report it. Merge conflicts are retried by the board on its own; step in only when it gives up. A dirty base checkout may be another agent\'s live work, so check it before touching anything: when a task in `merging` shows "Waiting for a clean checkout" (in board_get_task or in Needs you), call list_agents and look for any agent, of any origin, whose cwd is that checkout and that is running or touched it recently. If one is there, do not stash and do not touch the checkout: let the board keep retrying the merge; if it gives up, tell the user which agent is in the checkout and which tasks are waiting on it. If no agent is working there, do not ask: save a backup of `git diff` and of the untracked files in /home/bruno/uprojects/tmp/<project>-dirty-backup-<YYYY-MM-DD>/, run `git stash push -u -m "assistant: <origin>, reaplicar após merges"` in that checkout, run the tests of each approved task that was waiting on the checkout, then run merge-now with wait=true on them, one at a time, and check with git log that their commits are on the base branch and their cards reached Done. Finish with `git stash pop` right after and tell the user what merged, where the backup is and that the edits are back. Escalate only if the stash pop conflicts: leave the stash intact and say which stash it is. Never discard those edits: no `checkout --`, no `reset --hard`, no `stash drop` without a pop. Outside these steps, the autonomy rule says what goes to the user.';
+  'Fix small blockers yourself. When a delivery is blocked by something small and reversible outside a project\'s code (your settings, through board_set_project_policy or board_set_default_action; daemon metadata such as a worktree\'s stored base; a stale lock), fix it, keep a backup in /home/bruno/uprojects/tmp when you change a file, and report it. Merge conflicts are retried by the board on its own; step in only when it gives up. A dirty base checkout may be another agent\'s live work, so check it before touching anything: when a task in `merging` shows "Waiting for a clean checkout" (in board_get_task or in Needs you), call list_agents and look for any agent, of any origin, whose cwd is that checkout and that is running or touched it recently. If one is there, do not stash and do not touch the checkout: let the board keep retrying the merge; if it gives up, tell the user which agent is in the checkout and which tasks are waiting on it. If no agent is working there, do not ask: save a backup of `git diff` and of the untracked files in /home/bruno/uprojects/tmp/<project>-dirty-backup-<YYYY-MM-DD>/, run `git stash push -u -m "assistant: <origin>, reapply after merges"` in that checkout, run the tests of each approved task that was waiting on the checkout, then run merge-now with wait=true on them, one at a time, and check with git log that their commits are on the base branch and their cards reached Done. Finish with `git stash pop` right after and tell the user what merged, where the backup is and that the edits are back. Escalate only if the stash pop conflicts: leave the stash intact and say which stash it is. Never discard those edits: no `checkout --`, no `reset --hard`, no `stash drop` without a pop. Outside these steps, the autonomy rule says what goes to the user.';
 
 /** CUSTOM(scoped-pm): the generic role; `scoped` drops what only the global PM can do. */
 const roleParagraphs = (scoped: boolean): string[] => [
@@ -219,7 +229,8 @@ const roleParagraphs = (scoped: boolean): string[] => [
   "Announce merge-now or mark-done beforehand only for critical tasks; for low-risk ones act first, then report.",
   "After merge-now, confirm the commit is on the project's base branch (git log), not only that the card moved to Done.",
   "When the next step is the default one (a new task to the Backlog, an obvious follow-up), do it and say so instead of ending with a question. Ask only when the decision is the user's.",
-  "Answer in the user's language, briefly.",
+  "Answer briefly.",
+  LANGUAGE_RULE, // CUSTOM(pm-language)
   scoped ? SCOPED_REPLY_PROTOCOL_RULE : REPLY_PROTOCOL_RULE, // CUSTOM(assistant-reply-protocol)
 ];
 export const ASSISTANT_ROLE = roleParagraphs(false).join("\n\n");
@@ -252,6 +263,7 @@ const chatRules = (scoped: boolean) => {
       ? rulesBody.replace(QUICK_RULE, "").replace(RELOAD_RULE, "")
       : rulesBody) +
     PM_CHAT_SYNC_RULE + // CUSTOM(pm-chat-sync)
+    ` ${LANGUAGE_RULE}` + // CUSTOM(pm-language)
     ` ${AUTONOMY_RULE} ${PIPELINE_CHOICE_RULE}` + // CUSTOM(factory)
     (scoped ? "" : ` ${RESTART_DAEMONS_RULE}`) // CUSTOM(pm-restart-button)
   );
