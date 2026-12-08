@@ -1,7 +1,7 @@
 import { Platform, type ViewStyle } from "react-native";
 import { isWeb } from "@/constants/platform";
 import { darkHighlightColors, lightHighlightColors } from "@getpaseo/highlight";
-import { deriveSurfaceStates } from "./derive-colors";
+import { deriveSurfaceStates, deriveTabSelectedBorder } from "./derive-colors";
 
 export const baseColors = {
   // Base colors
@@ -288,6 +288,8 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     foregroundExtraMuted: tint.foregroundExtraMuted,
 
     border: tint.border,
+    // CUSTOM(tab-selected-border): derive a visible outline from each theme divider.
+    borderTabSelected: deriveTabSelectedBorder(tint.border, tint.foreground, "light"),
     borderAccent: tint.borderAccent,
 
     accent: tint.accent,
@@ -416,6 +418,8 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     foregroundExtraMuted: tint.foregroundExtraMuted,
 
     border: tint.border,
+    // CUSTOM(tab-selected-border): plugin palettes use the same derived outline.
+    borderTabSelected: deriveTabSelectedBorder(tint.border, foreground, "dark"),
     borderAccent: tint.borderAccent,
 
     accent: tint.accent,

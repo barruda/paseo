@@ -88,3 +88,13 @@ export function deriveSidebarStateText(
   if (contrastRatio(tertiary, surface) >= TERTIARY_TEXT_FLOOR) return tertiary;
   return stepContrast(surface, foreground, TERTIARY_TEXT_FLOOR);
 }
+
+// CUSTOM(tab-selected-border): dark dividers need a stronger step to outline near-black tabs.
+const TAB_BORDER_STEPS = { dark: 1.5, light: 1.12 } as const;
+export function deriveTabSelectedBorder(
+  border: string,
+  foreground: string,
+  scheme: ColorScheme,
+): string {
+  return stepContrast(border, foreground, TAB_BORDER_STEPS[scheme]);
+}

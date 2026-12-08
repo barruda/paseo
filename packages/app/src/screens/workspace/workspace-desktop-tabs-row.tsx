@@ -981,6 +981,7 @@ function TabChip({
   const tabChipStyle = useCallback(
     () => [
       styles.tab,
+      isActive && styles.tabSelectedBorder, // CUSTOM(tab-selected-border)
       isFilled && styles.tabFill(chipBackdrop),
       // CUSTOM(tab-pins): a pinned tab makes room for its bar, and at rest gets a faint fill.
       isPinned && styles.tabPinnedInset,
@@ -992,7 +993,7 @@ function TabChip({
         maxWidth: resolvedTabWidth,
       },
     ],
-    [chipBackdrop, isDragging, isFilled, isPinned, resolvedTabWidth],
+    [chipBackdrop, isActive, isDragging, isFilled, isPinned, resolvedTabWidth],
   );
 
   const handleTabPointerEnter = useCallback(() => {
@@ -2179,24 +2180,29 @@ const styles = StyleSheet.create((theme) => ({
   },
   tab: {
     height: CONTROL_HEIGHTS.sm,
-    paddingHorizontal: TAB_CHIP_HORIZONTAL_PADDING,
+    // CUSTOM(tab-selected-border): reserve one pixel so inactive chips keep their size.
+    paddingHorizontal: TAB_CHIP_HORIZONTAL_PADDING - 1,
+    borderWidth: 1,
+    borderColor: "transparent",
     borderRadius: theme.borderRadius.md,
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[1],
     userSelect: "none",
   },
+  // CUSTOM(tab-selected-border): distinguish the active chip in every pane.
+  tabSelectedBorder: { borderColor: theme.colors.borderTabSelected },
   // CUSTOM(tab-pins)
   tabPinned: {
     backgroundColor:
       theme.colorScheme === "dark" ? "rgba(255, 255, 255, 0.035)" : "rgba(0, 0, 0, 0.035)",
   },
   tabPinnedInset: {
-    paddingLeft: TAB_PINNED_BAR_LEFT + TAB_PINNED_BAR_WIDTH + TAB_PINNED_BAR_GAP,
+    paddingLeft: TAB_PINNED_BAR_LEFT + TAB_PINNED_BAR_WIDTH + TAB_PINNED_BAR_GAP - 1,
   },
   tabPinnedBar: {
     position: "absolute",
-    left: TAB_PINNED_BAR_LEFT,
+    left: TAB_PINNED_BAR_LEFT - 1,
     top: "50%",
     width: TAB_PINNED_BAR_WIDTH,
     height: TAB_PINNED_BAR_HEIGHT,

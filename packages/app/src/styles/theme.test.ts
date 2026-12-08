@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { contrastRatio, stepContrast } from "@/utils/color";
 import {
+  darkClaudeTheme,
+  darkGhosttyTheme,
+  darkMidnightTheme,
   darkPureBlackTheme,
   darkTheme,
+  darkZincTheme,
   FONT_SIZE,
   getNextThemePreference,
   lightTheme,
@@ -100,4 +105,23 @@ describe("Built-in light theme", () => {
       },
     });
   });
+});
+
+// CUSTOM(tab-selected-border): keep the selected outline derived for built-in and plugin themes.
+it("steps tab borders toward the foreground for each scheme", () => {
+  for (const theme of [
+    darkTheme,
+    darkZincTheme,
+    darkMidnightTheme,
+    darkClaudeTheme,
+    darkGhosttyTheme,
+    darkPureBlackTheme,
+  ]) {
+    const { border, foreground, borderTabSelected } = theme.colors;
+    expect(borderTabSelected).toBe(stepContrast(border, foreground, 1.5));
+    expect(contrastRatio(border, borderTabSelected)).toBeCloseTo(1.5, 1);
+  }
+  const { border, foreground, borderTabSelected } = lightTheme.colors;
+  expect(borderTabSelected).toBe(stepContrast(border, foreground, 1.12));
+  expect(contrastRatio(border, borderTabSelected)).toBeCloseTo(1.12, 1);
 });

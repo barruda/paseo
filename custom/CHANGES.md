@@ -11619,3 +11619,26 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   in `packages/app`. In Tasks mode, open an empty agent tab and press ↑/↓ past a project with no
   workspace: its icon shows and no workspace appears in the sidebar. Press Enter (or send a
   message): the workspace is created and the draft (and message) lands there.
+
+## tab-selected-border: the selected tab has a discreet outline
+
+- **Added:** 2026-12-08
+- **Commit:** `custom: outline the selected tab`
+- **Why:** In dark themes (the user's Void plugin theme in particular) the selected tab of the
+  Desk header and of the agent tab row was hard to spot.
+- **What:** A derived theme token, `borderTabSelected`: the theme's divider (`border`) stepped
+  toward the foreground by a contrast ratio of 1.5 in dark themes and 1.12 in light ones. Plugin
+  themes go through the same builders, so they get it too. The selected chip of the Desk header
+  (Workboard surfaces, Desks, Project Manager) and of each pane's agent tab row draws a 1px border
+  in it; every chip reserves the pixel with a transparent border and one less pixel of padding, so
+  unselected chips look as before. Dark values: Paseo `#424645`, Zinc `#434344`, Midnight
+  `#41424c`, Claude `#464544`, Ghostty `#51545c`, Pure Black `#3a3a3a`.
+- **Core files touched:** `packages/app/src/styles/{derive-colors.ts,theme.ts}`,
+  `packages/app/src/task-navigation/desk-screen.tsx`,
+  `packages/app/src/screens/workspace/workspace-desktop-tabs-row.tsx`.
+- **Re-apply:** Add `deriveTabSelectedBorder` to `derive-colors.ts` and `borderTabSelected` to
+  both semantic color builders. Give `deskTab`, `workboardTab` and the workspace `tab` style a
+  transparent 1px border with the padding (and the pin bar's inset) reduced by 1, and set the border
+  color on `deskTabSelected` and on the active workspace chip.
+- **Verify:** `src/styles/theme.test.ts` in `packages/app`. In a dark theme, the selected chip in the
+  Desk header and in the agent tab row has a thin lighter outline; the others are unchanged.

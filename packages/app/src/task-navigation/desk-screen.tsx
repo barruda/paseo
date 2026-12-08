@@ -1527,7 +1527,10 @@ const styles = StyleSheet.create((theme) => ({
   deskTab: {
     height: CONTROL_HEIGHTS.sm,
     maxWidth: 200,
-    paddingHorizontal: theme.spacing[2],
+    // CUSTOM(tab-selected-border): reserve the outline without changing chip width.
+    paddingHorizontal: theme.spacing[2] - 1,
+    borderWidth: 1,
+    borderColor: "transparent",
     borderRadius: theme.borderRadius.md,
     justifyContent: "center",
   },
@@ -1539,6 +1542,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   // CUSTOM(desk-header): a soft green, so the selected Desk doesn't read as a selected tab.
   deskTabSelected: {
+    borderColor: theme.colors.borderTabSelected, // CUSTOM(tab-selected-border)
     backgroundColor:
       theme.colorScheme === "dark" ? "rgba(32, 116, 74, 0.2)" : "rgba(32, 116, 74, 0.12)",
   },
@@ -1572,7 +1576,10 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     borderRadius: theme.borderRadius.md,
-    paddingLeft: theme.spacing[2],
+    // CUSTOM(tab-selected-border): reserve the outline without shifting the label.
+    paddingLeft: theme.spacing[2] - 1,
+    borderWidth: 1,
+    borderColor: "transparent",
   },
   workboardTabLabel: {
     height: "100%",
