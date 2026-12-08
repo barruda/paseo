@@ -181,6 +181,7 @@ import {
   type ResolvedProviderLaunch,
 } from "../../provider-launch-config.js";
 import { withTimeout } from "../../../../utils/promise-timeout.js";
+import { abortable } from "../../../../utils/abortable.js"; // CUSTOM(btw)
 import { terminateWithTreeKill } from "../../../../utils/tree-kill.js";
 import { execCommand } from "../../../../utils/spawn.js";
 import { composeSystemPromptParts } from "../../system-prompt.js";
@@ -3565,12 +3566,7 @@ class ClaudeAgentSession implements AgentSession {
     question: string,
     options?: AgentSideQuestionOptions,
   ): Promise<string | null> {
-    const q: Query & {
-      askSideQuestion?: (
-        question: string,
-        options?: { signal?: AbortSignal; history?: { question: string; response: string }[] },
-      ) => Promise<{ response: string } | null>;
-    } = await this.ensureQuery();
+    options?.signal?.throwIfAborted();
     const { route, images, thinkingOptionId } = this.resolveSideQuestionRoute(options);
     this.logger.info(
       {
@@ -3592,6 +3588,13 @@ class ClaudeAgentSession implements AgentSession {
         signal: options?.signal,
       });
     }
+    const q: Query & {
+      askSideQuestion?: (
+        question: string,
+        options?: { signal?: AbortSignal; history?: { question: string; response: string }[] },
+      ) => Promise<{ response: string } | null>;
+    } = await this.ensureQuery();
+    options?.signal?.throwIfAborted();
     if (typeof q.askSideQuestion !== "function") {
       throw new Error("This Claude Agent SDK does not support side questions.");
     }
@@ -3619,13 +3622,15 @@ class ClaudeAgentSession implements AgentSession {
     const thinkingOptionId = options?.thinkingOptionId ?? this.config.thinkingOptionId;
     const sameEffort =
       normalizeSideQuestionThinking(thinkingOptionId) ===
-      normalizeSideQuestionThinking(this.liveQueryThinkingOptionId);
+      normalizeSideQuestionThinking(
+        this.query ? this.liveQueryThinkingOptionId : this.config.thinkingOptionId,
+      );
     const route = images.length === 0 && sameEffort ? "side_question" : "fork";
     return { route, images, thinkingOptionId };
   }
 
   // CUSTOM(btw): a one-off query on a fork of the transcript as it is now, with the session's
-  // launch options (same prompt-cache prefix), every tool denied and one turn. The fork's own
+  // system prompt, isolated launch options, and one turn with tools disabled. The fork's own
   // transcript is deleted afterwards so it never shows up as a session.
   private async askSideQuestionInFork(input: {
     question: string;
@@ -3635,23 +3640,33 @@ class ClaudeAgentSession implements AgentSession {
     signal?: AbortSignal;
   }): Promise<string> {
     const sessionId = this.claudeSessionId;
-    const transcript = sessionId ? await this.resolveHistoryPath(sessionId) : null;
+    const transcript = sessionId
+      ? await abortable(this.resolveHistoryPath(sessionId), input.signal)
+      : null;
     const resumeSessionId = sessionId && transcript && fs.existsSync(transcript) ? sessionId : null;
     const { thinking, effort } = this.resolveThinkingConfig(input.thinkingOptionId);
     const abortController = new AbortController();
-    const abort = () => abortController.abort();
+    const abort = () => abortController.abort(input.signal?.reason);
+    input.signal?.throwIfAborted();
     input.signal?.addEventListener("abort", abort, { once: true });
-    const options = sideQuestionForkOptions({
-      base: await this.buildOptions(this.currentMode),
-      resumeSessionId,
-      thinking,
-      effort,
-      abortController,
-      stderr: (data) => this.logger.debug({ stderr: data.trim() }, "Claude side question stderr"),
-    });
+    const children: ChildProcess[] = [];
     let forkSessionId: string | null = null;
     try {
-      return await runSideQuestionFork({
+      const base = await abortable(
+        this.buildOptions(this.currentMode, false),
+        abortController.signal,
+      );
+      abortController.signal.throwIfAborted();
+      const options = sideQuestionForkOptions({
+        base: { ...base, model: this.lastOptionsModel ?? base.model },
+        resumeSessionId,
+        thinking,
+        effort,
+        abortController,
+        stderr: (data) => this.logger.debug({ stderr: data.trim() }, "Claude side question stderr"),
+      });
+      const answer = await runSideQuestionFork({
+        signal: abortController.signal,
         message: buildSideQuestionForkMessage({ ...input, sessionId: resumeSessionId ?? "" }),
         onSessionId: (id) => {
           forkSessionId = id;
@@ -3663,11 +3678,22 @@ class ClaudeAgentSession implements AgentSession {
               runtimeSettings: this.runtimeSettings,
               launchEnv: this.launchEnv,
               queryFactory: this.queryFactory,
+              onChildProcess: (child) => children.push(child),
             },
           ),
       });
+      abortController.signal.throwIfAborted();
+      return answer;
     } finally {
       input.signal?.removeEventListener("abort", abort);
+      await Promise.all(
+        children.map((child) =>
+          terminateWithTreeKill(child, {
+            gracefulTimeoutMs: 2_000,
+            forceTimeoutMs: 2_000,
+          }),
+        ),
+      );
       if (forkSessionId && forkSessionId !== sessionId) {
         await this.deleteSideQuestionTranscript(forkSessionId);
       }
@@ -4293,7 +4319,10 @@ class ClaudeAgentSession implements AgentSession {
     return Object.keys(merged).length > 0 ? merged : undefined;
   }
 
-  private async buildOptions(permissionMode: PermissionMode): Promise<ClaudeOptions> {
+  private async buildOptions(
+    permissionMode: PermissionMode,
+    trackModel = true, // CUSTOM(btw): a fork must not update the main query state.
+  ): Promise<ClaudeOptions> {
     const { thinking, effort } = this.resolveThinkingConfig();
     const appendedSystemPrompt = this.buildAppendedSystemPrompt();
     const {
@@ -4374,7 +4403,7 @@ class ClaudeAgentSession implements AgentSession {
     if (this.config.model) {
       base.model = this.config.model;
     }
-    this.lastOptionsModel = base.model ?? null;
+    if (trackModel) this.lastOptionsModel = base.model ?? null; // CUSTOM(btw)
     if (this.claudeSessionId && !this.pendingFreshSessionId) {
       base.resume = this.claudeSessionId;
     }

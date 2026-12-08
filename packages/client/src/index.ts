@@ -474,6 +474,7 @@ export interface PaseoAgentHandle {
     question: string,
     options?: {
       history?: { question: string; answer: string }[];
+      // CUSTOM(btw): optional enhanced side question inputs.
       /** Base64 images the model sees with the question. */
       images?: { data: string; mimeType: string }[];
       /** The thinking option the answer uses; absent uses the session's own. */

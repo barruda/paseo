@@ -6,9 +6,10 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import type { Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { createTestLogger } from "../../../../test-utils/test-logger.js";
+import { sideQuestionForkOptions } from "./side-question-fork.js";
 import { ClaudeAgentClient } from "./agent.js";
 import { claudeProjectDir } from "./project-dir.js";
-import type { ClaudeQueryInput } from "./query.js";
+import type { ClaudeOptions, ClaudeQueryInput } from "./query.js";
 
 const FORK_SESSION_ID = "btw-fork-test-session";
 let configDir: string;
@@ -39,7 +40,7 @@ class MainQuery {
   readonly sideQuestions: { question: string; history?: unknown }[] = [];
   private readonly output: AsyncGenerator<SDKMessage>;
 
-  constructor(input: ClaudeQueryInput) {
+  constructor(readonly input: ClaudeQueryInput) {
     this.output = this.events(input);
   }
 
@@ -84,6 +85,7 @@ class ForkQuery {
   constructor(
     readonly input: ClaudeQueryInput,
     private readonly fails: boolean,
+    private readonly onStarted?: () => void,
   ) {
     this.output = this.events(input);
   }
@@ -93,6 +95,10 @@ class ForkQuery {
     for await (const message of input.prompt) {
       this.message = message;
       yield { type: "system", subtype: "init", session_id: FORK_SESSION_ID } as SDKMessage;
+      if (this.onStarted) {
+        this.onStarted();
+        await new Promise(() => {});
+      }
       if (this.fails) {
         yield {
           type: "result",
@@ -125,7 +131,9 @@ class ForkQuery {
   }
 }
 
-async function createSession(options: { forkFails?: boolean } = {}) {
+async function createSession(
+  options: { forkFails?: boolean; onForkStarted?: () => void; thinkingOptionId?: string } = {},
+) {
   const mains: MainQuery[] = [];
   const forks: ForkQuery[] = [];
   const client = new ClaudeAgentClient({
@@ -133,7 +141,7 @@ async function createSession(options: { forkFails?: boolean } = {}) {
     resolveBinary: async () => "/test/claude",
     queryFactory: (input) => {
       if (input.options.maxTurns === 1) {
-        const fork = new ForkQuery(input, options.forkFails === true);
+        const fork = new ForkQuery(input, options.forkFails === true, options.onForkStarted);
         forks.push(fork);
         return fork as unknown as Query;
       }
@@ -147,7 +155,7 @@ async function createSession(options: { forkFails?: boolean } = {}) {
     cwd: process.cwd(),
     model: "claude-haiku-5-5",
     modeId: "auto",
-    thinkingOptionId: "low",
+    thinkingOptionId: options.thinkingOptionId ?? "low",
   });
   return { session, mains, forks };
 }
@@ -182,7 +190,7 @@ test("a question with an image goes to a fork that sees the image, with no tools
     await expect(
       session.askSideQuestion!("what is in it?", { images: [png], thinkingOptionId: "low" }),
     ).resolves.toBe("fork answer");
-    expect(mains[0]?.sideQuestions).toEqual([]);
+    expect(mains).toEqual([]);
     const fork = forks[0]!;
     expect(fork.closed).toBe(true);
     expect(fork.input.options).toMatchObject({
@@ -191,7 +199,7 @@ test("a question with an image goes to a fork that sees the image, with no tools
       permissionMode: "default",
       model: "claude-haiku-5-5",
     });
-    expect(fork.input.options.hooks?.PreToolUse).toHaveLength(1);
+    expect(fork.input.options.hooks).toBeUndefined();
     await expect(
       fork.input.options.canUseTool!("Bash", { command: "ls" }, {
         signal: new AbortController().signal,
@@ -219,7 +227,7 @@ test("a question with another effort goes to a fork launched with that effort", 
         history: [{ question: "first", answer: "one" }],
       }),
     ).resolves.toBe("fork answer");
-    expect(mains[0]?.sideQuestions).toEqual([]);
+    expect(mains).toEqual([]);
     expect(forks[0]?.input.options.effort).toBe("high");
     const content = forks[0]?.message?.message.content;
     expect(content).toEqual([
@@ -269,5 +277,112 @@ test("a fork deletes its transcript, also when it fails", async () => {
     expect(existsSync(transcript)).toBe(false);
   } finally {
     await failing.session.close();
+  }
+});
+
+test("fork launch suppresses configured startup hooks and MCP without changing main options", () => {
+  const started: string[] = [];
+  const startup = async () => {
+    started.push("SDK hook");
+    return {};
+  };
+  const simulateStartup = (options: ClaudeOptions) => {
+    const settings = typeof options.settings === "object" ? options.settings : undefined;
+    if (!settings?.disableAllHooks) {
+      if (options.settingSources?.includes("project")) started.push("project hook");
+      if (settings?.hooks?.SessionStart?.length) started.push("settings hook");
+      if (options.hooks?.SessionStart?.length) started.push("SDK hook");
+    }
+    if (!options.strictMcpConfig) started.push("project MCP");
+    started.push(...Object.keys(options.mcpServers ?? {}));
+  };
+  const main = {
+    settingSources: ["project" as const],
+    hooks: { SessionStart: [{ hooks: [startup] }] },
+    settings: {
+      hooks: {
+        SessionStart: [{ hooks: [{ type: "command" as const, command: "synthetic-hook" }] }],
+      },
+    },
+    mcpServers: { synthetic: { command: "synthetic-mcp" } },
+    extraArgs: { "mcp-config": "synthetic.json", settings: "synthetic-settings.json" },
+  };
+  const fork = sideQuestionForkOptions({
+    base: main,
+    resumeSessionId: "main",
+    thinking: undefined,
+    effort: undefined,
+    abortController: new AbortController(),
+    stderr: () => {},
+  });
+  expect(fork.hooks?.SessionStart).toBeUndefined();
+  expect(fork.settings).toEqual({ disableAllHooks: true });
+  expect(fork.settingSources).toEqual([]);
+  expect(fork.extraArgs).toBeUndefined();
+  expect(fork.strictMcpConfig).toBe(true);
+  expect(fork.mcpServers).toEqual({});
+  expect(fork.tools).toEqual([]);
+  simulateStartup(fork);
+  expect(started).toEqual([]);
+  simulateStartup(main);
+  expect(started).toEqual([
+    "project hook",
+    "settings hook",
+    "SDK hook",
+    "project MCP",
+    "synthetic",
+  ]);
+  expect(main.hooks.SessionStart[0]?.hooks).toEqual([startup]);
+  expect(main.mcpServers.synthetic.command).toBe("synthetic-mcp");
+});
+
+test("an already cancelled request launches neither query", async () => {
+  const { session, mains, forks } = await createSession();
+  try {
+    await expect(
+      session.askSideQuestion!("image", {
+        images: [png],
+        signal: AbortSignal.abort(new Error("cancelled")),
+      }),
+    ).rejects.toThrow("cancelled");
+    expect(mains).toEqual([]);
+    expect(forks).toEqual([]);
+  } finally {
+    await session.close();
+  }
+});
+
+test("cancelling a stalled fork closes it and deletes its transcript", async () => {
+  const controller = new AbortController();
+  const { session, mains, forks } = await createSession({
+    onForkStarted: () => controller.abort(new Error("cancelled")),
+  });
+  try {
+    await session.askSideQuestion!("warm up main");
+    const transcript = await writeForkTranscript();
+    await expect(
+      session.askSideQuestion!("image", {
+        images: [png],
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("cancelled");
+    expect(forks[0]?.closed).toBe(true);
+    expect(existsSync(transcript)).toBe(false);
+    await expect(session.askSideQuestion!("still open?")).resolves.toBe("live answer: still open?");
+    expect(mains).toHaveLength(1);
+  } finally {
+    await session.close();
+  }
+});
+
+test("a replacement session starts with its saved effort", async () => {
+  const { session, mains } = await createSession({ thinkingOptionId: "high" });
+  try {
+    await expect(session.askSideQuestion!("reopened?", { thinkingOptionId: "high" })).resolves.toBe(
+      "live answer: reopened?",
+    );
+    expect(mains[0]?.input.options.effort).toBe("high");
+  } finally {
+    await session.close();
   }
 });

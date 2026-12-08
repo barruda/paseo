@@ -1607,7 +1607,7 @@ export const AgentSideQuestionRequestSchema = z.object({
   // Earlier questions and answers of the same /btw thread, oldest first. Older daemons ignore it
   // and answer without them.
   history: z.array(z.object({ question: z.string(), answer: z.string() })).optional(),
-  // Images the model sees with the question. Gated on `features.agentSideQuestionImages`.
+  // CUSTOM(btw): images and effort are gated on `features.agentSideQuestionImages`.
   images: z.array(ImageAttachmentSchema).optional(),
   // The composer's thinking option, which the answer uses. Absent: the session's own.
   thinkingOptionId: z.string().optional(),

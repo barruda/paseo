@@ -144,6 +144,8 @@ test("answers a side question in a plugin row and leaves the agent's history alo
     await writeFile(shot, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
     const blob = path.join(workspace, "blob.bin");
     await writeFile(blob, Buffer.from([0x00, 0x01, 0x02]));
+    const svg = path.join(workspace, "unsupported.svg");
+    await writeFile(svg, "<svg>never send this body</svg>");
     await client.invokePluginRpc("btw", "follow-up", {
       agentId: agent.id,
       cardId: imageCardId,
@@ -153,12 +155,14 @@ test("answers a side question in a plugin row and leaves the agent's history alo
       files: [
         { fileName: "shot.png", mimeType: "image/png", path: shot },
         { fileName: "blob.bin", mimeType: "application/octet-stream", path: blob },
+        { fileName: "unsupported.svg", mimeType: "image/svg+xml", path: svg },
       ],
       thinkingOptionId: "low",
     });
     const imageFollowUp = await waitForBtwRow(client, agent.id, imageCardId, 1);
     expect((imageFollowUp.followUps as { answer: string }[])[0]?.answer).toBe(
       "side answer: and this one?\n\n[Attached binary file blob.bin: not included.]" +
+        "\n\n[Attached image unsupported.svg: image/svg+xml is not supported.]" +
         " (after 1) [images: image/png] [effort: low]",
     );
 

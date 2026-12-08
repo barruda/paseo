@@ -3013,7 +3013,8 @@ export class DaemonClient {
     if (features?.agentSideQuestion !== true) {
       throw new Error("Update the host to use /btw.");
     }
-    if (options?.images?.length && features.agentSideQuestionImages !== true) {
+    const supportsEnhancements = features.agentSideQuestionImages === true;
+    if (options?.images?.length && !supportsEnhancements) {
       throw new Error("Update the host to show images to /btw.");
     }
     return this.sendNamespacedCorrelatedSessionRequest<"agent.side_question.response">({
@@ -3024,7 +3025,9 @@ export class DaemonClient {
         question,
         ...(options?.history?.length ? { history: options.history } : {}),
         ...(options?.images?.length ? { images: options.images } : {}),
-        ...(options?.thinkingOptionId ? { thinkingOptionId: options.thinkingOptionId } : {}),
+        ...(supportsEnhancements && options?.thinkingOptionId
+          ? { thinkingOptionId: options.thinkingOptionId }
+          : {}),
       },
       timeout: 180_000,
     });

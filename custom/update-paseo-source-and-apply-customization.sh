@@ -363,6 +363,7 @@ if $VERIFY; then
   # btw: images reach the side question (fork route), the composer's effort picks the route,
   # and /btw takes the composer's pasted images.
   (cd packages/server && npx vitest run src/server/agent/providers/claude/agent.side-question.test.ts --bail=1)
+  (cd packages/client && npx vitest run src/daemon-client.test.ts -t "side questions negotiate" --bail=1)
   (cd packages/app && npx vitest run src/plugins/client-slash-commands/model.test.ts src/plugins/client-slash-commands/pasted-images.test.ts --bail=1)
   # Worktree setup hardlinks the main checkout's node_modules when the lockfiles match.
   bash custom/scripts/worktree-deps.test.sh

@@ -2793,7 +2793,8 @@ paseo-warp-new-tab event` listens for that window event. Paseo runs `executeJava
     the live context, with no tools and outside the transcript. Same process, model, system prompt
     and tools as the main session, so the request reuses its prompt cache. The SDK ships the method
     without declaring it in `sdk.d.ts`; the provider types it locally.
-  - An idle agent with no running CLI gets one started (resume), as `listCommands` does.
+  - For text at the current effort, an idle agent with no running CLI starts one (resume),
+    as `listCommands` does. Isolated forks can start without opening the main query.
   - **Images and effort** (2026-12-08): `/btw` takes images pasted or attached in the composer
     (the plugin command opts in with `acceptsImages`), and every question carries the agent's
     thinking option, which the composer's effort selector sets right away. The CLI's
@@ -2801,9 +2802,11 @@ paseo-warp-new-tab event` listens for that window event. Paseo runs `executeJava
     no `pinnedEffort` to its fork), so a question with images, or with a thinking option the
     process is not running with (a change still waiting for the turn to end), goes through
     `providers/claude/side-question-fork.ts`: a one-off `query()` that resumes a fork of the
-    transcript (`forkSession`) with the session's launch options, so the prompt-cache prefix
-    matches; one turn, every tool denied (a `PreToolUse` hook plus `canUseTool`), none of the
-    session's hooks, and the fork's transcript deleted afterwards. It costs a process start
+    transcript (`forkSession`) with the session's system prompt, tools disabled, and one turn.
+    The fork disables filesystem settings, configured hooks and MCP startup. This can reduce
+    prompt-cache reuse. The daemon cancels it when the request source disconnects or the server
+    deadline expires, and deletes the fork's transcript afterwards. Older hosts retain text-only
+    questions with the live effort. The fork costs a process start
     (seconds) and does not see a running turn's unsaved partial output. The daemon logs the route
     as `provider.claude.side_question` (`route`, `thinkingOptionId`, `images`). Images over 5 MB
     or of a type Claude does not read go in as a note.

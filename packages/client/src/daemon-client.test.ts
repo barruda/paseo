@@ -9784,6 +9784,51 @@ describe("provider options across daemon versions", () => {
     return { mock, client, sentMessages };
   }
 
+  // CUSTOM(btw): the optional enhancement must not change the legacy text request.
+  test.each([false, true])(
+    "side questions negotiate effort and images (enhanced=%s)",
+    async (enhanced) => {
+      const { mock, client, sentMessages } = await connect({
+        agentSideQuestion: true,
+        ...(enhanced ? { agentSideQuestionImages: true } : {}),
+      });
+      const history = [{ question: "before", answer: "answer" }];
+      const result = client.askAgentSideQuestion("agent-1", "now?", {
+        history,
+        thinkingOptionId: "high",
+      });
+      const request = sentMessages().at(-1);
+      expect(request).toEqual({
+        type: "agent.side_question.request",
+        agentId: "agent-1",
+        question: "now?",
+        history,
+        requestId: expect.any(String),
+        ...(enhanced ? { thinkingOptionId: "high" } : {}),
+      });
+      mock.triggerMessage(
+        wrapSessionMessage({
+          type: "agent.side_question.response",
+          payload: {
+            requestId: String(request?.requestId),
+            agentId: "agent-1",
+            answer: "yes",
+            error: null,
+          },
+        }),
+      );
+      await expect(result).resolves.toMatchObject({ answer: "yes" });
+      if (!enhanced) {
+        await expect(
+          client.askAgentSideQuestion("agent-1", "describe", {
+            images: [{ mimeType: "image/png", data: "aGVsbG8=" }],
+          }),
+        ).rejects.toThrow("Update the host to show images");
+        expect(sentMessages().at(-1)).toEqual(request);
+      }
+    },
+  );
+
   test("a legacy create and a timeline read return the agent with controls over options", async () => {
     const { mock, client, sentMessages } = await connect({});
     const legacyAgent = { ...agentSnapshot, features: [speedFeature] };

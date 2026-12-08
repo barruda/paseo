@@ -2,15 +2,10 @@
 // carry. That request takes text only and answers with the session's own effort, so a question
 // with images, or one asked with another thinking option, runs as a one-off query that resumes
 // a fork of the session's transcript instead: no tools, one turn, and the fork's transcript is
-// deleted afterwards. It launches with the session's options (system prompt, tools, MCP servers)
-// so the request shares the session's prompt-cache prefix, at the cost of a process start.
-import type {
-  CanUseTool,
-  HookCallback,
-  Query,
-  SDKMessage,
-  SDKUserMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+// deleted afterwards. It retains the system prompt and transcript where available. Isolation
+// changes the tool prefix and can reduce prompt-cache reuse.
+import type { CanUseTool, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { abortable } from "../../../../utils/abortable.js";
 import type { ClaudeOptions } from "./query.js";
 
 export type SideQuestionImageMimeType = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
@@ -73,20 +68,11 @@ export function buildSideQuestionForkMessage(
   };
 }
 
-const denyToolHook: HookCallback = async () => ({
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse",
-    permissionDecision: "deny",
-    permissionDecisionReason: TOOL_DENIED,
-  },
-});
-
 const denyTool: CanUseTool = async () => ({ behavior: "deny", message: TOOL_DENIED });
 
 /**
  * The session's launch options turned into a fork's: resume the transcript into a new session
- * (when there is one), one turn, every tool denied (the hook also overrides allow rules and
- * bypass mode), none of the session's own hooks or permission handler.
+ * (when there is one), one turn, tools disabled and no session hooks or MCP servers.
  */
 export function sideQuestionForkOptions(input: {
   base: ClaudeOptions;
@@ -96,21 +82,23 @@ export function sideQuestionForkOptions(input: {
   abortController: AbortController;
   stderr: (data: string) => void;
 }): ClaudeOptions {
-  const {
-    resume: _resume,
-    sessionId: _sessionId,
-    thinking: _thinking,
-    effort: _effort,
-    ...base
-  } = input.base;
+  const { cwd, env, model, pathToClaudeCodeExecutable, systemPrompt } = input.base;
   return {
-    ...base,
+    cwd,
+    env,
+    model,
+    pathToClaudeCodeExecutable,
+    systemPrompt,
+    settingSources: [],
+    settings: { disableAllHooks: true },
+    strictMcpConfig: true,
+    mcpServers: {},
+    tools: [],
     ...(input.resumeSessionId ? { resume: input.resumeSessionId, forkSession: true } : {}),
     ...(input.thinking ? { thinking: input.thinking } : {}),
     ...(input.effort ? { effort: input.effort } : {}),
     permissionMode: "default",
     canUseTool: denyTool,
-    hooks: { PreToolUse: [{ hooks: [denyToolHook] }] },
     maxTurns: 1,
     includePartialMessages: false,
     enableFileCheckpointing: false,
@@ -152,13 +140,19 @@ export async function runSideQuestionFork(input: {
   launch: (prompt: AsyncIterable<SDKUserMessage>) => Query;
   message: SDKUserMessage;
   onSessionId: (sessionId: string) => void;
+  signal: AbortSignal;
 }): Promise<string> {
+  input.signal.throwIfAborted();
   const query = input.launch(single(input.message));
   const parts: string[] = [];
   let forkSessionId: string | null = null;
   let failure: string | null = null;
   try {
-    for await (const message of query) {
+    const messages = query[Symbol.asyncIterator]();
+    while (true) {
+      const next = await abortable(messages.next(), input.signal);
+      if (next.done) break;
+      const message = next.value;
       if (!forkSessionId && "session_id" in message && typeof message.session_id === "string") {
         forkSessionId = message.session_id || null;
         if (forkSessionId) input.onSessionId(forkSessionId);

@@ -8,7 +8,7 @@ import { FileText, Paperclip } from "lucide-react-native";
 import type { FollowUpComposerProps } from "@getpaseo/plugin/client/react-native";
 import type { ComposerAttachment } from "@/attachments/types";
 import { getFileTypeLabel } from "@/attachments/file-types";
-import { deleteAttachments, persistAttachmentFromFileUri } from "@/attachments/service";
+import { deleteAttachments, persistAttachmentFromFileUri } from "@/attachments/service"; // CUSTOM(btw)
 import { AttachmentLabel, AttachmentPill } from "@/components/attachment-pill";
 import { uploadFileAttachments } from "@/composer/actions";
 import {
@@ -30,7 +30,7 @@ import {
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { encodeImages } from "@/utils/encode-images";
-import { pastedImagesToFiles } from "../client-slash-commands/pasted-images";
+import { pastedImagesToFiles } from "../client-slash-commands/pasted-images"; // CUSTOM(btw)
 
 type FileAttachment = Extract<ComposerAttachment, { kind: "file" }>;
 

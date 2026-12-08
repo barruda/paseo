@@ -9,7 +9,6 @@ import {
   BTW_TIMELINE_VERSION,
   type BtwFollowUp,
   type BtwTimelineData,
-  BTW_IMAGE_TYPES,
   type followUpBtwRpc,
   imageFileNames,
   remainingAnswerChars,
@@ -22,7 +21,11 @@ import {
 // The last state of each card, so follow-ups sent in quick succession build on each other.
 const cards = new Map<string, BtwTimelineData>();
 
-function cardPublisher(paseo: PluginHandlerContext["paseo"], agentId: string, id: string) {
+function cardPublisher(
+  paseo: PluginHandlerContext["paseo"],
+  agentId: string,
+  id: string
+) {
   const agent = paseo.agents.ref(agentId);
   return {
     agent,
@@ -40,12 +43,15 @@ function cardPublisher(paseo: PluginHandlerContext["paseo"], agentId: string, id
 }
 
 function errorAnswer(error: unknown) {
-  return { answer: null, error: error instanceof Error ? error.message : String(error) };
+  return {
+    answer: null,
+    error: error instanceof Error ? error.message : String(error),
+  };
 }
 
 export async function askBtw(
   input: RpcInput<typeof askBtwRpc>,
-  { paseo }: PluginHandlerContext,
+  { paseo }: PluginHandlerContext
 ): Promise<{ id: string }> {
   const id = `btw-${randomUUID()}`;
   const { agent, publish } = cardPublisher(paseo, input.agentId, id);
@@ -57,7 +63,7 @@ export async function askBtw(
       data: image.data,
       mimeType: image.mimeType,
       fileName: fileNames[index]!,
-    })),
+    }))
   );
   const asked: BtwTimelineData = {
     id,
@@ -72,10 +78,17 @@ export async function askBtw(
   await publish(asked);
   const startedAt = Date.now();
   void agent
-    .askSideQuestion(prompt, { images: seen, thinkingOptionId: input.thinkingOptionId })
+    .askSideQuestion(prompt, {
+      images: seen,
+      thinkingOptionId: input.thinkingOptionId,
+    })
     .catch(errorAnswer)
-    .then((result) => publish(answeredData(asked, result, Date.now() - startedAt)))
-    .catch((error: unknown) => console.error(`[btw] failed to append timeline row ${id}`, error));
+    .then((result) =>
+      publish(answeredData(asked, result, Date.now() - startedAt))
+    )
+    .catch((error: unknown) =>
+      console.error(`[btw] failed to append timeline row ${id}`, error)
+    );
   return { id };
 }
 
@@ -87,13 +100,13 @@ const MAX_FILE_CHARS = 64 * 1024;
  */
 export async function prepareQuestion(
   question: string,
-  files: RpcInput<typeof followUpBtwRpc>["files"],
+  files: RpcInput<typeof followUpBtwRpc>["files"]
 ): Promise<{ prompt: string; images: { data: string; mimeType: string }[] }> {
   const parts = [question];
   const images: { fileName: string; mimeType: string; data: string }[] = [];
   for (const file of files) {
     const bytes = await readFile(file.path);
-    if (BTW_IMAGE_TYPES.includes(file.mimeType)) {
+    if (file.mimeType.toLowerCase().startsWith("image/")) {
       images.push({ ...file, data: bytes.toString("base64") });
       continue;
     }
@@ -102,15 +115,20 @@ export async function prepareQuestion(
       continue;
     }
     const text = bytes.toString("utf8");
-    const body = text.length > MAX_FILE_CHARS ? `${text.slice(0, MAX_FILE_CHARS)}\n[… cut]` : text;
-    parts.push(`<attached_file name="${file.fileName}">\n${body}\n</attached_file>`);
+    const body =
+      text.length > MAX_FILE_CHARS
+        ? `${text.slice(0, MAX_FILE_CHARS)}\n[… cut]`
+        : text;
+    parts.push(
+      `<attached_file name="${file.fileName}">\n${body}\n</attached_file>`
+    );
   }
   return splitImages(parts.join("\n\n"), images);
 }
 
 export async function followUpBtw(
   input: RpcInput<typeof followUpBtwRpc>,
-  { paseo }: PluginHandlerContext,
+  { paseo }: PluginHandlerContext
 ): Promise<{ ok: true }> {
   const { agent, publish } = cardPublisher(paseo, input.agentId, input.cardId);
   const card = cards.get(input.cardId) ?? input.card;
@@ -135,7 +153,11 @@ export async function followUpBtw(
   await publish({ ...card, followUps: [...(card.followUps ?? []), asked] });
   const startedAt = Date.now();
   void agent
-    .askSideQuestion(prompt, { history, images, thinkingOptionId: input.thinkingOptionId })
+    .askSideQuestion(prompt, {
+      history,
+      images,
+      thinkingOptionId: input.thinkingOptionId,
+    })
     .catch(errorAnswer)
     .then((result) => {
       const latest = cards.get(input.cardId) ?? card;
@@ -144,12 +166,15 @@ export async function followUpBtw(
         asked,
         result,
         Date.now() - startedAt,
-        remainingAnswerChars(latest),
+        remainingAnswerChars(latest)
       );
       return publish({ ...latest, followUps });
     })
     .catch((error: unknown) =>
-      console.error(`[btw] failed to append timeline row ${input.cardId}`, error),
+      console.error(
+        `[btw] failed to append timeline row ${input.cardId}`,
+        error
+      )
     );
   return { ok: true };
 }
