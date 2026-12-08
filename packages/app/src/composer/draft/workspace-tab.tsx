@@ -3,6 +3,7 @@ import {
   useDraftProjectHandoffStore,
   routeDraftCreate,
   applyDraftHandoff,
+  submitDraftInProject,
 } from "@/model-picker/draft-project-handoff";
 import type { MessagePayload } from "@/composer/types";
 import { isFocusedComposerCaretAtEnd } from "@/jev-router/cycle"; // CUSTOM(jev-router)
@@ -361,7 +362,7 @@ interface WorkspaceDraftComposerProps {
   workspaceId: string;
   tabId: string;
   draftId: string;
-  initialSetup?: WorkspaceDraftTabSetup;
+  initialSetup?: WorkspaceDraftTabSetup | null;
   isPaneFocused: boolean;
   editingSession: ComposerEditingSession;
   onCreated: (snapshot: AgentSnapshotPayload) => void;
@@ -387,7 +388,7 @@ export function WorkspaceDraftComposer({
   workspaceId,
   tabId,
   draftId,
-  initialSetup = undefined,
+  initialSetup = null,
   isPaneFocused,
   editingSession,
   onCreated,
@@ -401,13 +402,12 @@ export function WorkspaceDraftComposer({
     id: w.id,
   }));
   const workspaceDirectory = workspaceFields?.workspaceDirectory || null;
-  const draftSetup = initialSetup ?? null;
   const draftWorkingDirectory = resolveDraftWorkingDirectory({
     workspaceDirectory,
-    initialSetup: draftSetup,
+    initialSetup,
   });
   const draftInitialValues = buildDraftInitialValues({
-    initialSetup: draftSetup,
+    initialSetup,
   });
   const draftStoreKey = useMemo(
     () =>
@@ -423,7 +423,7 @@ export function WorkspaceDraftComposer({
     composer: {
       initialServerId: serverId,
       initialValues: draftInitialValues,
-      initialProviderOptions: draftSetup?.providerOptions,
+      initialProviderOptions: initialSetup?.providerOptions,
       isVisible: true,
       lockedWorkingDir: draftWorkingDirectory ?? undefined,
     },
@@ -438,7 +438,7 @@ export function WorkspaceDraftComposer({
     serverId,
     draftId: `${tabId}:${draftId}`,
     flashKey: draftId,
-    isFreshDraft: draftSetup === null,
+    isFreshDraft: initialSetup === null,
     provider: composerState.selectedProvider,
     modelId: composerState.effectiveModelId,
     effort: composerState.effectiveThinkingOptionId,
@@ -773,15 +773,9 @@ export function WorkspaceDraftComposer({
       .getState()
       .consume(draftId, serverId, workspaceId, Date.now());
     if (!request) return;
-    applyDraftHandoff(request.handoff, {
-      send: ({ text, attachments }) => {
-        void handleCreateFromInput({ text, attachments, cwd: composerState.workingDir }).catch(
-          () => {
-            replaceDraftText(text);
-            setDraftAttachments(composerWorkspaceAttachment.userAttachmentsOnly(attachments));
-          },
-        );
-      },
+    applyDraftHandoff(request, {
+      send: ({ text, attachments }) =>
+        handleCreateFromInput({ text, attachments, cwd: composerState.workingDir }),
       startVoice: () => setVoiceStartRequested(true),
       command: (command) =>
         setCommandCreateRequest((current) => {
@@ -804,8 +798,6 @@ export function WorkspaceDraftComposer({
     serverId,
     workspaceId,
     handleCreateFromInput,
-    replaceDraftText,
-    setDraftAttachments,
     t,
   ]);
   const pendingProject = useMemo(
@@ -813,16 +805,12 @@ export function WorkspaceDraftComposer({
     [modelPickerProject],
   );
   const submitDraft = useCallback(
-    async (payload: MessagePayload) => {
-      await routeDraftCreate({
-        draftId,
-        serverId,
-        pending: pendingProject,
-        handoff:
-          payload.text.trim() || payload.attachments.length ? { kind: "send", payload } : null,
-        createHere: () => handleCreateFromInput(payload),
-      });
-    },
+    (payload: MessagePayload) =>
+      submitDraftInProject(
+        { draftId, serverId, pending: pendingProject },
+        payload,
+        handleCreateFromInput,
+      ),
     [draftId, serverId, pendingProject, handleCreateFromInput],
   );
   const startVoiceInProject = useCallback(() => {
@@ -964,7 +952,9 @@ export function WorkspaceDraftComposer({
         keyboardTargetId={composerKeyboardTargetId}
         onSubmitMessage={submitDraft}
         allowEmptySubmit={Boolean(modelPickerProject?.pendingId)}
-        isSubmitLoading={isSubmitting}
+        // CUSTOM(draft-project-browse): keep the persisted input until destination creation succeeds.
+        submitBehavior="preserve-and-lock"
+        isSubmitLoading={isSubmitting || Boolean(pendingHandoff)}
         blurOnSubmit={true}
         textSource={draftInput.textSource}
         onChangeText={draftInput.editText}

@@ -1569,7 +1569,8 @@ function ComposerContentImpl({
     agentId,
     createAgent: onCreateAgentForCommand, // CUSTOM(draft-composer-ready)
   });
-  const isComposerLocked = resolveIsComposerLocked(submitBehavior, isSubmitLoading);
+  // CUSTOM(draft-project-browse): destination setup can precede the parent's loading state.
+  const isComposerLocked = resolveIsComposerLocked(submitBehavior, isSubmitLoading || isProcessing);
   const keyboardHandlerIdRef = useRef(
     `message-input:${serverId}:${agentId}:${Math.random().toString(36).slice(2)}`,
   );

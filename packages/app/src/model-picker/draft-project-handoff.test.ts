@@ -1,9 +1,11 @@
 // CUSTOM(draft-project-browse): creation follows the previewed project.
+import { submitAgentInput } from "@/composer/submit";
 import { describe, expect, it, vi } from "vitest";
 import {
   applyDraftHandoff,
   createSingleFlight,
   routeDraftCreate,
+  submitDraftInProject,
   useDraftProjectHandoffStore,
   type DraftProjectHandoff,
 } from "./draft-project-handoff";
@@ -15,7 +17,6 @@ const send = {
 
 describe("draft project handoff", () => {
   for (const handoff of [
-    send,
     { kind: "voice" },
     { kind: "command", resolve: vi.fn(), reject: vi.fn() },
   ] satisfies DraftProjectHandoff[]) {
@@ -62,8 +63,11 @@ describe("draft project handoff", () => {
         handoff: send,
       }),
     ).rejects.toThrow("Could not open the project");
-    await routeDraftCreate({ ...base, handoff: send, now: () => 0 });
+    const expired = routeDraftCreate({ ...base, handoff: send, now: () => 0 });
+    const rejection = expect(expired).rejects.toThrow("Project handoff expired");
+    await Promise.resolve();
     expect(useDraftProjectHandoffStore.getState().consume("d", "s", "w", 120001)).toBeNull();
+    await rejection;
     expect(useDraftProjectHandoffStore.getState().pending.d).toBeUndefined();
   });
   it("keeps the first action while confirmation or handoff is pending", async () => {
@@ -77,21 +81,124 @@ describe("draft project handoff", () => {
     const first = routeDraftCreate({ ...input, handoff: send });
     const voice = { ...input, handoff: { kind: "voice" } as const };
     await expect(routeDraftCreate(voice)).rejects.toThrow("already in progress");
-    await first;
     await expect(routeDraftCreate(voice)).rejects.toThrow("already in progress");
     expect(confirm).toHaveBeenCalledOnce();
-    expect(
-      useDraftProjectHandoffStore.getState().consume("concurrent", "s", "target", Date.now())
-        ?.handoff,
-    ).toEqual(send);
+    const request = useDraftProjectHandoffStore
+      .getState()
+      .consume("concurrent", "s", "target", Date.now());
+    expect(request?.handoff).toEqual(send);
+    request?.delivery?.resolve();
+    await expect(first).resolves.toBe("moved");
   });
-  it("dispatches all actions", () => {
+
+  it("expires an unconsumed command without a destination", async () => {
+    vi.useFakeTimers();
+    try {
+      const handoff = { kind: "command" as const, resolve: vi.fn(), reject: vi.fn() };
+      await routeDraftCreate({
+        draftId: "command-timeout",
+        serverId: "s",
+        pending: { confirm: async () => ({ id: "w" }) },
+        handoff,
+        createHere: vi.fn(),
+      });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(handoff.reject).toHaveBeenCalledWith(new Error("Project handoff expired"));
+      expect(useDraftProjectHandoffStore.getState().pending["command-timeout"]).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["success", "failure", "expiry"] as const)(
+    "preserves a submitted draft until destination %s",
+    async (outcome) => {
+      vi.useFakeTimers();
+      try {
+        const { text, cwd } = send.payload;
+        const attachments = [
+          {
+            kind: "image" as const,
+            metadata: {
+              id: "draft-image",
+              mimeType: "image/png",
+              storageType: "web-indexeddb" as const,
+              storageKey: "draft.png",
+              createdAt: 0,
+            },
+          },
+        ];
+        const clearDraft = vi.fn();
+        const setUserInput = vi.fn();
+        const setAttachments = vi.fn();
+        const setSendError = vi.fn();
+        const createHere = vi.fn();
+        const submit = submitAgentInput({
+          message: text,
+          attachments,
+          submitBehavior: "preserve-and-lock",
+          isAgentRunning: false,
+          canSubmit: true,
+          queueMessage: vi.fn(),
+          clearDraft,
+          setUserInput,
+          setAttachments,
+          setSendError,
+          setIsProcessing: vi.fn(),
+          submitMessage: ({ message, attachments: outgoingAttachments }) =>
+            submitDraftInProject(
+              {
+                draftId: outcome,
+                serverId: "s",
+                pending: { confirm: async () => ({ id: "w" }) },
+              },
+              { text: message, attachments: outgoingAttachments, cwd },
+              createHere,
+            ),
+        });
+        await Promise.resolve();
+        expect(clearDraft).not.toHaveBeenCalled();
+        expect(setUserInput).not.toHaveBeenCalled();
+        expect(setAttachments).not.toHaveBeenCalled();
+        expect(createHere).not.toHaveBeenCalled();
+
+        if (outcome === "expiry") {
+          await vi.advanceTimersByTimeAsync(120_000);
+        } else {
+          const request = useDraftProjectHandoffStore
+            .getState()
+            .consume(outcome, "s", "w", Date.now());
+          if (!request) throw new Error("Missing destination request");
+          const destination = vi.fn(async () => {
+            if (outcome === "failure") throw new Error("Destination rejected the message");
+          });
+          applyDraftHandoff(request, { send: destination, startVoice: vi.fn(), command: vi.fn() });
+          expect(destination).toHaveBeenCalledWith({ text, attachments, cwd });
+          expect(clearDraft).not.toHaveBeenCalled();
+        }
+        if (outcome === "success") {
+          await expect(submit).resolves.toBe("submitted");
+          expect(clearDraft).toHaveBeenCalledWith("sent");
+        } else {
+          await expect(submit).resolves.toBe("failed");
+          expect(setSendError).toHaveBeenLastCalledWith(
+            outcome === "expiry" ? "Project handoff expired" : "Destination rejected the message",
+          );
+          expect(clearDraft).not.toHaveBeenCalled();
+          expect(setUserInput).not.toHaveBeenCalled();
+          expect(setAttachments).not.toHaveBeenCalled();
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("dispatches voice and command", () => {
     const actions = { send: vi.fn(), startVoice: vi.fn(), command: vi.fn() };
     const command = { kind: "command" as const, resolve: vi.fn(), reject: vi.fn() };
-    applyDraftHandoff(send, actions);
-    applyDraftHandoff({ kind: "voice" }, actions);
-    applyDraftHandoff(command, actions);
-    expect(actions.send).toHaveBeenCalledWith(send.payload);
+    applyDraftHandoff({ handoff: { kind: "voice" } }, actions);
+    applyDraftHandoff({ handoff: command }, actions);
     expect(actions.startVoice).toHaveBeenCalledOnce();
     expect(actions.command).toHaveBeenCalledWith(command);
   });

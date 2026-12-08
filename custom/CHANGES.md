@@ -11606,17 +11606,22 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   hint) and nothing is created. Clicking it in the project menu or the model picker, Enter on the
   empty prompt, or sending the draft creates the workspace and moves the draft. A message sent
   from a pending project is carried across the move (`draft-project-handoff.ts`) and sent as the
-  first message once the draft is ready in the new workspace; a failure puts it back in the draft.
+  first message once the draft is ready in the new workspace. The composer keeps the persisted
+  draft and its attachment references until the destination confirms agent creation. An unconsumed
+  handoff expires after two minutes even when the destination never mounts, releasing waiting sends
+  and commands.
   Voice and commands also start in the confirmed workspace. Concurrent confirmations share the
   same workspace creation, and the first requested action owns the handoff to the destination.
 - **Core files touched:** `packages/app/src/model-picker/{project.ts,use-draft-tab-project-source.ts,draft-project-handoff.ts}`,
-  `packages/app/src/composer/draft/workspace-tab.tsx`, `packages/app/src/composer/project-icon.tsx`.
+  `packages/app/src/composer/{draft/workspace-tab.tsx,index.tsx,project-icon.tsx}`.
 - **Re-apply:** `ModelPickerProjectSource` gets optional `pendingId` and `browse`;
   `planProjectPick` still selects the pending id. `useDraftTabProjectSource` keeps `pendingId` in
   state, routes `browse`/`select` through one step planned by `planDraftProjectStep` (move, pending,
   create), and returns `confirmPending()`. The draft's ↑/↓ handler calls `browse`; its
   `onSubmitMessage` confirms a pending project first (with `allowEmptySubmit` while one is pending)
-  and queues the payload, which an effect in the destination draft consumes. Route voice and
+  and queues the payload, which an effect in the destination draft consumes. Use the composer's
+  preserve-and-lock submit behavior and settle the source submit from the destination create result.
+  Start the handoff expiration timer on enqueue. Route voice and
   command creation through the same handoff. The project menu item
   confirms on click when it is the pending one, and the composer icon resolves the pending project.
 - **Verify:** `src/model-picker/project.test.ts` and `src/model-picker/draft-project-handoff.test.ts`
