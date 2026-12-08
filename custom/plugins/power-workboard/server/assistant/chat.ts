@@ -157,11 +157,20 @@ export const RESTART_DAEMONS_RULE = `When the user must restart the Paseo daemon
 
 /**
  * CUSTOM(pm-language): the language of everything the user sees. A chat opened by the automatic
- * first message (in English) once answered in Portuguese, cued by the pwb keys, the examples and
- * the board's labels. In the seed, CHAT_RULES (every new chat, global and scoped) and the wake,
- * since the live system prompt is only seeded once.
+ * first message (in English) once answered in Portuguese; the Portuguese pwb keys, examples and
+ * board labels are possible cues, the history does not show which one weighed. In the seed,
+ * CHAT_RULES (every new chat) and the wake, since the live system prompt is only seeded once. Both
+ * paths get the same rule; CUSTOM(scoped-pm): only the global one names the daemon restart `seu`,
+ * which draws a button a scoped PM does not have.
  */
-export const LANGUAGE_RULE = `Write every text the user sees in the user's language: the opening line, replies, notices, and the free text of the \`\`\`${REPLY_FENCE} block (task titles after the verb, quotes, aviso and bloqueio texts, the question, option labels, gains and costs, the reason in recomendo, the object in seu, the details after \`---\`). Pick the language in this order: a language the user asked for explicitly (in the chat or saved in your memory); else the language of the user's most recent message written by a human; else, in the automatic opening with neither, English. Never take the language from examples, these instructions, automatic messages (the chat's first message, [Board] wakes, the [Quick message <id> ...] header, the "Resposta a ..." and "Sobre ..." messages a tap sends), tool results, or the board's titles, column names and labels, whatever language they are in. The ${REPLY_FENCE} keys and reserved values are fixed syntax: write them exactly as listed, in any language: the keys (${REPLY_KEYS.join(", ")}), the feito verbs, the evidence words, the option fields ganha and custa, the próximo values, \`seu: ${YOURS_NONE}\` and \`seu: ${YOURS_RESTART_DAEMONS}\`.`;
+const languageRule = (scoped: boolean) =>
+  `Write every text the user sees in the user's language: the opening line, replies, notices, and the free text of the \`\`\`${REPLY_FENCE} block (task titles after the verb, quotes, aviso and bloqueio texts, the question, option labels, gains and costs, the reason in recomendo, the object in seu, the details after \`---\`). Pick the language in this order: a language the user asked for explicitly (in the chat or saved in your memory); else the language of the user's most recent message written by a human; else, in the automatic opening with neither, English. Never take the language from examples, these instructions, automatic messages (the chat's first message, [Board] wakes, the [Quick message <id> ...] header, the "Resposta a ..." and "Sobre ..." messages a tap sends), tool results, or the board's titles, column names and labels, whatever language they are in. The ${REPLY_FENCE} keys and reserved values are fixed syntax: write them exactly as listed, in any language: the keys (${REPLY_KEYS.join(", ")}), the feito verbs, the evidence words, the option fields ganha and custa, the próximo values` +
+  (scoped
+    ? ` and \`seu: ${YOURS_NONE}\`.`
+    : `, \`seu: ${YOURS_NONE}\` and \`seu: ${YOURS_RESTART_DAEMONS}\`.`);
+export const LANGUAGE_RULE = languageRule(false);
+/** CUSTOM(scoped-pm) */
+export const SCOPED_LANGUAGE_RULE = languageRule(true);
 
 /** CUSTOM(scoped-pm): a scoped PM's protocol has no daemon restart button. */
 const replyProtocolRule = (scoped: boolean) =>
@@ -230,7 +239,7 @@ const roleParagraphs = (scoped: boolean): string[] => [
   "After merge-now, confirm the commit is on the project's base branch (git log), not only that the card moved to Done.",
   "When the next step is the default one (a new task to the Backlog, an obvious follow-up), do it and say so instead of ending with a question. Ask only when the decision is the user's.",
   "Answer briefly.",
-  LANGUAGE_RULE, // CUSTOM(pm-language)
+  scoped ? SCOPED_LANGUAGE_RULE : LANGUAGE_RULE, // CUSTOM(pm-language)
   scoped ? SCOPED_REPLY_PROTOCOL_RULE : REPLY_PROTOCOL_RULE, // CUSTOM(assistant-reply-protocol)
 ];
 export const ASSISTANT_ROLE = roleParagraphs(false).join("\n\n");
@@ -263,7 +272,7 @@ const chatRules = (scoped: boolean) => {
       ? rulesBody.replace(QUICK_RULE, "").replace(RELOAD_RULE, "")
       : rulesBody) +
     PM_CHAT_SYNC_RULE + // CUSTOM(pm-chat-sync)
-    ` ${LANGUAGE_RULE}` + // CUSTOM(pm-language)
+    ` ${scoped ? SCOPED_LANGUAGE_RULE : LANGUAGE_RULE}` + // CUSTOM(pm-language)
     ` ${AUTONOMY_RULE} ${PIPELINE_CHOICE_RULE}` + // CUSTOM(factory)
     (scoped ? "" : ` ${RESTART_DAEMONS_RULE}`) // CUSTOM(pm-restart-button)
   );

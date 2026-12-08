@@ -203,7 +203,8 @@ message, `[Board]` wakes, the `[Quick message <id> ...]` header, the `Resposta a
 `Sobre ...` messages a tap sends), tool results, and the board's titles, column names and labels
 never set the language. The fixed syntax above stays as listed in every language. The rule is
 `LANGUAGE_RULE` in [`server/assistant/chat.ts`](../server/assistant/chat.ts); the seed prompt and
-`CHAT_RULES` carry it, so every new chat gets it, global and scoped.
+`CHAT_RULES` carry it, so every new chat gets it. A scoped PM gets the same rule without
+`seu: reiniciar paseo daemons`, since it has no restart button.
 
 ## Parsing rules
 

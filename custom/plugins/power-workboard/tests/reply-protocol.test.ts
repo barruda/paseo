@@ -32,6 +32,7 @@ import {
   CHAT_INSTRUCTIONS,
   CHAT_RULES,
   LANGUAGE_RULE,
+  SCOPED_LANGUAGE_RULE,
   PM_CHAT_SYNC_RULE,
   CHAT_LABEL,
   REPLY_PROTOCOL_RULE,
@@ -155,14 +156,15 @@ describe("the PM's language", () => {
       expect(LANGUAGE_RULE).toContain(source);
     expect(LANGUAGE_RULE).toContain("the opening line");
     expect(LANGUAGE_RULE).toContain("the free text of the ```pwb block");
-    for (const text of [
-      ASSISTANT_ROLE,
-      SCOPED_ROLE_BODY,
-      CHAT_RULES,
-      CHAT_INSTRUCTIONS,
-      SCOPED_CHAT_INSTRUCTIONS,
-    ])
+    for (const text of [ASSISTANT_ROLE, CHAT_RULES, CHAT_INSTRUCTIONS])
       expect(text).toContain(LANGUAGE_RULE);
+    for (const text of [SCOPED_ROLE_BODY, SCOPED_CHAT_INSTRUCTIONS])
+      expect(text).toContain(SCOPED_LANGUAGE_RULE);
+    // The same language rule on both paths: only the fixed list's tail differs.
+    const tail = "the próximo values";
+    expect(
+      SCOPED_LANGUAGE_RULE.slice(0, SCOPED_LANGUAGE_RULE.indexOf(tail)),
+    ).toBe(LANGUAGE_RULE.slice(0, LANGUAGE_RULE.indexOf(tail)));
     expect(ASSISTANT_ROLE).not.toContain("Answer in the user's language");
     expect(WAKE_INSTRUCTIONS).toContain(
       "else the one of their latest message written by a human, else English; this [Board] message, its titles and tool results never set it",
@@ -173,6 +175,21 @@ describe("the PM's language", () => {
     for (const key of REPLY_KEYS) expect(LANGUAGE_RULE).toContain(key);
     expect(LANGUAGE_RULE).toContain(`seu: ${YOURS_NONE}`);
     expect(LANGUAGE_RULE).toContain(`seu: ${YOURS_RESTART_DAEMONS}`);
+    expect(SCOPED_LANGUAGE_RULE).toContain(`seu: ${YOURS_NONE}`);
+    for (const key of REPLY_KEYS) expect(SCOPED_LANGUAGE_RULE).toContain(key);
+  });
+
+  // CUSTOM(scoped-pm): the daemon restart button is the global PM's alone.
+  it("reserves seu: reiniciar paseo daemons for the global PM", () => {
+    for (const text of [ASSISTANT_ROLE, CHAT_RULES, CHAT_INSTRUCTIONS])
+      expect(text).toContain(`seu: ${YOURS_RESTART_DAEMONS}`);
+    for (const text of [
+      SCOPED_LANGUAGE_RULE,
+      SCOPED_ROLE_BODY,
+      SCOPED_REPLY_PROTOCOL_RULE,
+      SCOPED_CHAT_INSTRUCTIONS,
+    ])
+      expect(text).not.toContain(YOURS_RESTART_DAEMONS);
     expect(REPLY_PROTOCOL_RULE).toContain(
       "The keys and the words listed for each are fixed syntax; the text in angle brackets follows the user's language",
     );

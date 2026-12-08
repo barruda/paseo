@@ -11563,15 +11563,17 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
 - **Added:** 2026-12-08
 - **Commit:** `custom: pm follows the user's language and keeps instructions in English`
 - **Why:** A Project Manager chat opened by the automatic first message (in English) answered in
-  Portuguese, cued by the Portuguese `pwb` keys, the protocol doc's Portuguese template and
-  example, and the board's labels. "Answer in the user's language" did not say what the user's
-  language is before the user writes.
+  Portuguese. Possible cues are the Portuguese examples in the reply protocol and the bilingual
+  labels in `board_overview`'s result; the history shows the order of events but not which cue
+  weighed. "Answer in the user's language" did not say what the user's language is before the
+  user writes.
 - **What:** `LANGUAGE_RULE` in `server/assistant/chat.ts`: every visible text (opening line,
   replies, notices, the `pwb` block's free text) follows an explicit preference, else the user's
   latest human message, else English in the automatic opening. Examples, instructions, automatic
   messages, tool results and board labels never set it. The `pwb` keys and reserved values
-  (verbs, evidence words, `ganha`/`custa`, `próximo` values, `seu: nada`,
-  `seu: reiniciar paseo daemons`) are named as fixed syntax. The seed role (global and scoped) and
+  (verbs, evidence words, `ganha`/`custa`, `próximo` values, `seu: nada`) are named as fixed
+  syntax; only the global `LANGUAGE_RULE` adds `seu: reiniciar paseo daemons`, whose button a
+  scoped PM does not have (`SCOPED_LANGUAGE_RULE`). The seed role (global and scoped) and
   `CHAT_RULES` (every new chat's first message) carry it; the `[Board]` wake repeats the order.
   The reply rule's `seu` examples and the dirty-checkout stash message are in English, and the
   protocol doc's block template and example are in English with the fixed syntax marked and a
@@ -11581,9 +11583,9 @@ tests/factory-stamp.test.ts tests/pipeline-engine.test.ts --bail=1`. By hand: se
   Not changed: the live `~/.paseo/factory/pm/worker.md` (factory active mode) and the seeded
   `profiles/assistant/system-prompt.md` still say "Answer in the user's language, briefly."; a
   new chat gets the rule through `CHAT_RULES`.
-- **Re-apply:** Keep one `LANGUAGE_RULE` string and add it to `roleParagraphs` and `chatRules`.
-  Build its list of fixed words from `REPLY_KEYS`, `YOURS_NONE` and `YOURS_RESTART_DAEMONS` so a
-  protocol change updates it.
+- **Re-apply:** Keep one `languageRule(scoped)` builder and add its result to `roleParagraphs`
+  and `chatRules`. Build its list of fixed words from `REPLY_KEYS`, `YOURS_NONE` and, for the
+  global PM only, `YOURS_RESTART_DAEMONS`, so a protocol change updates it.
 - **Verify:** `cd custom/plugins/power-workboard && npx vitest run tests/reply-protocol.test.ts
 tests/profiles.test.ts --bail=1` ("the PM's language" block). Needs only
   `paseo plugin reload power-workboard`; then start a new Project Manager chat and check the
