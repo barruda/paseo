@@ -88,6 +88,7 @@ import {
   buildReplyTaskStates,
   type ReplyTaskState,
 } from "../shared/reply-task-sync"; // CUSTOM(pm-chat-task-sync)
+import { minimalPrompt, minimalProviderOptions } from "./minimal-agent"; // CUSTOM(recurring-tasks)
 import { cleanupScratchDirectory, tmpCleanupDue } from "./tmp-cleanup"; // CUSTOM(unattended-automation)
 import { runsUnattended } from "../shared/permission"; // CUSTOM(unattended-automation)
 import {
@@ -8287,6 +8288,8 @@ export class Workboard {
         orchestratorId: input.orchestratorId,
         schedule: { kind: "daily" as const, days, times },
         enabled: input.enabled,
+        includeAgentPrompt: input.includeAgentPrompt,
+        hideFromBoard: input.hideFromBoard,
       };
       if (existing) {
         Object.assign(existing, next);
@@ -8300,12 +8303,15 @@ export class Workboard {
           // Starts counting from now: a time earlier today does not fire retroactively.
           lastTriggerAt: this.stamp(),
           lastTaskId: null,
+          lastAgentId: null,
+          lastError: null,
+          openAgents: [],
           runCount: 0,
         });
     });
     this.armDueTimer();
   }
-  /** CUSTOM(recurring-tasks): fire every template whose time came. */
+  /** CUSTOM(recurring-tasks): fire every template whose time came, then archive finished hidden runs. */
   private async fireDueRecurring(): Promise<void> {
     for (const template of [...this.store.current.recurring]) {
       if (!template.enabled) continue;
@@ -8316,9 +8322,29 @@ export class Workboard {
       );
       if (due !== null) await this.fireRecurring(template, due);
     }
+    await this.settleHiddenRuns();
   }
-  /** CUSTOM(recurring-tasks): one Ready to start task from the template; `trigger` null is Run now. */
+  /** CUSTOM(recurring-tasks): one run of the template; `trigger` null is Run now. */
   private async fireRecurring(
+    template: RecurringTask,
+    trigger: number | null,
+  ): Promise<void> {
+    try {
+      if (template.hideFromBoard) await this.fireHidden(template, trigger);
+      else await this.fireOnBoard(template, trigger);
+    } catch (error) {
+      // A trigger that cannot run is spent: retrying every tick would start nothing and spam.
+      await this.store.update((data) => {
+        const current = data.recurring.find((r) => r.id === template.id);
+        if (!current) return;
+        if (trigger !== null)
+          current.lastTriggerAt = new Date(trigger).toISOString();
+        current.lastError = message(error);
+      });
+      if (trigger === null) throw error;
+    }
+  }
+  private async fireOnBoard(
     template: RecurringTask,
     trigger: number | null,
   ): Promise<void> {
@@ -8339,6 +8365,7 @@ export class Workboard {
       descriptions.set(taskId, template.description);
       task.projectId = template.projectId;
       task.orchestratorId = template.orchestratorId;
+      task.minimalPrompt = !template.includeAgentPrompt;
       task.projectName =
         this.inventory.projects.find((p) => p.id === template.projectId)
           ?.name ?? "";
@@ -8348,9 +8375,94 @@ export class Workboard {
         if (trigger !== null)
           current.lastTriggerAt = new Date(trigger).toISOString();
         current.lastTaskId = taskId;
+        current.lastError = null;
         current.runCount += 1;
       }
     });
+  }
+  /** No task: an agent straight from the orchestrator's agent settings, outside the board. */
+  private async fireHidden(
+    template: RecurringTask,
+    trigger: number | null,
+  ): Promise<void> {
+    const config = this.store.current.orchestrators.find(
+      (o) => o.id === template.orchestratorId,
+    );
+    if (!config) throw new Error("Choose an agent for this recurring task");
+    const project = this.inventory.projects.find(
+      (p) => p.id === template.projectId,
+    );
+    const cwd = project?.directory ?? (await this.recurringHome());
+    const body = template.description.trim() || template.title;
+    const minimal = !template.includeAgentPrompt;
+    const agentId = await this.host.startAgentIn(cwd, {
+      ...(minimal ? {} : await this.orchestratorProfile(config)),
+      ...(minimal
+        ? (() => {
+            const providerOptions = minimalProviderOptions(config.provider);
+            return providerOptions ? { providerOptions } : {};
+          })()
+        : {}),
+      provider: config.provider,
+      modeId: config.modeId,
+      thinkingOptionId: config.thinkingOptionId,
+      unattended: runsUnattended(config),
+      title: template.title,
+      prompt: minimal
+        ? body
+        : [config.instructions.trim(), body].filter(Boolean).join("\n\n"),
+      labels: BOARD_AGENT_LABELS,
+    });
+    await this.store.update((data) => {
+      const current = data.recurring.find((r) => r.id === template.id);
+      if (!current) return;
+      if (trigger !== null)
+        current.lastTriggerAt = new Date(trigger).toISOString();
+      current.lastAgentId = agentId;
+      current.lastError = null;
+      current.runCount += 1;
+      current.openAgents = [
+        ...current.openAgents,
+        { id: agentId, at: this.stamp() },
+      ];
+    });
+  }
+  /** A folder with no project files, so a project-less hidden run loads no CLAUDE.md. */
+  private async recurringHome(): Promise<string> {
+    const directory = join(
+      process.env.PASEO_HOME ?? join(homedir(), ".paseo"),
+      "recurring",
+    );
+    await mkdir(directory, { recursive: true });
+    return directory;
+  }
+  /** Hidden runs that finished (or vanished) leave the list; a finished one is archived. */
+  private async settleHiddenRuns(): Promise<void> {
+    for (const template of this.store.current.recurring) {
+      const finished: string[] = [];
+      for (const run of template.openAgents) {
+        // The first seconds may read idle before the turn begins.
+        if (this.now() - Date.parse(run.at) < 20_000) continue;
+        const activity = await this.host
+          .agentActivity(run.id)
+          .catch(() => undefined);
+        if (activity === undefined) continue;
+        if (activity === null) finished.push(run.id);
+        // A finished turn reads `attention` until someone looks; both mean it is done.
+        else if (activity === "idle" || activity === "attention") {
+          await this.host.archiveAgent(run.id).catch(() => undefined);
+          finished.push(run.id);
+        }
+      }
+      if (!finished.length) continue;
+      await this.store.update((data) => {
+        const current = data.recurring.find((r) => r.id === template.id);
+        if (current)
+          current.openAgents = current.openAgents.filter(
+            (run) => !finished.includes(run.id),
+          );
+      });
+    }
   }
   /** A task whose start time came moves to the first Ready to start group. */
   private async promoteScheduled(): Promise<void> {
@@ -9156,8 +9268,17 @@ export class Workboard {
       await this.setOrchestration(card.id, {
         workspaceId: task.workspaceId,
       });
+      // CUSTOM(recurring-tasks): a minimal task gets the description alone and no agent profile.
+      const minimal = task.minimalPrompt;
+      const minimalOptions = minimal
+        ? minimalProviderOptions(startAgent.provider)
+        : undefined;
       const agentId = await this.host.startAgent(task.workspaceId, {
-        ...(await this.orchestratorProfile(config)), // CUSTOM(agent-profiles)
+        ...(minimal
+          ? minimalOptions
+            ? { providerOptions: minimalOptions }
+            : {}
+          : await this.orchestratorProfile(config)), // CUSTOM(agent-profiles)
         provider: startAgent.provider,
         modeId: config.modeId,
         thinkingOptionId: startAgent.thinkingOptionId,
@@ -9165,22 +9286,24 @@ export class Workboard {
         // CUSTOM(unattended-automation)
         unattended: runsUnattended(config),
         title: task.title,
-        prompt: orchestratorPrompt(
-          this.ticket(task),
-          config.instructions,
-          this.assistantOn(),
-          this.testSection(task), // CUSTOM(packages)
-          // CUSTOM(factory)
-          pipelineStart
-            ? await this.stagePrompt(
-                pipelineStart.applied,
-                pipelineStart.pipeline,
-                pipelineStart.stage,
-                project.id,
-                { first: true },
-              )
-            : "",
-        ), // CUSTOM(projects-assistant)
+        prompt: minimal
+          ? minimalPrompt(this.ticket(task))
+          : orchestratorPrompt(
+              this.ticket(task),
+              config.instructions,
+              this.assistantOn(),
+              this.testSection(task), // CUSTOM(packages)
+              // CUSTOM(factory)
+              pipelineStart
+                ? await this.stagePrompt(
+                    pipelineStart.applied,
+                    pipelineStart.pipeline,
+                    pipelineStart.stage,
+                    project.id,
+                    { first: true },
+                  )
+                : "",
+            ), // CUSTOM(projects-assistant)
         labels: BOARD_AGENT_LABELS, // CUSTOM(hidden-board-agents)
       });
       await this.setOrchestration(card.id, {

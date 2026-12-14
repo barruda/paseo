@@ -34,6 +34,16 @@ const text = {
     save: "Save",
     cancel: "Cancel",
     invalid: "Check the title, the times and at least one day.",
+    needsAgent: "Choose an agent: a run outside the board needs one.",
+    includeLabel: "Include system and agent prompt",
+    includeHint:
+      "Off: the agent gets only the description. On: the Workboard instructions, the agent's profile and its skills come too.",
+    hideLabel: "Ignore Workboard process",
+    hideHint:
+      "On: no task on the board. The agent runs on its own, stays out of the sidebar and is archived when it finishes.",
+    badgeMinimal: "minimal prompt",
+    badgeHidden: "off the board",
+    lastError: "Last run failed",
     failed: "Could not save.",
     weekdays: ["S", "M", "T", "W", "T", "F", "S"],
     everyDay: "every day",
@@ -66,6 +76,16 @@ const text = {
     save: "保存",
     cancel: "取消",
     invalid: "请检查标题、时间，并至少选择一天。",
+    needsAgent: "请选择代理：看板外运行需要代理。",
+    includeLabel: "包含系统提示和代理提示",
+    includeHint:
+      "关闭：代理只收到描述。开启：同时包含 Workboard 指令、代理配置和技能。",
+    hideLabel: "忽略 Workboard 流程",
+    hideHint:
+      "开启：看板上不出现任务。代理独立运行，不显示在侧边栏，完成后自动归档。",
+    badgeMinimal: "精简提示",
+    badgeHidden: "不在看板",
+    lastError: "上次运行失败",
     failed: "无法保存。",
     weekdays: ["日", "一", "二", "三", "四", "五", "六"],
     everyDay: "每天",
@@ -159,7 +179,14 @@ export function RecurringPanel({
               {scheduleLabel(item, t)}
               {project ? ` · ${project.name}` : ""}
               {agent ? ` · ${agent.name}` : ""}
+              {!item.includeAgentPrompt ? ` · ${t.badgeMinimal}` : ""}
+              {item.hideFromBoard ? ` · ${t.badgeHidden}` : ""}
             </Text>
+            {item.lastError && (
+              <Text style={{ color: theme.colors.statusDanger }}>
+                {t.lastError}: {item.lastError}
+              </Text>
+            )}
             <Text style={{ color: theme.colors.foregroundMuted }}>
               {t.next}: {item.nextRunAt ? dayLabel(item.nextRunAt, t) : t.never}
               {item.lastTriggerAt && item.runCount > 0
@@ -245,6 +272,12 @@ function RecurringEditor({
   const [orchestratorId, setOrchestratorId] = useState<string | null>(
     item?.orchestratorId ?? null,
   );
+  const [includeAgentPrompt, setIncludeAgentPrompt] = useState(
+    item?.includeAgentPrompt ?? false,
+  );
+  const [hideFromBoard, setHideFromBoard] = useState(
+    item?.hideFromBoard ?? false,
+  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const parsedTimes = times
@@ -258,6 +291,7 @@ function RecurringEditor({
     days.length > 0;
   const save = async () => {
     if (!valid) return setError(t.invalid);
+    if (hideFromBoard && !orchestratorId) return setError(t.needsAgent);
     setPending(true);
     const ok = await onSave({
       action: "recurring-save",
@@ -269,6 +303,8 @@ function RecurringEditor({
       days,
       times: parsedTimes,
       enabled: item?.enabled ?? true,
+      includeAgentPrompt,
+      hideFromBoard,
     });
     setPending(false);
     if (ok) onClose();
@@ -304,6 +340,37 @@ function RecurringEditor({
       <Text style={{ color: theme.colors.foregroundMuted }}>{label}</Text>
       {children}
     </View>
+  );
+  const toggle = (
+    label: string,
+    hint: string,
+    value: boolean,
+    onChange: (value: boolean) => void,
+  ) => (
+    <Pressable
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value }}
+      onPress={() => onChange(!value)}
+      style={{ flexDirection: "row", gap: 10, alignItems: "flex-start" }}
+    >
+      <View
+        style={[
+          styles.box,
+          {
+            borderColor: theme.colors.border,
+            backgroundColor: value ? theme.colors.accent : "transparent",
+          },
+        ]}
+      >
+        <Text style={{ color: theme.colors.accentForeground, fontSize: 12 }}>
+          {value ? "✓" : ""}
+        </Text>
+      </View>
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: theme.colors.foreground }}>{label}</Text>
+        <Text style={{ color: theme.colors.foregroundMuted }}>{hint}</Text>
+      </View>
+    </Pressable>
   );
   const input = (
     value: string,
@@ -365,9 +432,10 @@ function RecurringEditor({
         {field(
           t.agent,
           <View style={styles.chips}>
-            {chip(t.anyAgent, orchestratorId === null, () =>
-              setOrchestratorId(null),
-            )}
+            {!hideFromBoard &&
+              chip(t.anyAgent, orchestratorId === null, () =>
+                setOrchestratorId(null),
+              )}
             {board.orchestrators.map((o) =>
               chip(
                 `${o.name} · ${o.provider.split("/").pop()}`,
@@ -377,6 +445,13 @@ function RecurringEditor({
             )}
           </View>,
         )}
+        {toggle(
+          t.includeLabel,
+          t.includeHint,
+          includeAgentPrompt,
+          setIncludeAgentPrompt,
+        )}
+        {toggle(t.hideLabel, t.hideHint, hideFromBoard, setHideFromBoard)}
         {error && (
           <Text
             accessibilityRole="alert"
@@ -430,6 +505,15 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingHorizontal: 10,
     paddingVertical: 4,
+  },
+  box: {
+    width: 18,
+    height: 18,
+    borderWidth: 1,
+    borderRadius: 4,
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 2,
   },
   input: { borderWidth: 1, borderRadius: 8, padding: 8 },
 });

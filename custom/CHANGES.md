@@ -11757,8 +11757,19 @@ tests/profiles.test.ts --bail=1` ("the PM's language" block). Needs only
   last run, Pause/Resume, Run now, Edit and Delete, and a modal to create or edit. Mutations:
   `recurring-save`, `recurring-enable`, `recurring-run`, `recurring-delete`. To run on a given
   model, pick an orchestrator whose provider is that model.
+  Two switches per template, both off by default. **Include system and agent prompt** off: the
+  agent gets the description alone (no Workboard delivery/report block, no agent profile); for
+  Claude, `server/minimal-agent.ts` also passes `skills: []` and CLI flags (`strict-mcp-config`,
+  `disable-slash-commands`, `setting-sources ""`, `tools` limited to Bash, Read, Edit, Write, Glob,
+  Grep). Codex gets the bare prompt. Measured with a "say ok" run: 68k tokens of context by
+  default, 26k through Paseo (the CLI alone reaches 9k: Paseo's Claude provider forces
+  `settingSources` user/project/local over `--setting-sources ""`, and adds its own prompt).
+  **Ignore Workboard process**: no board task; `fireHidden` starts the agent straight from the
+  chosen orchestrator's agent settings (an orchestrator is required), in the project folder or in
+  `$PASEO_HOME/recurring`, with the board-agent label (out of the sidebar), and archives it once
+  it reads idle or attention. A run that cannot start records `lastError` and spends the trigger.
 - **Core files touched:** none. Plugin files: `shared/model.ts`, `shared/rpc.ts`,
-  `server/workboard.ts`, `client/RecurringPanel.tsx`, `client/WorkboardScreen.tsx`,
+  `server/workboard.ts`, `server/minimal-agent.ts`, `client/RecurringPanel.tsx`, `client/WorkboardScreen.tsx`,
   `tests/recurring-tasks.test.ts`.
 - **Re-apply:** Add `recurringTaskSchema`/`recurringViewSchema` before `dataSchema` and the
   `recurring` field to `dataSchema` and `boardSchema`; add the four mutations; in the board tick

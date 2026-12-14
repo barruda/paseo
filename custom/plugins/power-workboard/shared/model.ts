@@ -637,6 +637,8 @@ export const taskSchema = z.object({
   /** The orchestrator that should run this task; null lets any one for its project take it. */
   orchestratorId: z.string().nullable().default(null),
   timing: taskTimingSchema.nullable().default(null), // CUSTOM(night-tasks)
+  /** CUSTOM(recurring-tasks): the agent gets the description alone (see `includeAgentPrompt`). */
+  minimalPrompt: z.boolean().optional(),
   // CUSTOM(packages): the package this ticket belongs to (at most one), and its test level.
   packageId: z.string().nullable().default(null),
   testTier: testTierOverrideSchema.nullable().default(null),
@@ -888,6 +890,21 @@ export const recurringTaskSchema = z.object({
   }),
   /** Off: creates nothing until it is resumed. */
   enabled: z.boolean().default(true),
+  /**
+   * Off (the default): the agent gets the description alone, with no Workboard instructions, no
+   * agent profile and (Claude) no skills, slash commands or MCP servers. On: the usual prompt.
+   */
+  includeAgentPrompt: z.boolean().default(false),
+  /**
+   * On: no board task at all. The agent starts straight from the chosen orchestrator's agent
+   * settings, stays out of the sidebar, and is archived when it goes idle.
+   */
+  hideFromBoard: z.boolean().default(false),
+  /** Hidden runs still working; archived once idle. */
+  openAgents: z.array(z.object({ id: z.string(), at: z.string() })).default([]),
+  lastAgentId: z.string().nullable().default(null),
+  /** Why the last run could not start; cleared by the next good one. */
+  lastError: z.string().nullable().default(null),
   createdAt: z.string(),
   /** The trigger that last fired (ISO), so one time never fires twice. */
   lastTriggerAt: z.string().nullable().default(null),

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { Workboard } from "../server/workboard";
+import { orchestratorConfigSchema } from "../shared/model";
 import { fixture } from "./fixtures";
 
 // CUSTOM(recurring-tasks): a daily template creates a Ready to start task at each time, on a fake clock.
@@ -19,7 +20,12 @@ function setup(start = at(17, 11, 0)) {
   base.inventory.projects.push(project);
   let now = start;
   const board = new Workboard(base.host, base.store, () => now, 60_000);
-  return { board, set: (time: number) => (now = time) };
+  return {
+    board,
+    host: base.host,
+    inventory: base.inventory,
+    set: (time: number) => (now = time),
+  };
 }
 const save = (board: Workboard, extra: Record<string, unknown> = {}) =>
   board.mutate({
@@ -74,4 +80,65 @@ it("skips a time missed by more than the grace", async () => {
   set(at(17, 14, 0));
   await board.refresh();
   expect(created(board)).toHaveLength(0);
+});
+
+it("hide-from-board starts a bare agent with the description alone and no task, then archives it", async () => {
+  const { board, host, inventory, set } = setup();
+  await board.refresh();
+  await board.mutate({
+    action: "orchestrator-save",
+    orchestrator: orchestratorConfigSchema
+      .omit({ id: true })
+      .parse({ name: "Haiku", provider: "claude/claude-haiku-5-5" }),
+  });
+  const orchestratorId = board.snapshot().orchestrators[0].id;
+  await save(board, {
+    title: "Ping",
+    description: "ping",
+    orchestratorId,
+    hideFromBoard: true,
+  });
+  set(at(17, 11, 41));
+  await board.refresh();
+  expect(board.snapshot().cards.filter((c) => c.title === "Ping")).toHaveLength(
+    0,
+  );
+  const calls = (host.startAgentIn as unknown as { mock: { calls: any[] } })
+    .mock.calls;
+  expect(calls).toHaveLength(1);
+  expect(calls[0][1].prompt).toBe("ping");
+  expect(calls[0][1].systemPrompt).toBeUndefined();
+  expect(board.snapshot().recurring[0].openAgents).toHaveLength(1);
+  // Still running: kept. Idle past the first seconds: archived.
+  await board.refresh();
+  expect(board.snapshot().recurring[0].openAgents).toHaveLength(1);
+  inventory.agents[0].activity = "attention";
+  set(at(17, 11, 42));
+  await board.refresh();
+  expect(board.snapshot().recurring[0].openAgents).toHaveLength(0);
+  expect(inventory.agents[0].archivedAt).not.toBeNull();
+});
+
+it("hide-from-board without an agent records the error and does not retry the spent time", async () => {
+  const { board, host, set } = setup();
+  await board.refresh();
+  await save(board, { hideFromBoard: true });
+  set(at(17, 11, 41));
+  await board.refresh();
+  await board.refresh();
+  expect(board.snapshot().recurring[0].lastError).toMatch(/Choose an agent/);
+  expect(host.startAgentIn).not.toHaveBeenCalled();
+});
+
+it("a board task from a template is minimal unless the prompt toggle is on", async () => {
+  const { board } = setup();
+  await board.refresh();
+  await save(board, { includeAgentPrompt: false });
+  await save(board, { title: "Full", includeAgentPrompt: true });
+  const [minimal, full] = board.snapshot().recurring;
+  await board.mutate({ action: "recurring-run", id: minimal.id });
+  await board.mutate({ action: "recurring-run", id: full.id });
+  const cards = board.snapshot().cards;
+  expect(cards.find((c) => c.title === "Say hello")!.minimalPrompt).toBe(true);
+  expect(cards.find((c) => c.title === "Full")!.minimalPrompt).toBe(false);
 });
