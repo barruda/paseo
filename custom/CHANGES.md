@@ -11740,3 +11740,31 @@ tests/profiles.test.ts --bail=1` ("the PM's language" block). Needs only
   `paseo plugin reload power-workboard`; then start a new Project Manager chat and check the
   opening line is in English, and that a message in Portuguese gets a Portuguese reply with the
   same `pwb` keys.
+
+## recurring-tasks: recurring tasks in the Workboard's Scheduled view
+
+- **Added:** 2026-12-14
+- **Commit:** `custom: recurring tasks in the Workboard Scheduled view`
+- **Why:** Scheduled held only one-shot tasks (night or a start time). There was no way to say
+  "every day at 11:40, ask Haiku X", nor to see and manage such tasks.
+- **What:** A recurring task is a template (`recurring` in the plugin data, `recurringTaskSchema`):
+  title, description, project, optional orchestrator, a daily schedule (days and `HH:MM` times)
+  and an on/off switch. At each time `fireDueRecurring` creates a normal task in the first Ready to
+  start group (the orchestrator named in the template, else the usual owner takes it). It reuses
+  `dueTrigger`, so a time missed by more than the grace is skipped, and a new or edited template
+  never fires a time that already passed today. The board snapshot carries `recurring` with
+  `nextRunAt`. The Scheduled view shows a Recurring list (`client/RecurringPanel.tsx`) with next and
+  last run, Pause/Resume, Run now, Edit and Delete, and a modal to create or edit. Mutations:
+  `recurring-save`, `recurring-enable`, `recurring-run`, `recurring-delete`. To run on a given
+  model, pick an orchestrator whose provider is that model.
+- **Core files touched:** none. Plugin files: `shared/model.ts`, `shared/rpc.ts`,
+  `server/workboard.ts`, `client/RecurringPanel.tsx`, `client/WorkboardScreen.tsx`,
+  `tests/recurring-tasks.test.ts`.
+- **Re-apply:** Add `recurringTaskSchema`/`recurringViewSchema` before `dataSchema` and the
+  `recurring` field to `dataSchema` and `boardSchema`; add the four mutations; in the board tick
+  call `fireDueRecurring()` before `promoteScheduled()`, add each template's `nextRunAt` to
+  `armDueTimer`, and map `recurring` with `nextRunAt` into the snapshot; render `RecurringPanel`
+  at the top of the Scheduled `ScrollView`.
+- **Verify:** `cd custom/plugins/power-workboard && npx vitest run tests/recurring-tasks.test.ts
+--bail=1`. Needs only `paseo plugin reload power-workboard`; then Board > Scheduled lists the
+  template and the task appears in Ready to start at its time.

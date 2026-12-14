@@ -1,0 +1,77 @@
+import { expect, it } from "vitest";
+import { Workboard } from "../server/workboard";
+import { fixture } from "./fixtures";
+
+// CUSTOM(recurring-tasks): a daily template creates a Ready to start task at each time, on a fake clock.
+
+const project = {
+  id: "p",
+  name: "Project",
+  directory: "/fixture",
+  isGit: false,
+};
+/** 2026-11-17 is a Tuesday (local time). */
+const at = (day: number, hours: number, minutes = 0) =>
+  new Date(2026, 10, day, hours, minutes).getTime();
+
+function setup(start = at(17, 11, 0)) {
+  const base = fixture({ defaultOrchestratorSeeded: true });
+  base.inventory.projects.push(project);
+  let now = start;
+  const board = new Workboard(base.host, base.store, () => now, 60_000);
+  return { board, set: (time: number) => (now = time) };
+}
+const save = (board: Workboard, extra: Record<string, unknown> = {}) =>
+  board.mutate({
+    action: "recurring-save",
+    title: "Say hello",
+    description: "Reply hello",
+    projectId: "p",
+    days: [0, 1, 2, 3, 4, 5, 6],
+    times: ["11:40"],
+    ...extra,
+  } as never);
+const created = (board: Workboard) =>
+  board.snapshot().cards.filter((card) => card.title === "Say hello");
+
+it("fires once at the time, not before, and shows the next run", async () => {
+  const { board, set } = setup();
+  await board.refresh();
+  await save(board);
+  const [view] = board.snapshot().recurring;
+  expect(new Date(view.nextRunAt!).getHours()).toBe(11);
+  expect(new Date(view.nextRunAt!).getMinutes()).toBe(40);
+  await board.refresh();
+  expect(created(board)).toHaveLength(0);
+  set(at(17, 11, 41));
+  await board.refresh();
+  await board.refresh();
+  expect(created(board)).toHaveLength(1);
+  expect(board.snapshot().recurring[0].runCount).toBe(1);
+  expect(new Date(board.snapshot().recurring[0].nextRunAt!).getDate()).toBe(18);
+});
+
+it("does not fire while paused, and run now fires without moving the schedule", async () => {
+  const { board, set } = setup();
+  await board.refresh();
+  await save(board);
+  const id = board.snapshot().recurring[0].id;
+  await board.mutate({ action: "recurring-enable", id, enabled: false });
+  set(at(17, 11, 41));
+  await board.refresh();
+  expect(created(board)).toHaveLength(0);
+  expect(board.snapshot().recurring[0].nextRunAt).toBeNull();
+  await board.mutate({ action: "recurring-run", id });
+  expect(created(board)).toHaveLength(1);
+  await board.mutate({ action: "recurring-delete", id });
+  expect(board.snapshot().recurring).toHaveLength(0);
+});
+
+it("skips a time missed by more than the grace", async () => {
+  const { board, set } = setup();
+  await board.refresh();
+  await save(board);
+  set(at(17, 14, 0));
+  await board.refresh();
+  expect(created(board)).toHaveLength(0);
+});
