@@ -79,7 +79,10 @@ export function loadColumnWidths(host: string): Record<string, number> {
         .filter(
           ([, width]) => typeof width === "number" && Number.isFinite(width),
         )
-        .map(([id, width]) => [id, columnWidth(width as number)]),
+        .map(([id, width]) => [
+          id,
+          columnWidth(width as number, Number.MAX_SAFE_INTEGER),
+        ]),
     );
   } catch {
     return {};

@@ -188,7 +188,7 @@ it("enabled: the prompt carries the delivery section and the first attempt is re
     expect(s.history.events.slice(0, 2)).toMatchObject([
       {
         kind: "task-created",
-        text: 'Created "Task" in Backlog',
+        text: 'Created "Task" in To Do',
         agentId: null,
       },
       { kind: "task-moved", text: "Moved to Ready to start" },

@@ -17,7 +17,8 @@ import { cardAgentId } from "./board-utils";
 import { projectAccentColor, projectLetterFill } from "./colors";
 import { ProjectIcon } from "./ProjectIcon";
 import { projectIconFor, type ProjectIcons } from "./project-icons";
-import { ConversationThread, RichText } from "./assistant/conversations-thread";
+import { ConversationThread } from "./assistant/conversations-thread";
+import { MarkdownText } from "./assistant/TaskReportCard";
 import { conversationsStrings } from "./assistant/conversations-strings";
 import { usePaseoLanguage } from "./paseo-language";
 import { onEscapeKey } from "./web";
@@ -570,12 +571,7 @@ export function TaskPanel({
               >
                 {t.ticketPanel.summary}
               </Text>
-              <Text
-                selectable
-                style={[styles.body, { color: theme.colors.foreground }]}
-              >
-                {record.summary}
-              </Text>
+              <MarkdownText text={record.summary} theme={theme} />
             </View>
           ) : null}
           <View style={styles.actions}>
@@ -634,13 +630,7 @@ function TicketDescription({
 }) {
   const query = useTaskDescription(card);
   if (query.data?.text.trim())
-    return (
-      <RichText
-        text={query.data.text}
-        color={theme.colors.foreground}
-        theme={theme}
-      />
-    );
+    return <MarkdownText text={query.data.text} theme={theme} />;
   return (
     <Text style={[styles.body, { color: theme.colors.foregroundMuted }]}>
       {query.isPending

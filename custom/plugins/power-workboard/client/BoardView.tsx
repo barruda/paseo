@@ -31,6 +31,8 @@ import {
 } from "../shared/model";
 import {
   cardsForStage,
+  autoColumnWidth,
+  manualColumnLayout,
   columnWidth,
   DEFAULT_COLUMN_WIDTH,
   edgeScrollSpeed,
@@ -53,6 +55,8 @@ import {
 } from "./web";
 import { marqueeIds } from "./selection"; // CUSTOM(packages)
 import {
+  loadAutoWidth,
+  saveAutoWidth,
   loadCollapsedColumns,
   saveCollapsedColumns,
 } from "./column-preferences";
@@ -186,6 +190,8 @@ export function BoardView(props: Props) {
   const contentWidth = useRef(0);
   const scrollX = useRef(0);
   const [height, setHeight] = useState(500);
+  const [viewportWidth, setViewportWidth] = useState(0);
+  const [autoWidth, setAutoWidth] = useState(() => loadAutoWidth(props.hostId));
   const [widths, setWidths] = useState(() => loadColumnWidths(props.hostId));
   const [collapsed, setCollapsed] = useState(
     () => new Set(loadCollapsedColumns(props.hostId)),
@@ -212,13 +218,35 @@ export function BoardView(props: Props) {
     .map((group) => `${group.id}:${group.kind}:${group.label}`)
     .join("\n");
 
+  const expandedIds = groups
+    .filter((group) => !collapsed.has(group.id))
+    .map((group) => group.id);
+  const fittedWidth = autoColumnWidth(
+    viewportWidth,
+    expandedIds.length,
+    groups.length - expandedIds.length,
+  );
+  const freezeAutoWidth = () => {
+    if (!autoWidth) return;
+    const layout = manualColumnLayout(
+      widthsRef.current,
+      expandedIds,
+      fittedWidth,
+    );
+    widthsRef.current = layout.widths;
+    setWidths(layout.widths);
+    setAutoWidth(layout.autoWidth);
+    const savedMode = saveAutoWidth(props.hostId, layout.autoWidth);
+    const savedWidths = saveColumnWidths(props.hostId, layout.widths);
+    if (!savedMode || !savedWidths) toast.error(t.layoutSaveFailed);
+  };
   const persistWidth = (id: string, value: number) => {
     const next = Object.fromEntries(
       latest.current.groups.map((group) => [
         group.id,
         group.id === id
-          ? columnWidth(value)
-          : columnWidth(widthsRef.current[group.id]),
+          ? columnWidth(value, Math.max(MAX_COLUMN_WIDTH, value))
+          : columnWidth(widthsRef.current[group.id], Number.MAX_SAFE_INTEGER),
       ]),
     );
     widthsRef.current = next;
@@ -341,6 +369,7 @@ export function BoardView(props: Props) {
     if (current.kind === "resize") {
       const width = columnWidth(
         current.rect.width + current.x - current.startX,
+        Math.max(MAX_COLUMN_WIDTH, current.rect.width),
       );
       if (widthsRef.current[current.id] !== width) {
         widthsRef.current = { ...widthsRef.current, [current.id]: width };
@@ -420,6 +449,7 @@ export function BoardView(props: Props) {
     card?: Card,
   ) => {
     if (latest.current.disabled || session.current) return;
+    if (kind === "resize") freezeAutoWidth();
     const current: Gesture = {
       kind,
       id,
@@ -482,7 +512,13 @@ export function BoardView(props: Props) {
     }
     clearGesture();
     if (current.kind === "resize") {
-      persistWidth(current.id, current.rect.width + x - current.startX);
+      persistWidth(
+        current.id,
+        columnWidth(
+          current.rect.width + x - current.startX,
+          Math.max(MAX_COLUMN_WIDTH, current.rect.width),
+        ),
+      );
       return;
     }
     if (!inside(x, y)) return;
@@ -681,6 +717,34 @@ export function BoardView(props: Props) {
     <View style={styles.boardRoot}>
       {!compact && (
         <View style={styles.desktopNav}>
+          <HintButton
+            hint={t.fitColumns}
+            accessibilityRole="button"
+            accessibilityLabel={t.fitColumns}
+            accessibilityState={{ selected: autoWidth }}
+            disabled={!!preview}
+            onPress={() => {
+              if (autoWidth) {
+                freezeAutoWidth();
+                return;
+              }
+              setAutoWidth(true);
+              if (!saveAutoWidth(props.hostId, true))
+                toast.error(t.layoutSaveFailed);
+            }}
+            style={[
+              styles.iconButton,
+              autoWidth && { backgroundColor: theme.colors.surface2 },
+            ]}
+          >
+            <Icon
+              name="Maximize2"
+              size={18}
+              color={
+                autoWidth ? theme.colors.accent : theme.colors.foregroundMuted
+              }
+            />
+          </HintButton>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={t.groupLocator}
@@ -697,6 +761,7 @@ export function BoardView(props: Props) {
         style={styles.viewport}
         onLayout={(event) => {
           setHeight(event.nativeEvent.layout.height);
+          setViewportWidth(event.nativeEvent.layout.width);
           measureViewport();
         }}
       >
@@ -883,7 +948,9 @@ export function BoardView(props: Props) {
                   width={
                     isCollapsed
                       ? COLLAPSED_COLUMN_WIDTH
-                      : columnWidth(widths[group.id])
+                      : autoWidth && viewportWidth > 0
+                        ? fittedWidth
+                        : columnWidth(widths[group.id], Number.MAX_SAFE_INTEGER)
                   }
                   count={stageCards.length}
                   onListRef={(value) => {
@@ -931,14 +998,25 @@ export function BoardView(props: Props) {
                   onReorderKey={(direction) =>
                     void relativeMove(group.id, direction)
                   }
-                  onWidthKey={(direction) =>
+                  onWidthKey={(direction) => {
+                    const currentWidth =
+                      autoWidth && viewportWidth > 0
+                        ? fittedWidth
+                        : columnWidth(
+                            widths[group.id],
+                            Number.MAX_SAFE_INTEGER,
+                          );
+                    freezeAutoWidth();
                     persistWidth(
                       group.id,
                       direction === 0
                         ? DEFAULT_COLUMN_WIDTH
-                        : columnWidth(widths[group.id]) + direction * 20,
-                    )
-                  }
+                        : columnWidth(
+                            currentWidth + direction * 20,
+                            Math.max(MAX_COLUMN_WIDTH, currentWidth),
+                          ),
+                    );
+                  }}
                 >
                   {group.kind === "todo" && props.renderQuickCreate?.(group)}
                   {stageCards.length === 0 &&
@@ -1084,7 +1162,7 @@ export function BoardView(props: Props) {
               style={{ color: theme.colors.foreground, fontSize: 12 }}
             >
               {preview.kind === "resize"
-                ? `${columnWidth(widths[preview.id])} px · ${t.dragCancelHint}`
+                ? `${columnWidth(widths[preview.id], Number.MAX_SAFE_INTEGER)} px · ${t.dragCancelHint}`
                 : preview.kind === "card"
                   ? dropHint
                   : t.groupDragHint}
@@ -1842,7 +1920,7 @@ function BoardColumn({
           accessibilityHint={t.resizeHint}
           accessibilityValue={{
             min: MIN_COLUMN_WIDTH,
-            max: MAX_COLUMN_WIDTH,
+            max: Math.max(MAX_COLUMN_WIDTH, width),
             now: width,
           }}
           accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
@@ -1899,7 +1977,13 @@ function BoardColumn({
 const styles = StyleSheet.create({
   boardRoot: { flex: 1, minHeight: 0 },
   viewport: { flex: 1, minHeight: 0, overflow: "hidden" },
-  desktopNav: { minHeight: 36, alignItems: "flex-end", paddingRight: 12 },
+  desktopNav: {
+    minHeight: 36,
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    alignItems: "center",
+    paddingRight: 12,
+  },
   columns: { padding: 12, gap: 10, alignItems: "stretch" },
   column: { borderWidth: 1, borderRadius: 10, padding: 8, gap: 6 },
   columnCollapsed: { alignSelf: "stretch" },

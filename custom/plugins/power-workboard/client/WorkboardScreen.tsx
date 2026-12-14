@@ -42,6 +42,8 @@ import {
   isDraftGroup,
   isTerminalGroup,
   orderedGroups,
+  isListViewGroup,
+  mergeVisibleGroupOrder,
   type Board,
   type Card,
   type Group,
@@ -103,6 +105,7 @@ import { ArchivedBoardCard } from "./ArchivedBoardCard";
 import { canArchiveTask, cardMenuItems } from "./card-menu"; // CUSTOM(task-panel, archive-task)
 import {
   clampPanelWidth,
+  defaultTaskPanelWidth,
   loadPanelWidth,
   middleClickPanel,
   openPanel,
@@ -159,6 +162,7 @@ import {
   WorkboardTabs,
 } from "./Orchestrators";
 import { QuickCreate } from "./QuickCreate";
+import { RecurringPanel } from "./RecurringPanel"; // CUSTOM(recurring-tasks)
 import { HintButton, HintProvider } from "./Hint";
 import { usePaseoLanguage, usePaseoLocale } from "./paseo-language"; // CUSTOM(scoped-pm): locale
 import { AssistantProfileTab } from "./Profiles"; // CUSTOM(agent-profiles)
@@ -188,6 +192,7 @@ import {
 } from "./scope";
 import { scopeStrings } from "./scope-strings";
 import { ReportsScreen } from "./assistant/ReportsScreen";
+import { MarkdownText } from "./assistant/TaskReportCard";
 import {
   reportTab,
   requestedTab,
@@ -313,7 +318,9 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
   const [filtersOpen, setFiltersOpen] = useState(false);
   // CUSTOM(packages): the Packages view, multiple selection, the package menu/detail and the undo
   // of an assignment.
-  const [viewMode, setViewMode] = useState<"columns" | "packages">("columns");
+  const [viewMode, setViewMode] = useState<
+    "columns" | "packages" | "backlog" | "scheduled"
+  >("columns");
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
   const [packageMenu, setPackageMenu] = useState<{
     taskIds: string[];
@@ -397,7 +404,9 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
     (boardQuery.data?.cards ?? []).filter(
       (card) => filters.showArchived || !isArchivedOffBoard(card),
     ),
-    search.trim().length > 0,
+    search.trim().length > 0 ||
+      viewMode === "backlog" ||
+      viewMode === "scheduled",
   );
   // CUSTOM(packages): the gate history is only read while a package detail is open.
   const callPackageRuns = useRpc(packageRunsRpc);
@@ -1738,6 +1747,40 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
             </Pressable>
           ))}
         </View>
+        <View
+          style={[
+            styles.viewToggle,
+            { borderColor: props.theme.colors.border, marginLeft: 12 },
+          ]}
+        >
+          {(["backlog", "scheduled"] as const).map((mode) => (
+            <Pressable
+              key={mode}
+              accessibilityRole="button"
+              accessibilityState={{ selected: viewMode === mode }}
+              onPress={() => setViewMode(mode)}
+              style={[
+                styles.viewToggleButton,
+                viewMode === mode && {
+                  backgroundColor: props.theme.colors.accent,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color:
+                    viewMode === mode
+                      ? props.theme.colors.accentForeground
+                      : props.theme.colors.foreground,
+                }}
+              >
+                {mode === "backlog"
+                  ? t.packages.backlogView
+                  : t.packages.scheduledView}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
         {selection.ids.size > 0 && (
           <View
             style={[
@@ -2022,7 +2065,7 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
               groups={orderedGroups({
                 ...board.settings,
                 groupOrder: optimisticOrder ?? board.settings.groupOrder,
-              })}
+              }).filter((group) => !isListViewGroup(group))}
               compact={props.layout.compact}
               stage={
                 board.settings.groups.find(
@@ -2042,11 +2085,20 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
                   toast.error(t.mutationPending);
                   return false;
                 }
-                setOptimisticOrder(groupOrder);
+                const allGroups = orderedGroups({
+                  ...board.settings,
+                  groupOrder: optimisticOrder ?? board.settings.groupOrder,
+                });
+                const fullOrder = mergeVisibleGroupOrder(allGroups, groupOrder);
+                const fullExpected = mergeVisibleGroupOrder(
+                  allGroups,
+                  expectedGroupOrder,
+                );
+                setOptimisticOrder(fullOrder);
                 const next = await mutate({
                   action: "reorder-groups",
-                  groupOrder,
-                  expectedGroupOrder,
+                  groupOrder: fullOrder,
+                  expectedGroupOrder: fullExpected,
                 });
                 setOptimisticOrder(null);
                 if (next)
@@ -2084,7 +2136,7 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
                 )
               }
             />
-          ) : (
+          ) : viewMode === "packages" ? (
             <PackagesView
               board={board}
               cards={cards}
@@ -2104,6 +2156,198 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
               }
               renderCard={(card) => renderTaskCard(card, null)}
             />
+          ) : (
+            <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+              {viewMode === "scheduled" && (
+                <RecurringPanel
+                  board={board}
+                  language={language}
+                  theme={props.theme}
+                  disabled={writesDisabled}
+                  mutate={(mutation) => mutate(mutation)}
+                />
+              )}
+              {viewMode === "backlog" &&
+                board.settings.groups.some(
+                  (group) => group.id === "backlog",
+                ) && (
+                  <QuickCreate
+                    disabled={writesDisabled}
+                    t={t}
+                    theme={props.theme}
+                    groupName={t.packages.backlogView}
+                    onCreate={async (title) => {
+                      const next = await mutate(
+                        {
+                          action: "create",
+                          stage: "backlog",
+                          title,
+                          description: "",
+                          projectId:
+                            projectId === "all" || projectId === "none"
+                              ? null
+                              : projectId,
+                        },
+                        "create:backlog",
+                      );
+                      if (!next) return false;
+                      notifyTaskSaved(next, undefined, true);
+                      return true;
+                    }}
+                  />
+                )}
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+                {cards
+                  .filter((card) =>
+                    board.settings.groups.some(
+                      (group) =>
+                        group.id === card.stage &&
+                        (viewMode === "backlog"
+                          ? group.id === "backlog"
+                          : group.kind === "scheduled"),
+                    ),
+                  )
+                  .map((card) => (
+                    <View key={card.id} style={{ width: "48%", gap: 8 }}>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() =>
+                          setPanel(openPanel(card.id, "ticket", null))
+                        }
+                        style={{
+                          borderWidth: 1,
+                          borderColor: props.theme.colors.border,
+                          backgroundColor: props.theme.colors.surface1,
+                          borderRadius: 8,
+                          padding: 16,
+                          gap: 8,
+                          minHeight: 100,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: props.theme.colors.foreground,
+                            fontWeight: "600",
+                          }}
+                        >
+                          {card.title}
+                        </Text>
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 6,
+                          }}
+                        >
+                          {card.projectId && card.projectName && (
+                            <ProjectIcon
+                              name={card.projectName}
+                              color={projectAccentColor(
+                                board.projects.find(
+                                  (project) => project.id === card.projectId,
+                                )?.accent,
+                                card.projectId,
+                                props.theme,
+                              )}
+                              fillColor={projectLetterFill(
+                                board.projects.find(
+                                  (project) => project.id === card.projectId,
+                                )?.letterFill,
+                                board.projects.find(
+                                  (project) => project.id === card.projectId,
+                                )?.accent,
+                                card.projectId,
+                              )}
+                              icon={projectIconFor(
+                                projectIcons,
+                                card.projectId,
+                              )}
+                            />
+                          )}
+                          <Text
+                            style={{
+                              color: props.theme.colors.foregroundMuted,
+                            }}
+                          >
+                            {card.projectName || t.unassigned}
+                          </Text>
+                        </View>
+                        {!!searchDescriptions.get(card.id) && (
+                          <View
+                            pointerEvents="none"
+                            style={{ maxHeight: 76, overflow: "hidden" }}
+                          >
+                            <MarkdownText
+                              text={searchDescriptions.get(card.id)!}
+                              theme={props.theme}
+                            />
+                          </View>
+                        )}
+                      </Pressable>
+                      {viewMode === "backlog" && (
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            flexWrap: "wrap",
+                            gap: 8,
+                          }}
+                        >
+                          {(
+                            [
+                              ["to-do", t.packages.moveToDo],
+                              [
+                                board.settings.groups.find(
+                                  (group) => group.kind === "ready",
+                                )?.id,
+                                t.packages.moveReady,
+                              ],
+                            ] as const
+                          ).map(([stage, label]) => (
+                            <Pressable
+                              key={label}
+                              disabled={
+                                writesDisabled ||
+                                !stage ||
+                                !board.settings.groups.some(
+                                  (group) => group.id === stage,
+                                )
+                              }
+                              onPress={() => {
+                                if (stage) void setStage(card, stage);
+                              }}
+                              style={{
+                                padding: 8,
+                                borderWidth: 1,
+                                borderRadius: 6,
+                                borderColor: props.theme.colors.border,
+                              }}
+                            >
+                              <Text
+                                style={{ color: props.theme.colors.foreground }}
+                              >
+                                {label}
+                              </Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  ))}
+              </View>
+              {!cards.some((card) =>
+                board.settings.groups.some(
+                  (group) =>
+                    group.id === card.stage &&
+                    (viewMode === "backlog"
+                      ? group.id === "backlog"
+                      : group.kind === "scheduled"),
+                ),
+              ) && (
+                <Text style={{ color: props.theme.colors.foregroundMuted }}>
+                  {t.packages.emptyList}
+                </Text>
+              )}
+            </ScrollView>
           )}
         </View>
         {panelCard && (
@@ -2123,7 +2367,11 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
             onShowAgent={(id) =>
               setPanel((p) => p && openPanel(p.taskId, "agent", id))
             }
-            width={clampPanelWidth(panelWidth, rootSize.width)}
+            width={
+              panelWidth === null
+                ? defaultTaskPanelWidth(rootSize.width)
+                : clampPanelWidth(panelWidth, rootSize.width)
+            }
             containerWidth={rootSize.width}
             onResize={setPanelWidth}
             onResizeEnd={(width) => {

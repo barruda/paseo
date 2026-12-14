@@ -66,3 +66,45 @@ export function saveCollapsedColumns(
     return false;
   }
 }
+
+const autoWidthKey = (host: string) =>
+  `power-workboard:auto-column-width:${host}`;
+export function loadAutoWidthFrom(storage: StorageLike, host: string): boolean {
+  try {
+    return storage.getItem(autoWidthKey(host)) === "true";
+  } catch {
+    return false;
+  }
+}
+export function saveAutoWidthTo(
+  storage: StorageLike,
+  host: string,
+  value: boolean,
+): boolean {
+  try {
+    storage.setItem(autoWidthKey(host), String(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+export function loadAutoWidth(host: string): boolean {
+  try {
+    return (
+      typeof localStorage !== "undefined" &&
+      loadAutoWidthFrom(localStorage, host)
+    );
+  } catch {
+    return false;
+  }
+}
+export function saveAutoWidth(host: string, value: boolean): boolean {
+  try {
+    return (
+      typeof localStorage === "undefined" ||
+      saveAutoWidthTo(localStorage, host, value)
+    );
+  } catch {
+    return false;
+  }
+}

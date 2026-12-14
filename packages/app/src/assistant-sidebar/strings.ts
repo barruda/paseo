@@ -13,6 +13,8 @@ export interface AssistantDeskStrings {
   showHere: string;
   /** CUSTOM(pm-sidebar-decisions): the header's back arrow while a plugin view covers the chat. */
   backToChat: string;
+  /** CUSTOM(pm-archived-restart): the archived callout's button that starts a new chat. */
+  restartChat: string;
 }
 
 export const assistantDeskStringsEn: AssistantDeskStrings = {
@@ -24,6 +26,7 @@ export const assistantDeskStringsEn: AssistantDeskStrings = {
   openedInMain: "The Project Manager is open in the main area.",
   showHere: "Show here",
   backToChat: "Back to the chat",
+  restartChat: "Restart chat",
 };
 
 export const assistantDeskStringsPtBr: AssistantDeskStrings = {
@@ -35,6 +38,7 @@ export const assistantDeskStringsPtBr: AssistantDeskStrings = {
   openedInMain: "O Project Manager está aberto no conteúdo central.",
   showHere: "Mostrar aqui",
   backToChat: "Voltar ao chat",
+  restartChat: "Reiniciar chat",
 };
 
 export function assistantDeskStrings(language: string | undefined): AssistantDeskStrings {

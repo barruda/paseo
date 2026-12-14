@@ -321,8 +321,37 @@ export function stageAtX(
 export const DEFAULT_COLUMN_WIDTH = 246;
 export const MIN_COLUMN_WIDTH = 220;
 export const MAX_COLUMN_WIDTH = 480;
-export const columnWidth = (value = DEFAULT_COLUMN_WIDTH) =>
-  Math.round(Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, value)));
+export const columnWidth = (
+  value = DEFAULT_COLUMN_WIDTH,
+  maximum = MAX_COLUMN_WIDTH,
+) => Math.round(Math.min(maximum, Math.max(MIN_COLUMN_WIDTH, value)));
+
+/** Width available for each expanded column, accounting for the add button and collapsed rails. */
+export function autoColumnWidth(
+  viewportWidth: number,
+  expanded: number,
+  collapsed: number,
+): number {
+  if (expanded <= 0 || viewportWidth <= 0) return MIN_COLUMN_WIDTH;
+  const available =
+    viewportWidth - 24 - 130 - (expanded + collapsed) * 10 - collapsed * 92;
+  return Math.max(MIN_COLUMN_WIDTH, Math.floor(available / expanded));
+}
+
+/** Freeze every expanded column at its current displayed width when switching to manual. */
+export function manualColumnLayout(
+  widths: Record<string, number>,
+  expandedIds: readonly string[],
+  autoWidth: number,
+): { autoWidth: false; widths: Record<string, number> } {
+  return {
+    autoWidth: false,
+    widths: {
+      ...widths,
+      ...Object.fromEntries(expandedIds.map((id) => [id, autoWidth])),
+    },
+  };
+}
 
 export function groupOrderAtX(
   order: readonly string[],

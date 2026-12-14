@@ -190,7 +190,9 @@ describe("loadFactory and compileFactory", () => {
     });
     const { settings, night, assistant, orchestrator } = compiled!;
     expect(settings.groups.map((group) => group.label)).toEqual(
-      DEFAULT_GROUPS.map((group) => group.label),
+      DEFAULT_GROUPS.filter((group) => group.id !== "to-do").map(
+        (group) => group.label,
+      ),
     );
     expect(settings.groups[1]).toEqual({
       id: "scheduled",

@@ -73,16 +73,24 @@ declare const localStorage: StorageLike | undefined;
 
 const panelWidthKey = (host: string) => `power-workboard:panel-width:${host}`;
 
-export function loadPanelWidthFrom(storage: StorageLike, host: string): number {
+export function defaultTaskPanelWidth(containerWidth: number): number {
+  return clampPanelWidth(
+    containerWidth > 0 ? containerWidth * 0.3 : PANEL_DEFAULT_WIDTH,
+    containerWidth,
+  );
+}
+export function loadPanelWidthFrom(
+  storage: StorageLike,
+  host: string,
+): number | null {
   try {
     const raw = storage.getItem(panelWidthKey(host));
-    if (raw === null) return PANEL_DEFAULT_WIDTH;
+    if (raw === null) return null;
     const value = JSON.parse(raw);
-    if (typeof value !== "number" || !Number.isFinite(value))
-      return PANEL_DEFAULT_WIDTH;
+    if (typeof value !== "number" || !Number.isFinite(value)) return null;
     return clampPanelWidth(value, 0);
   } catch {
-    return PANEL_DEFAULT_WIDTH;
+    return null;
   }
 }
 
@@ -102,13 +110,13 @@ export function savePanelWidthTo(
   }
 }
 
-export function loadPanelWidth(host: string): number {
+export function loadPanelWidth(host: string): number | null {
   try {
     return typeof localStorage === "undefined"
-      ? PANEL_DEFAULT_WIDTH
+      ? null
       : loadPanelWidthFrom(localStorage, host);
   } catch {
-    return PANEL_DEFAULT_WIDTH;
+    return null;
   }
 }
 

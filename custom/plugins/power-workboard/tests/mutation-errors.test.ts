@@ -3,6 +3,9 @@ import ts from "typescript";
 import { expect, it, vi } from "vitest";
 import { CANCEL_BINDING_BUSY_ERROR_CODE } from "../shared/rpc";
 import { strings } from "../client/strings";
+vi.mock("../client/assistant/TaskReportCard", () => ({
+  MarkdownText: () => null,
+}));
 vi.mock("@getpaseo/plugin/client", () => ({ useRpc: vi.fn() }));
 vi.mock("@getpaseo/plugin/client/react-native", () => ({
   Icon: () => null,

@@ -7,6 +7,7 @@ import {
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
   clampPanelWidth,
+  defaultTaskPanelWidth,
   loadPanelWidthFrom,
   menuSize,
   middleClickHandler,
@@ -74,13 +75,13 @@ it("remembers the panel width per host and survives bad storage", () => {
     getItem: (key: string) => data.get(key) ?? null,
     setItem: (key: string, value: string) => void data.set(key, value),
   };
-  expect(loadPanelWidthFrom(storage, "a")).toBe(PANEL_DEFAULT_WIDTH);
+  expect(loadPanelWidthFrom(storage, "a")).toBeNull();
   expect(savePanelWidthTo(storage, "a", 512)).toBe(true);
   expect(loadPanelWidthFrom(storage, "a")).toBe(512);
-  expect(loadPanelWidthFrom(storage, "b")).toBe(PANEL_DEFAULT_WIDTH);
+  expect(loadPanelWidthFrom(storage, "b")).toBeNull();
   for (const garbage of ["nope", '"x"', "null", "{}"]) {
     data.set("power-workboard:panel-width:a", garbage);
-    expect(loadPanelWidthFrom(storage, "a")).toBe(PANEL_DEFAULT_WIDTH);
+    expect(loadPanelWidthFrom(storage, "a")).toBeNull();
   }
   const throwing = {
     getItem: () => {
@@ -90,7 +91,7 @@ it("remembers the panel width per host and survives bad storage", () => {
       throw new Error("denied");
     },
   };
-  expect(loadPanelWidthFrom(throwing, "a")).toBe(PANEL_DEFAULT_WIDTH);
+  expect(loadPanelWidthFrom(throwing, "a")).toBeNull();
   expect(savePanelWidthTo(throwing, "a", 500)).toBe(false);
 });
 
@@ -132,4 +133,10 @@ it("the middle click handler reacts to button 1 only", () => {
   expect(calls).toEqual([]);
   handler(event(1));
   expect(calls).toEqual(["prevent", "stop", "cb"]);
+});
+
+it("uses 30 percent for an unresized task panel, within bounds", () => {
+  expect(defaultTaskPanelWidth(1600)).toBe(480);
+  expect(defaultTaskPanelWidth(600)).toBe(PANEL_MIN_WIDTH);
+  expect(defaultTaskPanelWidth(5000)).toBe(PANEL_MAX_WIDTH);
 });

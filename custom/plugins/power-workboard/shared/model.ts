@@ -138,6 +138,23 @@ export const DEFAULT_GROUPS: Group[] = (
   label: DEFAULT_LABELS[kind],
   ...(kind === "scheduled" ? { color: "teal" as const } : {}),
 }));
+DEFAULT_GROUPS.splice(1, 0, {
+  id: "to-do",
+  kind: "todo",
+  name: "To Do",
+  label: "pwb:to-do",
+});
+export const isListViewGroup = (group: Group): boolean =>
+  group.id === "backlog" || group.kind === "scheduled";
+export function mergeVisibleGroupOrder(
+  groups: readonly Group[],
+  visibleOrder: readonly string[],
+): string[] {
+  let index = 0;
+  return groups.map((group) =>
+    isListViewGroup(group) ? group.id : visibleOrder[index++]!,
+  );
+}
 export const groupsSchema = z
   .array(groupSchema)
   .min(1)
@@ -854,6 +871,35 @@ export const cardOrderByStageSchema = z
   .record(z.string(), z.array(z.string()))
   .default({});
 export type CardOrderByStage = z.infer<typeof cardOrderByStageSchema>;
+/**
+ * CUSTOM(recurring-tasks): a template that creates a Ready to start task at each time of its
+ * daily schedule. The orchestrator it names (or any one of its project) takes the task.
+ */
+export const recurringTaskSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().trim().min(1).max(1000),
+  description: z.string().max(50000).default(""),
+  projectId: z.string().nullable().default(null),
+  orchestratorId: z.string().nullable().default(null),
+  schedule: z.object({
+    kind: z.literal("daily"),
+    days: z.array(z.number().int().min(0).max(6)).min(1),
+    times: z.array(timeOfDaySchema).min(1),
+  }),
+  /** Off: creates nothing until it is resumed. */
+  enabled: z.boolean().default(true),
+  createdAt: z.string(),
+  /** The trigger that last fired (ISO), so one time never fires twice. */
+  lastTriggerAt: z.string().nullable().default(null),
+  lastTaskId: z.string().nullable().default(null),
+  runCount: z.number().int().min(0).default(0),
+});
+export type RecurringTask = z.infer<typeof recurringTaskSchema>;
+/** What the board shows of a recurring task: the template plus when it fires next. */
+export const recurringViewSchema = recurringTaskSchema.extend({
+  nextRunAt: z.string().nullable().default(null),
+});
+export type RecurringView = z.infer<typeof recurringViewSchema>;
 export const dataSchema = z
   .object({
     schemaVersion: z.literal(DATA_SCHEMA_VERSION).default(DATA_SCHEMA_VERSION),
@@ -880,6 +926,7 @@ export const dataSchema = z
       .default({}),
     /** Set once the default orchestrator was created, so deleting it sticks. */
     defaultOrchestratorSeeded: z.boolean().default(false),
+    toDoGroupSeeded: z.boolean().default(false),
     finishes: z.record(z.string(), finishSchema).default({}),
     // CUSTOM(projects-assistant): delivery policy, per-task delivery state and attempts.
     assistant: assistantDataSchema.default(() => assistantDataSchema.parse({})),
@@ -888,6 +935,8 @@ export const dataSchema = z
     nightRuntime: nightRuntimeSchema.default(() =>
       nightRuntimeSchema.parse({}),
     ),
+    // CUSTOM(recurring-tasks)
+    recurring: z.array(recurringTaskSchema).default([]),
     // CUSTOM(packages)
     packages: z.array(packageSchema).default([]),
     packageRuns: z.array(packageRunSchema).default([]),
@@ -1020,6 +1069,8 @@ export const boardSchema = z.object({
       waiting: z.number(),
     })
     .default({ open: false, nextStartAt: null, waiting: 0 }),
+  // CUSTOM(recurring-tasks): the recurring templates with their next run.
+  recurring: z.array(recurringViewSchema).default([]),
   // CUSTOM(packages): the open and closed packages with their counts and last gate run.
   packages: z.array(packageViewSchema).default([]),
   /** CUSTOM(factory): the factory banner; null or missing while the factory mode is off. */

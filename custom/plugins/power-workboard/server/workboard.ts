@@ -60,6 +60,7 @@ import {
   type Settings,
   type Stage,
   type StartInput,
+  type RecurringTask, // CUSTOM(recurring-tasks)
   type Task,
   type TaskTiming,
   BOARD_AGENT_LABELS, // CUSTOM(hidden-board-agents)
@@ -1017,6 +1018,49 @@ export class Workboard {
     // CUSTOM(night-tasks): Scheduled goes right before Ready to start.
     await this.addMissingGroup("ready");
     await this.addMissingGroup("scheduled");
+    if (!this.store.current.toDoGroupSeeded)
+      await this.store.update((data) => {
+        data.toDoGroupSeeded = true;
+        const settings = data.settings;
+        const existing = settings.groups.find(
+          (group) =>
+            group.id === "to-do" || labelKey(group.label) === "pwb:to-do",
+        );
+        if (!existing) {
+          const added = DEFAULT_GROUPS.find((group) => group.id === "to-do")!;
+          const ordered = orderedGroups(settings);
+          const at = ordered.findIndex((group) => group.kind === "ready");
+          const ids = ordered.map((group) => group.id);
+          ids.splice(at < 0 ? ids.length : at, 0, added.id);
+          settings.groups.push({ ...added });
+          settings.groupOrder = ids;
+        }
+        if (
+          existing &&
+          (!settings.groupOrder.includes(existing.id) ||
+            (settings.groupOrder.indexOf(existing.id) >
+              settings.groupOrder.findIndex((id) =>
+                settings.groups.some(
+                  (group) => group.id === id && group.kind === "ready",
+                ),
+              ) &&
+              settings.groupOrder.some((id) =>
+                settings.groups.some(
+                  (group) => group.id === id && group.kind === "ready",
+                ),
+              )))
+        ) {
+          const ordered = orderedGroups(settings).filter(
+            (group) => group.id !== existing.id,
+          );
+          const at = ordered.findIndex((group) => group.kind === "ready");
+          const ids = ordered.map((group) => group.id);
+          ids.splice(at < 0 ? ids.length : at, 0, existing.id);
+          settings.groupOrder = ids;
+        }
+        if (settings.defaultDraftGroup === null)
+          settings.defaultDraftGroup = existing?.id ?? "to-do";
+      });
   }
   private async addMissingGroup(kind: "ready" | "scheduled"): Promise<void> {
     const added = DEFAULT_GROUPS.find((group) => group.kind === kind)!;
@@ -1165,6 +1209,14 @@ export class Workboard {
         data.orchestrators.map((o) => [o.id, this.orchestratorStatus(o, data)]),
       ),
       projects: this.inventory.projects,
+      // CUSTOM(recurring-tasks)
+      recurring: data.recurring.map((r) => {
+        const next = r.enabled ? nextRunAt(r.schedule, this.now()) : null;
+        return {
+          ...r,
+          nextRunAt: next === null ? null : new Date(next).toISOString(),
+        };
+      }),
       packages: packageViews(data, this.inventory.projects), // CUSTOM(packages)
       cards: data.tasks.map((task) => {
         const workspace = this.inventory.workspaces.find(
@@ -2039,6 +2091,26 @@ export class Workboard {
           );
         } else if (input.action === "package-assign") {
           await this.packageAssign(input.packageId, input.taskIds);
+        } else if (input.action === "recurring-save") {
+          await this.recurringSave(input); // CUSTOM(recurring-tasks)
+        } else if (input.action === "recurring-enable") {
+          await this.store.update((data) => {
+            const template = data.recurring.find((r) => r.id === input.id);
+            if (template) template.enabled = input.enabled;
+          });
+          this.armDueTimer();
+        } else if (input.action === "recurring-run") {
+          const template = this.store.current.recurring.find(
+            (r) => r.id === input.id,
+          );
+          if (!template) throw new Error("Recurring task not found");
+          await this.fireRecurring(template, null);
+          await this.orchestrate();
+        } else if (input.action === "recurring-delete") {
+          await this.store.update((data) => {
+            data.recurring = data.recurring.filter((r) => r.id !== input.id);
+          });
+          this.armDueTimer();
         } else if (input.action === "package-remove") {
           await this.packageRemove(input.taskIds);
         } else if (input.action === "package-delete") {
@@ -7967,6 +8039,7 @@ export class Workboard {
       }
       if (launch) this.launch(taskId); // CUSTOM(projects-assistant)
     }
+    await this.fireDueRecurring(); // CUSTOM(recurring-tasks)
     await this.promoteScheduled(); // CUSTOM(night-tasks)
     await this.runPackageGates(); // CUSTOM(packages)
     // CUSTOM(resource-pools): one RAM reading per pass; fixes waiting for a slot go before new tasks.
@@ -8196,6 +8269,89 @@ export class Workboard {
       { at: this.stamp(), text },
     ].slice(-NIGHT_LOG_LIMIT);
   }
+  /** CUSTOM(recurring-tasks): create or change a template. */
+  private async recurringSave(
+    input: Extract<Mutation, { action: "recurring-save" }>,
+  ): Promise<void> {
+    const times = [...new Set(input.times)].sort();
+    const days = [...new Set(input.days)].sort();
+    await this.store.update((data) => {
+      const existing = input.id
+        ? data.recurring.find((r) => r.id === input.id)
+        : undefined;
+      if (input.id && !existing) throw new Error("Recurring task not found");
+      const next = {
+        title: input.title,
+        description: input.description,
+        projectId: input.projectId,
+        orchestratorId: input.orchestratorId,
+        schedule: { kind: "daily" as const, days, times },
+        enabled: input.enabled,
+      };
+      if (existing) {
+        Object.assign(existing, next);
+        // Editing never fires a time that already passed today; a later one still fires.
+        existing.lastTriggerAt = this.stamp();
+      } else
+        data.recurring.push({
+          ...next,
+          id: randomUUID(),
+          createdAt: this.stamp(),
+          // Starts counting from now: a time earlier today does not fire retroactively.
+          lastTriggerAt: this.stamp(),
+          lastTaskId: null,
+          runCount: 0,
+        });
+    });
+    this.armDueTimer();
+  }
+  /** CUSTOM(recurring-tasks): fire every template whose time came. */
+  private async fireDueRecurring(): Promise<void> {
+    for (const template of [...this.store.current.recurring]) {
+      if (!template.enabled) continue;
+      const due = dueTrigger(
+        template.schedule,
+        template.lastTriggerAt,
+        this.now(),
+      );
+      if (due !== null) await this.fireRecurring(template, due);
+    }
+  }
+  /** CUSTOM(recurring-tasks): one Ready to start task from the template; `trigger` null is Run now. */
+  private async fireRecurring(
+    template: RecurringTask,
+    trigger: number | null,
+  ): Promise<void> {
+    const ready = orderedGroups(this.store.current.settings).find(
+      (group) => group.kind === "ready",
+    );
+    if (!ready) throw new Error("No Ready to start group");
+    const taskId = randomUUID();
+    await this.store.update((data, descriptions) => {
+      const task = newTask(
+        taskId,
+        template.title,
+        this.stamp(),
+        ready.id,
+        data.nextTaskNumber,
+      );
+      data.nextTaskNumber += 1;
+      descriptions.set(taskId, template.description);
+      task.projectId = template.projectId;
+      task.orchestratorId = template.orchestratorId;
+      task.projectName =
+        this.inventory.projects.find((p) => p.id === template.projectId)
+          ?.name ?? "";
+      data.tasks.push(task);
+      const current = data.recurring.find((r) => r.id === template.id);
+      if (current) {
+        if (trigger !== null)
+          current.lastTriggerAt = new Date(trigger).toISOString();
+        current.lastTaskId = taskId;
+        current.runCount += 1;
+      }
+    });
+  }
   /** A task whose start time came moves to the first Ready to start group. */
   private async promoteScheduled(): Promise<void> {
     const groups = this.store.current.settings.groups;
@@ -8369,6 +8525,10 @@ export class Workboard {
       ...(data.nightRuntime.shutdownAt
         ? [Date.parse(data.nightRuntime.shutdownAt)]
         : []),
+      // CUSTOM(recurring-tasks): the next time of each active template.
+      ...data.recurring
+        .filter((r) => r.enabled)
+        .map((r) => nextRunAt(r.schedule, this.now()) ?? NaN),
       // CUSTOM(task-checkpoints): a checkpoint that waits until a time.
       ...Object.values(data.orchestrations)
         .filter((record) => record.status === "waiting" && record.resumeAt)

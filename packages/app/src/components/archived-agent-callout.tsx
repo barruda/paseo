@@ -12,6 +12,12 @@ import { toErrorMessage } from "@/utils/error-messages";
 import { useNewerAssistantChat } from "@/assistant-sidebar/newer-chat"; // CUSTOM(assistant-desk-newest)
 import { assistantDeskStrings } from "@/assistant-sidebar/strings"; // CUSTOM(assistant-desk-newest)
 import { navigateToAgent } from "@/utils/navigate-to-agent"; // CUSTOM(assistant-desk-newest)
+import { useSessionStore } from "@/stores/session-store"; // CUSTOM(pm-archived-restart)
+import { usePluginInstallations } from "@/plugins/registry"; // CUSTOM(pm-archived-restart)
+import { POWER_WORKBOARD_PLUGIN_ID } from "@/task-navigation/desk-workboard-model"; // CUSTOM(pm-archived-restart)
+import { PM_SCOPE_LABEL, isProjectManagerChatAgent } from "@/assistant-sidebar/model"; // CUSTOM(pm-archived-restart)
+import { openAssistantSidebar } from "@/assistant-sidebar/open"; // CUSTOM(pm-archived-restart)
+import { pickWorkboardPlugin } from "@/assistant-sidebar/new-chat"; // CUSTOM(pm-archived-restart)
 
 interface ArchivedAgentCalloutProps {
   serverId: string;
@@ -25,6 +31,36 @@ export function ArchivedAgentCallout({ serverId, agentId }: ArchivedAgentCallout
   const isConnected = useHostRuntimeIsConnected(serverId);
   const [isUnarchiving, setIsUnarchiving] = useState(false);
   const [unarchiveError, setUnarchiveError] = useState<string | null>(null);
+  // CUSTOM(pm-archived-restart): an archived Project Manager chat offers a new session beside
+  // Unarchive, so the user need not wake (and pay for) the old session.
+  const pmAgent = useSessionStore((state) => {
+    const session = state.sessions[serverId];
+    return session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+  });
+  const isPm = isProjectManagerChatAgent(pmAgent);
+  const pmScope = pmAgent?.labels?.[PM_SCOPE_LABEL] || null;
+  const plugins = usePluginInstallations(POWER_WORKBOARD_PLUGIN_ID);
+  const [isRestarting, setIsRestarting] = useState(false);
+  const handleRestart = useCallback(async () => {
+    if (isRestarting) return;
+    setIsRestarting(true);
+    setUnarchiveError(null);
+    try {
+      const plugin = pickWorkboardPlugin(plugins, serverId);
+      if (!plugin) throw new Error("The Workboard plugin is not installed on a connected host.");
+      const result = (await plugin.invoke("workboard.assistant.chat.open", {
+        fresh: true,
+        archivePrevious: true,
+        ...(pmScope ? { scope: pmScope } : {}),
+      })) as { agentId: string };
+      if (pmScope) navigateToAgent({ serverId: plugin.serverId, agentId: result.agentId });
+      else openAssistantSidebar({ chat: { serverId: plugin.serverId, agentId: result.agentId } });
+    } catch (error) {
+      setUnarchiveError(toErrorMessage(error));
+    } finally {
+      setIsRestarting(false);
+    }
+  }, [isRestarting, plugins, serverId, pmScope]);
 
   const handleUnarchive = useCallback(async () => {
     if (!client || !isConnected || isUnarchiving) return;
@@ -80,6 +116,15 @@ export function ArchivedAgentCallout({ serverId, agentId }: ArchivedAgentCallout
               >
                 {t("agentPanel.archived.unarchive")}
               </Button>
+              {isPm ? (
+                <Button
+                  variant="default"
+                  onPress={handleRestart}
+                  disabled={isRestarting || isUnarchiving}
+                >
+                  {assistantDeskStrings(i18n.resolvedLanguage).restartChat}
+                </Button>
+              ) : null}
             </View>
             {unarchiveError ? (
               <Text style={styles.errorText} testID="agent-unarchive-error">

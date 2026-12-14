@@ -685,11 +685,11 @@ Work at night, from the factory.
     expect(s.store.current.settings.groups.map((g) => g.id)).not.toContain(
       "ideas",
     );
-    expect(stageOf("An idea")).toBe("backlog");
+    expect(stageOf("An idea")).toBe("to-do");
     expect(stageOf("Backlog task")).toBe("backlog");
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0]![0]).toMatch(
-      /"An idea" .* moved from column "ideas", which only the factory has, to "backlog"/,
+      /"An idea" .* moved from column "ideas", which only the factory has, to "to-do"/,
     );
     warn.mockRestore();
   });

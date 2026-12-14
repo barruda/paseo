@@ -71,6 +71,7 @@ it("starts with Backlog, Scheduled, Ready to start, In progress, Ready to review
     DEFAULT_GROUPS.map(({ id, name, label }) => [id, name, label]),
   ).toEqual([
     ["backlog", "Backlog", "pwb:backlog"],
+    ["to-do", "To Do", "pwb:to-do"],
     ["scheduled", "Scheduled", "pwb:scheduled"],
     ["ready", "Ready to start", "pwb:ready"],
     ["in-progress", "In progress", "pwb:in-progress"],
@@ -108,7 +109,7 @@ it("tracks a workspace once a task starts work on it", async () => {
       projectId: null,
     });
     const task = view.cards[0];
-    expect(task.stage).toBe("backlog");
+    expect(task.stage).toBe("to-do");
     const started = await board.mutate({
       action: "start",
       taskId: task.id,
@@ -141,6 +142,7 @@ it("adds Scheduled and Ready to start after Backlog to a board saved before they
     expect(settings.groupOrder).toEqual([
       "backlog",
       "scheduled",
+      "to-do",
       "ready",
       "in-progress",
       "review",
@@ -200,7 +202,7 @@ it("orchestrates Ready to start tasks up to the limit and moves finished ones to
     // Its slot goes to the next Ready to start task; Backlog is never taken.
     expect(host.startAgent).toHaveBeenCalledTimes(3);
     expect(stageOf(board, "Last")).toBe("in-progress");
-    expect(stageOf(board, "Backlog only")).toBe("backlog");
+    expect(stageOf(board, "Backlog only")).toBe("to-do");
   } finally {
     board.dispose();
   }
@@ -606,7 +608,7 @@ it("refines a draft in a chat and /write-ticket replaces its title and descripti
     const written = board.snapshot().cards.find((card) => card.id === task.id)!;
     expect(written.title).toBe("Ticket");
     expect(store.description(task.id)).toBe("Body");
-    expect(written.stage).toBe("backlog");
+    expect(written.stage).toBe("to-do");
     expect(board.snapshot().refinements[task.id].status).toBe("written");
 
     // An archived chat is replaced by a new one.

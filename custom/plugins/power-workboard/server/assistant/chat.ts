@@ -1077,10 +1077,12 @@ export function chatTools(
         const snapshot = board().snapshot();
         const stage = input.start
           ? resolveGroup("ready").id
-          : defaultGroup(
+          : (snapshot.settings.groups.find((group) => group.id === "backlog")
+              ?.id ??
+            defaultGroup(
               snapshot.settings.groups,
               snapshot.settings.defaultDraftGroup,
-            );
+            ));
         // CUSTOM(scoped-pm): a scoped PM's task defaults to its project and never leaves its scope.
         const projectId = input.projectId
           ? resolveProject(input.projectId)

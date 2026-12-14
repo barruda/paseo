@@ -164,7 +164,7 @@ it("a night task starts only inside the night window, whatever the orchestrator'
     expect(night).toMatchObject({ night: true, orchestratorId: id });
     // The manual orchestrator's own run is untouched: no batch was used.
     expect(s.board.snapshot().orchestratorRuntime[id]?.quota ?? 0).toBe(0);
-    expect(stageOf(s.board, "Daytime")).toBe("backlog");
+    expect(stageOf(s.board, "Daytime")).toBe("to-do");
     expect(s.board.snapshot().nightRuntime).toMatchObject({
       windowStart: new Date(at(17, 22)).toISOString(),
       started: 1,
@@ -242,7 +242,7 @@ it("Scheduled holds the timing: dropping a draft there makes it a night task, ed
     expect(stageOf(s.board, "Draft")).toBe("scheduled");
     expect(byTitle(s.board, "Draft").timing).toEqual({ kind: "at", at: later });
     await edit(null);
-    expect(stageOf(s.board, "Draft")).toBe("backlog");
+    expect(stageOf(s.board, "Draft")).toBe("to-do");
     expect(byTitle(s.board, "Draft").timing).toBeNull();
     await expect(edit({ kind: "at", at: "tomorrow-ish" })).rejects.toThrow(
       "Choose a valid start time",

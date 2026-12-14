@@ -38,6 +38,7 @@ import {
   presetViewSchema,
 } from "./factory/presets"; // CUSTOM(factory)
 import { autonomyPresetIdSchema } from "./autonomy"; // CUSTOM(factory)
+import { timeOfDaySchema } from "./schedule"; // CUSTOM(recurring-tasks)
 
 // CUSTOM(factory): shadow mode's full report (docs/factory.md, "Loading and revisions").
 export const factoryStatusRpc = defineRpc({
@@ -365,6 +366,26 @@ export const mutationSchema = z.discriminatedUnion("action", [
   // CUSTOM(night-tasks): the night window and power-off, and canceling a power-off countdown.
   z.object({ action: z.literal("night-settings"), night: nightSettingsSchema }),
   z.object({ action: z.literal("night-shutdown-cancel") }),
+  // CUSTOM(recurring-tasks): create or change a template, pause it, run it now, or delete it.
+  z.object({
+    action: z.literal("recurring-save"),
+    /** Absent creates a new template. */
+    id: z.string().min(1).optional(),
+    title: z.string().trim().min(1).max(1000),
+    description: z.string().max(50000).default(""),
+    projectId: z.string().nullable().default(null),
+    orchestratorId: z.string().nullable().default(null),
+    days: z.array(z.number().int().min(0).max(6)).min(1),
+    times: z.array(timeOfDaySchema).min(1).max(24),
+    enabled: z.boolean().default(true),
+  }),
+  z.object({
+    action: z.literal("recurring-enable"),
+    id: z.string().min(1),
+    enabled: z.boolean(),
+  }),
+  z.object({ action: z.literal("recurring-run"), id: z.string().min(1) }),
+  z.object({ action: z.literal("recurring-delete"), id: z.string().min(1) }),
   // CUSTOM(packages): a package is created with a name; everything else has a default. Creating
   // and assigning in one mutation makes the toast's Undo a single step.
   z.object({

@@ -357,6 +357,7 @@ const zh = {
   dropToReorder: "在本列调整任务顺序",
   moveGroupLeft: "向左移动",
   moveGroupRight: "向右移动",
+  fitColumns: "列宽适应窗口",
   resizeColumn: "调整列宽",
   resizeHint: "拖动调整宽度，双击恢复默认；方向键调整，Home 恢复默认。",
   resetColumnWidth: "恢复默认列宽",
@@ -793,6 +794,12 @@ const zh = {
   packages: {
     title: "包",
     allPackages: "全部包",
+    backlogView: "待办池",
+    scheduledView: "已计划",
+    toDo: "待办",
+    moveToDo: "→ 待办",
+    moveReady: "▶ 准备开始",
+    emptyList: "没有任务",
     columnsView: "列",
     packagesView: "包",
     noPackage: "未加入包",
@@ -1264,6 +1271,7 @@ const en: typeof zh = {
   dropToReorder: "Reorder tasks in this column",
   moveGroupLeft: "Move left",
   moveGroupRight: "Move right",
+  fitColumns: "Fit columns to width",
   resizeColumn: "Resize column",
   resizeHint:
     "Drag to resize, double-click to reset. Arrow keys resize; Home resets.",
@@ -1743,6 +1751,12 @@ const en: typeof zh = {
   packages: {
     title: "Packages",
     allPackages: "All packages",
+    backlogView: "Backlog",
+    scheduledView: "Scheduled",
+    toDo: "To Do",
+    moveToDo: "→ To Do",
+    moveReady: "▶ Ready to start",
+    emptyList: "No tasks",
     columnsView: "Columns",
     packagesView: "Packages",
     noPackage: "No package",
@@ -1841,6 +1855,7 @@ export function groupTitle(
   group: Group,
   t: ReturnType<typeof strings>,
 ): string {
+  if (group.id === "to-do" && group.name === "To Do") return t.packages.toDo;
   return group.name ?? t.stages[group.kind];
 }
 export function stageTitle(
