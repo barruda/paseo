@@ -54,6 +54,9 @@ export const ClaudeProviderOptionsSchema = z
     extraArgs: z.record(z.string(), z.string().nullable()).optional(),
     // CUSTOM(agent-profiles): local Claude Code plugin dirs (their skills/ load as <plugin>:<skill>).
     plugins: z.array(z.object({ type: z.literal("local"), path: z.string() }).strict()).optional(),
+    // CUSTOM(minimal-agent): which Claude settings files load (user CLAUDE.md, hooks, project and
+    // local settings). Absent keeps all three; an empty list loads none.
+    settingSources: z.array(z.enum(["user", "project", "local"])).optional(),
     // CUSTOM(agent-profiles): allowlist of skills the main session sees.
     skills: z.union([z.array(z.string()), z.literal("all")]).optional(),
     sandbox: z

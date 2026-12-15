@@ -4371,7 +4371,8 @@ class ClaudeAgentSession implements AgentSession {
         preset: "claude_code",
         append: appendedSystemPrompt,
       },
-      settingSources: CLAUDE_SETTING_SOURCES,
+      // CUSTOM(minimal-agent): a provider option can narrow the settings files that load.
+      settingSources: this.config.providerOptions.settingSources ?? CLAUDE_SETTING_SOURCES,
       stderr: (data: string) => {
         this.captureStderr(data);
         this.logger.error({ stderr: data.trim() }, "Claude Agent SDK stderr");

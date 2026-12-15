@@ -1195,6 +1195,28 @@ describe("ClaudeAgentSession features", () => {
       await session.close();
     });
 
+    // CUSTOM(minimal-agent)
+    test("settingSources narrows the settings files and defaults to all three", async () => {
+      const make = async (providerOptions: Record<string, unknown>) => {
+        const { queryFactory, launches } = createQueryMock();
+        const client = new ClaudeAgentClient({
+          logger,
+          queryFactory,
+          resolveBinary: async () => "/test/claude/bin",
+        });
+        const session = await client.createSession({
+          provider: "claude",
+          cwd: process.cwd(),
+          providerOptions,
+        });
+        await session.startTurn("hello");
+        await session.close();
+        return launches[0]?.options.settingSources;
+      };
+      expect(await make({ settingSources: [] })).toEqual([]);
+      expect(await make({})).toEqual(["user", "project", "local"]);
+    });
+
     test("keeps them after a restart: stored record config -> resumeSession overrides", async () => {
       const { queryFactory, launches } = createQueryMock();
       const client = new ClaudeAgentClient({

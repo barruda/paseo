@@ -11762,16 +11762,21 @@ tests/profiles.test.ts --bail=1` ("the PM's language" block). Needs only
   Claude, `server/minimal-agent.ts` also passes `skills: []` and CLI flags (`strict-mcp-config`,
   `disable-slash-commands`, `setting-sources ""`, `tools` limited to Bash, Read, Edit, Write, Glob,
   Grep). Codex gets the bare prompt. Measured with a "say ok" run: 68k tokens of context by
-  default, 26k through Paseo (the CLI alone reaches 9k: Paseo's Claude provider forces
-  `settingSources` user/project/local over `--setting-sources ""`, and adds its own prompt).
+  default, 26k with the flags alone, because Paseo's Claude provider forced `settingSources`
+  user/project/local over the CLI flag. The core option `settingSources` (below) lets the minimal
+  agent load no settings files (no user CLAUDE.md, hooks or memory).
   **Ignore Workboard process**: no board task; `fireHidden` starts the agent straight from the
   chosen orchestrator's agent settings (an orchestrator is required), in the project folder or in
   `$PASEO_HOME/recurring`, with the board-agent label (out of the sidebar), and archives it once
   it reads idle or attention. A run that cannot start records `lastError` and spends the trigger.
-- **Core files touched:** none. Plugin files: `shared/model.ts`, `shared/rpc.ts`,
+- **Core files touched:** `packages/server/src/server/agent/providers/claude/{options.ts,agent.ts,
+  agent.test.ts}` (`CUSTOM(minimal-agent)`: provider option `settingSources`, default all three;
+  needs a daemon restart, and a daemon without it rejects the option). Plugin files: `shared/model.ts`, `shared/rpc.ts`,
   `server/workboard.ts`, `server/minimal-agent.ts`, `client/RecurringPanel.tsx`, `client/WorkboardScreen.tsx`,
   `tests/recurring-tasks.test.ts`.
-- **Re-apply:** Add `recurringTaskSchema`/`recurringViewSchema` before `dataSchema` and the
+- **Re-apply:** In the Claude provider add `settingSources: z.array(z.enum(["user","project","local"])).optional()`
+  to `ClaudeProviderOptionsSchema` and pass `this.config.providerOptions.settingSources ??
+  CLAUDE_SETTING_SOURCES` to the SDK. Add `recurringTaskSchema`/`recurringViewSchema` before `dataSchema` and the
   `recurring` field to `dataSchema` and `boardSchema`; add the four mutations; in the board tick
   call `fireDueRecurring()` before `promoteScheduled()`, add each template's `nextRunAt` to
   `armDueTimer`, and map `recurring` with `nextRunAt` into the snapshot; render `RecurringPanel`

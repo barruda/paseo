@@ -7,7 +7,7 @@ export const MINIMAL_CLAUDE_TOOLS = "Bash,Read,Edit,Write,Glob,Grep";
 /**
  * Provider options that keep a Claude agent's context near 9k tokens (measured with the CLI: 55k
  * by default): no skills or slash commands, no MCP servers, no user/project settings (so no
- * CLAUDE.md, hooks or memory), and six built-in tools. Other providers have nothing to switch
+ * CLAUDE.md, hooks or memory, through `settingSources: []`), and six built-in tools. Other providers have nothing to switch
  * off here, so they get the bare prompt alone.
  */
 export function minimalProviderOptions(
@@ -16,10 +16,11 @@ export function minimalProviderOptions(
   if (!isClaudeProvider(provider)) return undefined;
   return {
     skills: [],
+    // Needs a daemon that knows `settingSources`; an older one rejects the option.
+    settingSources: [],
     extraArgs: {
       "strict-mcp-config": null,
       "disable-slash-commands": null,
-      "setting-sources": "",
       tools: MINIMAL_CLAUDE_TOOLS,
     },
   };
