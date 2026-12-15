@@ -192,7 +192,13 @@ import {
 } from "./scope";
 import { scopeStrings } from "./scope-strings";
 import { ReportsScreen } from "./assistant/ReportsScreen";
-import { MarkdownText } from "./assistant/TaskReportCard";
+import {
+  descriptionRuns,
+  listGridColumns,
+  loadListPreferences,
+  saveListPreferences,
+} from "./list-card";
+import { SizeSlider } from "./SizeSlider";
 import {
   reportTab,
   requestedTab,
@@ -261,6 +267,17 @@ export function WorkboardScreen(
 }
 
 function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
+  const [listPreferences, setListPreferences] = useState(() =>
+    loadListPreferences(props.host.id),
+  );
+  useEffect(() => {
+    setListPreferences(loadListPreferences(props.host.id));
+  }, [props.host.id]);
+  const updateListPreferences = (patch: Partial<typeof listPreferences>) => {
+    const next = { ...listPreferences, ...patch };
+    setListPreferences(next);
+    saveListPreferences(props.host.id, next);
+  };
   const callSnapshot = useRpc(snapshotRpc);
   const callMutation = useRpc(mutateRpc);
   const callRedeploy = useRpc(redeployPaseoRpc); // CUSTOM(redeploy-button)
@@ -363,6 +380,7 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
   const [cardMenu, setCardMenu] = useState<CardMenuRequest | null>(null);
   const rootRef = useRef<View>(null);
   const [rootSize, setRootSize] = useState({ width: 0, height: 0 });
+  const [boardWidth, setBoardWidth] = useState(0);
   const windowSize = useWindowDimensions();
   const menuViewport =
     Platform.OS === "web"
@@ -1361,9 +1379,47 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
     });
   };
   // CUSTOM(packages): one renderer for the columns and the package rails.
-  const renderTaskCard = (card: Card, dragHandle: ReactNode = null) => (
+  const renderTaskCard = (
+    card: Card,
+    dragHandle: ReactNode = null,
+    listView = false,
+  ) => (
     <TaskCard
       card={card}
+      listView={
+        listView
+          ? {
+              description: descriptionRuns(
+                searchDescriptions.get(card.id) ?? "",
+              ),
+              descriptionLines: listPreferences.descriptionLines,
+              hideDetails: listPreferences.hideDetails,
+              actions:
+                viewMode === "backlog"
+                  ? [
+                      { stage: "to-do", label: t.packages.moveToDo },
+                      {
+                        stage: board.settings.groups.find(
+                          (group) => group.kind === "ready",
+                        )?.id,
+                        label: t.packages.moveReady,
+                      },
+                    ].map(({ stage, label }) => ({
+                      label,
+                      disabled:
+                        writesDisabled ||
+                        !stage ||
+                        !board.settings.groups.some(
+                          (group) => group.id === stage,
+                        ),
+                      onPress: () => {
+                        if (stage) void setStage(card, stage);
+                      },
+                    }))
+                  : [],
+            }
+          : undefined
+      }
       board={board}
       icons={projectIcons}
       t={t}
@@ -1979,7 +2035,10 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
         />
       )}
       <View style={styles.boardRow}>
-        <View style={styles.boardArea}>
+        <View
+          style={styles.boardArea}
+          onLayout={(event) => setBoardWidth(event.nativeEvent.layout.width)}
+        >
           {viewMode === "columns" ? (
             <BoardView
               key={props.host.id}
@@ -2196,6 +2255,100 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
                     }}
                   />
                 )}
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <Text style={{ color: props.theme.colors.foreground }}>
+                  {t.packages.listColumns}
+                </Text>
+                <View
+                  style={[
+                    styles.viewToggle,
+                    { borderColor: props.theme.colors.border },
+                  ]}
+                >
+                  {[1, 2, 3, 4].map((n) => (
+                    <Pressable
+                      key={n}
+                      accessibilityRole="button"
+                      accessibilityState={{
+                        selected: listPreferences.columns === n,
+                      }}
+                      onPress={() => updateListPreferences({ columns: n })}
+                      style={[
+                        styles.viewToggleButton,
+                        listPreferences.columns === n && {
+                          backgroundColor: props.theme.colors.accent,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color:
+                            listPreferences.columns === n
+                              ? props.theme.colors.accentForeground
+                              : props.theme.colors.foreground,
+                        }}
+                      >
+                        {n}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Text
+                  style={{
+                    color: props.theme.colors.foreground,
+                    minWidth: 64,
+                    fontVariant: ["tabular-nums"],
+                  }}
+                >
+                  {t.packages.listSize}: {listPreferences.descriptionLines}
+                </Text>
+                <SizeSlider
+                  value={listPreferences.descriptionLines}
+                  onChange={(descriptionLines) =>
+                    updateListPreferences({ descriptionLines })
+                  }
+                  color={props.theme.colors.accent}
+                  trackColor={props.theme.colors.border}
+                  label={t.packages.listSize}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: listPreferences.hideDetails }}
+                  onPress={() =>
+                    updateListPreferences({
+                      hideDetails: !listPreferences.hideDetails,
+                    })
+                  }
+                  style={[
+                    styles.viewToggleButton,
+                    {
+                      borderWidth: 1,
+                      borderColor: props.theme.colors.border,
+                      borderRadius: 4,
+                    },
+                    listPreferences.hideDetails && {
+                      backgroundColor: props.theme.colors.accent,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: listPreferences.hideDetails
+                        ? props.theme.colors.accentForeground
+                        : props.theme.colors.foreground,
+                    }}
+                  >
+                    {t.packages.listHideDetails}
+                  </Text>
+                </Pressable>
+              </View>
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
                 {cards
                   .filter((card) =>
@@ -2208,129 +2361,27 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
                     ),
                   )
                   .map((card) => (
-                    <View key={card.id} style={{ width: "48%", gap: 8 }}>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() =>
-                          setPanel(openPanel(card.id, "ticket", null))
-                        }
-                        style={{
-                          borderWidth: 1,
-                          borderColor: props.theme.colors.border,
-                          backgroundColor: props.theme.colors.surface1,
-                          borderRadius: 8,
-                          padding: 16,
-                          gap: 8,
-                          minHeight: 100,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: props.theme.colors.foreground,
-                            fontWeight: "600",
-                          }}
-                        >
-                          {card.title}
-                        </Text>
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            gap: 6,
-                          }}
-                        >
-                          {card.projectId && card.projectName && (
-                            <ProjectIcon
-                              name={card.projectName}
-                              color={projectAccentColor(
-                                board.projects.find(
-                                  (project) => project.id === card.projectId,
-                                )?.accent,
-                                card.projectId,
-                                props.theme,
-                              )}
-                              fillColor={projectLetterFill(
-                                board.projects.find(
-                                  (project) => project.id === card.projectId,
-                                )?.letterFill,
-                                board.projects.find(
-                                  (project) => project.id === card.projectId,
-                                )?.accent,
-                                card.projectId,
-                              )}
-                              icon={projectIconFor(
-                                projectIcons,
-                                card.projectId,
-                              )}
-                            />
-                          )}
-                          <Text
-                            style={{
-                              color: props.theme.colors.foregroundMuted,
-                            }}
-                          >
-                            {card.projectName || t.unassigned}
-                          </Text>
-                        </View>
-                        {!!searchDescriptions.get(card.id) && (
-                          <View
-                            pointerEvents="none"
-                            style={{ maxHeight: 76, overflow: "hidden" }}
-                          >
-                            <MarkdownText
-                              text={searchDescriptions.get(card.id)!}
-                              theme={props.theme}
-                            />
-                          </View>
-                        )}
-                      </Pressable>
-                      {viewMode === "backlog" && (
-                        <View
-                          style={{
-                            flexDirection: "row",
-                            flexWrap: "wrap",
-                            gap: 8,
-                          }}
-                        >
-                          {(
-                            [
-                              ["to-do", t.packages.moveToDo],
-                              [
-                                board.settings.groups.find(
-                                  (group) => group.kind === "ready",
-                                )?.id,
-                                t.packages.moveReady,
-                              ],
-                            ] as const
-                          ).map(([stage, label]) => (
-                            <Pressable
-                              key={label}
-                              disabled={
-                                writesDisabled ||
-                                !stage ||
-                                !board.settings.groups.some(
-                                  (group) => group.id === stage,
-                                )
-                              }
-                              onPress={() => {
-                                if (stage) void setStage(card, stage);
-                              }}
-                              style={{
-                                padding: 8,
-                                borderWidth: 1,
-                                borderRadius: 6,
-                                borderColor: props.theme.colors.border,
-                              }}
-                            >
-                              <Text
-                                style={{ color: props.theme.colors.foreground }}
-                              >
-                                {label}
-                              </Text>
-                            </Pressable>
-                          ))}
-                        </View>
-                      )}
+                    <View
+                      key={card.id}
+                      style={{
+                        width: Math.max(
+                          0,
+                          (boardWidth -
+                            32 -
+                            (listGridColumns(
+                              boardWidth,
+                              listPreferences.columns,
+                            ) -
+                              1) *
+                              12) /
+                            listGridColumns(
+                              boardWidth,
+                              listPreferences.columns,
+                            ),
+                        ),
+                      }}
+                    >
+                      {renderTaskCard(card, null, true)}
                     </View>
                   ))}
               </View>
@@ -3833,8 +3884,15 @@ export function TaskCard({
   onArchiveTask,
   onDelete,
   onOpenOrchestrators,
+  listView,
 }: {
   card: Card;
+  listView?: {
+    description: { text: string; bold: boolean }[];
+    descriptionLines: number;
+    hideDetails: boolean;
+    actions: { label: string; disabled: boolean; onPress(): void }[];
+  };
   board: Board;
   icons: ProjectIcons;
   t: ReturnType<typeof strings>;
@@ -3970,6 +4028,7 @@ export function TaskCard({
   const stuck = !!card.noOrchestrator;
   const cardStyle = [
     styles.card,
+    listView && { flex: 1 },
     {
       backgroundColor: stuck
         ? supplementalColor(
@@ -4051,7 +4110,8 @@ export function TaskCard({
               onSelect({ nativeEvent: modifiers });
               return;
             }
-            onEdit();
+            if (listView) openPanel();
+            else onEdit();
           }}
           style={styles.cardTitlePressable}
         >
@@ -4102,69 +4162,71 @@ export function TaskCard({
           ]}
         >
           {card.projectName || t.unassigned}
+          {listView && group ? ` · ${groupTitle(group, t)}` : ""}
           {titleParts.area ? ` · ${titleParts.area}` : ""}
           {normalLabels.length ? ` · ${normalLabels.join(" · ")}` : ""}
         </Text>
       </View>
-      {(packageName || (testTier && testTier !== "full") || suspect) && (
-        <View style={styles.cardChips}>
-          {packageName && (
-            <View
-              style={[styles.cardChip, { borderColor: theme.colors.border }]}
-            >
-              <Icon
-                name="Package"
-                size={11}
-                color={theme.colors.foregroundMuted}
-              />
+      {!listView?.hideDetails &&
+        (packageName || (testTier && testTier !== "full") || suspect) && (
+          <View style={styles.cardChips}>
+            {packageName && (
+              <View
+                style={[styles.cardChip, { borderColor: theme.colors.border }]}
+              >
+                <Icon
+                  name="Package"
+                  size={11}
+                  color={theme.colors.foregroundMuted}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.cardChipText,
+                    { color: theme.colors.foregroundMuted },
+                  ]}
+                >
+                  {packageName}
+                </Text>
+              </View>
+            )}
+            {testTier && testTier !== "full" && (
               <Text
-                numberOfLines={1}
                 style={[
+                  styles.cardChip,
                   styles.cardChipText,
-                  { color: theme.colors.foregroundMuted },
+                  {
+                    borderColor:
+                      testTier === "gate"
+                        ? theme.colors.statusWarning
+                        : theme.colors.border,
+                    color:
+                      testTier === "gate"
+                        ? theme.colors.statusWarning
+                        : theme.colors.foregroundMuted,
+                  },
                 ]}
               >
-                {packageName}
+                {t.packages.tier[testTier]}
               </Text>
-            </View>
-          )}
-          {testTier && testTier !== "full" && (
-            <Text
-              style={[
-                styles.cardChip,
-                styles.cardChipText,
-                {
-                  borderColor:
-                    testTier === "gate"
-                      ? theme.colors.statusWarning
-                      : theme.colors.border,
-                  color:
-                    testTier === "gate"
-                      ? theme.colors.statusWarning
-                      : theme.colors.foregroundMuted,
-                },
-              ]}
-            >
-              {t.packages.tier[testTier]}
-            </Text>
-          )}
-          {suspect && (
-            <Text
-              style={[
-                styles.cardChip,
-                styles.cardChipText,
-                {
-                  borderColor: theme.colors.statusDanger,
-                  color: theme.colors.statusDanger,
-                },
-              ]}
-            >
-              {t.packages.suspect}
-            </Text>
-          )}
-        </View>
-      )}
-      {stuck && (
+            )}
+            {suspect && (
+              <Text
+                style={[
+                  styles.cardChip,
+                  styles.cardChipText,
+                  {
+                    borderColor: theme.colors.statusDanger,
+                    color: theme.colors.statusDanger,
+                  },
+                ]}
+              >
+                {t.packages.suspect}
+              </Text>
+            )}
+          </View>
+        )}
+      {!listView?.hideDetails && stuck && (
         <NoOrchestratorAlert
           card={card}
           t={t}
@@ -4172,8 +4234,10 @@ export function TaskCard({
           onPress={onOpenOrchestrators}
         />
       )}
-      {card.timing && <TimingChip timing={card.timing} t={t} theme={theme} />}
-      {request && (
+      {!listView?.hideDetails && card.timing && (
+        <TimingChip timing={card.timing} t={t} theme={theme} />
+      )}
+      {!listView?.hideDetails && request && (
         <View style={styles.changeRequest}>
           <ExternalLink
             href={request.url}
@@ -4229,41 +4293,45 @@ export function TaskCard({
           </View>
         </View>
       )}
-      {card.changeRequestUnavailable && (
+      {!listView?.hideDetails && card.changeRequestUnavailable && (
         <Text style={[styles.cardMeta, { color: theme.colors.statusWarning }]}>
           {t.changeRequestUnavailable}
         </Text>
       )}
-      {!isDraft && !card.binding && group?.kind === "done" && (
-        <FinishActions
-          card={card}
-          board={board}
-          t={t}
-          theme={theme}
-          disabled={disabled}
-          onFinish={onFinish}
-        />
-      )}
-      {inReview ? (
-        <ReviewPrompt
-          card={card}
-          board={board}
-          t={t}
-          theme={theme}
-          disabled={disabled}
-          onReview={onReview}
-        />
-      ) : (
-        <OrchestrationLine
-          card={card}
-          board={board}
-          t={t}
-          theme={theme}
-          onOpenAgent={onOpenAgent}
-          onOpenAgentInPanel={onOpenAgentInPanel}
-        />
-      )}
-      {standaloneAgentLink && agentId && (
+      {!listView?.hideDetails &&
+        !isDraft &&
+        !card.binding &&
+        group?.kind === "done" && (
+          <FinishActions
+            card={card}
+            board={board}
+            t={t}
+            theme={theme}
+            disabled={disabled}
+            onFinish={onFinish}
+          />
+        )}
+      {!listView?.hideDetails &&
+        (inReview ? (
+          <ReviewPrompt
+            card={card}
+            board={board}
+            t={t}
+            theme={theme}
+            disabled={disabled}
+            onReview={onReview}
+          />
+        ) : (
+          <OrchestrationLine
+            card={card}
+            board={board}
+            t={t}
+            theme={theme}
+            onOpenAgent={onOpenAgent}
+            onOpenAgentInPanel={onOpenAgentInPanel}
+          />
+        ))}
+      {!listView?.hideDetails && standaloneAgentLink && agentId && (
         <View style={styles.cardFooter}>
           <Icon name="Bot" size={13} color={theme.colors.foregroundMuted} />
           <OpenAgentLink
@@ -4276,50 +4344,87 @@ export function TaskCard({
           />
         </View>
       )}
-      <View style={styles.cardBottom}>
-        {isDraft ? (
-          <Text
-            style={[styles.cardMeta, { color: theme.colors.foregroundMuted }]}
-          >
-            {t.noWorkspace}
-          </Text>
-        ) : (
-          <HintButton
-            hint={
-              reasons.length
-                ? reasons.join(" · ")
-                : `${t.activity[card.activity]} · ${time}`
-            }
-            accessibilityRole="button"
-            accessibilityLabel={
-              reasons.length
-                ? `${t.attentionReason}: ${reasons.join(" · ")}`
-                : `${t.activity[card.activity]} · ${time}`
-            }
-            style={styles.cardFooter}
-          >
-            <Icon
-              name="MessageCircle"
-              size={13}
-              color={activityColor(card.activity, theme)}
-            />
+      {listView && (
+        <View
+          style={{
+            flexGrow: 1,
+            minHeight: listView.descriptionLines * 16,
+            paddingVertical: 4,
+          }}
+        >
+          {listView.description.length > 0 && (
             <Text
-              style={[
-                styles.cardMeta,
-                { color: activityColor(card.activity, theme) },
-              ]}
+              numberOfLines={listView.descriptionLines}
+              style={[styles.cardMeta, { color: theme.colors.foreground }]}
             >
-              {t.activity[card.activity]}
+              {listView.description.map((run, index) => (
+                <Text
+                  key={index}
+                  style={run.bold ? { fontWeight: "700" } : undefined}
+                >
+                  {run.text}
+                </Text>
+              ))}
             </Text>
+          )}
+        </View>
+      )}
+      {listView && !listView.hideDetails && (
+        <Text
+          style={[styles.cardMeta, { color: theme.colors.foregroundMuted }]}
+        >
+          {t.ticketPanel.created} {shortDate(card.createdAt, t.locale)} ·{" "}
+          {t.ticketPanel.updated} {shortDate(card.updatedAt, t.locale)}
+        </Text>
+      )}
+      <View style={styles.cardBottom}>
+        {!listView?.hideDetails &&
+          (isDraft ? (
             <Text
               style={[styles.cardMeta, { color: theme.colors.foregroundMuted }]}
             >
-              {time}
+              {t.noWorkspace}
             </Text>
-          </HintButton>
-        )}
+          ) : (
+            <HintButton
+              hint={
+                reasons.length
+                  ? reasons.join(" · ")
+                  : `${t.activity[card.activity]} · ${time}`
+              }
+              accessibilityRole="button"
+              accessibilityLabel={
+                reasons.length
+                  ? `${t.attentionReason}: ${reasons.join(" · ")}`
+                  : `${t.activity[card.activity]} · ${time}`
+              }
+              style={styles.cardFooter}
+            >
+              <Icon
+                name="MessageCircle"
+                size={13}
+                color={activityColor(card.activity, theme)}
+              />
+              <Text
+                style={[
+                  styles.cardMeta,
+                  { color: activityColor(card.activity, theme) },
+                ]}
+              >
+                {t.activity[card.activity]}
+              </Text>
+              <Text
+                style={[
+                  styles.cardMeta,
+                  { color: theme.colors.foregroundMuted },
+                ]}
+              >
+                {time}
+              </Text>
+            </HintButton>
+          ))}
         <View style={styles.cardActions}>
-          {card.number > 0 ? (
+          {!listView?.hideDetails && card.number > 0 ? (
             <Text
               style={[styles.cardMeta, { color: theme.colors.foregroundMuted }]}
             >
@@ -4327,7 +4432,7 @@ export function TaskCard({
             </Text>
           ) : null}
           {/* CUSTOM(factory): the pipeline stage chip, `spec · gate` or `implement 2/3`. */}
-          {card.stageChip ? (
+          {!listView?.hideDetails && card.stageChip ? (
             <Text
               numberOfLines={1}
               style={[styles.cardMeta, { color: theme.colors.foregroundMuted }]}
@@ -4335,7 +4440,7 @@ export function TaskCard({
               {card.stageChip}
             </Text>
           ) : null}
-          {!isDraft && (
+          {!listView?.hideDetails && !isDraft && (
             <CardAction
               theme={theme}
               hint={agentsOpen ? t.hideDetails : t.details}
@@ -4356,7 +4461,7 @@ export function TaskCard({
               />
             </CardAction>
           )}
-          {(isDraft || card.binding) && (
+          {(isDraft || card.binding) && !listView && (
             <CardAction
               theme={theme}
               hint={card.binding ? t.resumeBinding : t.startHint}
@@ -4594,7 +4699,32 @@ export function TaskCard({
           {dragHandle}
         </View>
       </View>
-      {terminal && card.dueAt && (
+      {listView && listView.actions.length > 0 && (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+          {listView.actions.map((action) => (
+            <CardAction
+              key={action.label}
+              theme={theme}
+              hint={action.label}
+              accessibilityRole="button"
+              accessibilityLabel={action.label}
+              disabled={action.disabled || pending}
+              onPress={action.onPress}
+              style={[
+                styles.startAction,
+                { opacity: action.disabled || pending ? 0.5 : 1 },
+              ]}
+            >
+              <Text
+                style={[styles.cardMeta, { color: theme.colors.foreground }]}
+              >
+                {action.label}
+              </Text>
+            </CardAction>
+          ))}
+        </View>
+      )}
+      {!listView?.hideDetails && terminal && card.dueAt && (
         <Text
           style={[
             styles.cardMeta,
@@ -4611,12 +4741,12 @@ export function TaskCard({
             : t.expires.replace("{date}", shortDate(card.dueAt, t.locale))}
         </Text>
       )}
-      {issue && (
+      {!listView?.hideDetails && issue && (
         <Text style={[styles.cardMeta, { color: theme.colors.statusWarning }]}>
           {issue}
         </Text>
       )}
-      {agentsOpen && reasons.length > 0 && (
+      {!listView?.hideDetails && agentsOpen && reasons.length > 0 && (
         <View style={{ gap: 4 }}>
           <Text
             style={[styles.cardMeta, { color: theme.colors.statusWarning }]}
@@ -4648,14 +4778,14 @@ export function TaskCard({
           </Pressable>
         </View>
       )}
-      {agentsOpen && card.pinState !== "none" && (
+      {!listView?.hideDetails && agentsOpen && card.pinState !== "none" && (
         <Text
           style={[styles.cardMeta, { color: theme.colors.foregroundMuted }]}
         >
           {pinHint}
         </Text>
       )}
-      {agentsOpen && request && (
+      {!listView?.hideDetails && agentsOpen && request && (
         <>
           <Text style={[styles.cardMeta, { color: theme.colors.foreground }]}>
             {request.title}
@@ -4673,14 +4803,15 @@ export function TaskCard({
           </Text>
         </>
       )}
-      {agentsOpen && normalLabels.length > 0 && (
+      {!listView?.hideDetails && agentsOpen && normalLabels.length > 0 && (
         <Text
           style={[styles.cardMeta, { color: theme.colors.foregroundMuted }]}
         >
           {normalLabels.join(" · ")}
         </Text>
       )}
-      {agentsOpen &&
+      {!listView?.hideDetails &&
+        agentsOpen &&
         card.agents.map((agent) => (
           <Text
             key={agent.id}
@@ -4691,6 +4822,21 @@ export function TaskCard({
         ))}
     </>
   );
+  if (listView)
+    return (
+      <Pressable
+        ref={pointerRef}
+        accessibilityRole="button"
+        accessibilityLabel={card.title}
+        onPress={openPanel}
+        onLongPress={
+          Platform.OS !== "web" && onContextMenu ? openMenu : undefined
+        }
+        style={cardStyle}
+      >
+        {content}
+      </Pressable>
+    );
   if (Platform.OS !== "web")
     return (
       <Pressable

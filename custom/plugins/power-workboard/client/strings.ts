@@ -794,6 +794,9 @@ const zh = {
   packages: {
     title: "包",
     allPackages: "全部包",
+    listColumns: "列数",
+    listSize: "大小",
+    listHideDetails: "隐藏详情",
     backlogView: "待办池",
     scheduledView: "已计划",
     toDo: "待办",
@@ -1751,6 +1754,9 @@ const en: typeof zh = {
   packages: {
     title: "Packages",
     allPackages: "All packages",
+    listColumns: "Columns",
+    listSize: "Size",
+    listHideDetails: "Hide details",
     backlogView: "Backlog",
     scheduledView: "Scheduled",
     toDo: "To Do",
