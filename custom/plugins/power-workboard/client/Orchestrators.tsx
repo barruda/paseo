@@ -389,6 +389,10 @@ export function OrchestratorsPanel(
               >
                 {[
                   projectName(board, config.projectId, t),
+                  // CUSTOM(recurring-tasks): the agent's model and reasoning at a glance.
+                  [config.provider, config.thinkingOptionId]
+                    .filter(Boolean)
+                    .join(" / "),
                   scheduleSummary(config.schedule, t),
                   `${status?.running ?? 0}/${orchestratorConcurrency(config)} ${panel.running}`,
                   `${status?.waiting ?? 0} ${panel.waiting}`,

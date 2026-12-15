@@ -184,10 +184,15 @@ export function RecurringPanel({
             <Text style={{ color: theme.colors.foregroundMuted }}>
               {scheduleLabel(item, t)}
               {project ? ` · ${project.name}` : ""}
-              {agent ? ` · ${agent.name}` : ""}
+              {agent
+                ? ` · ${agent.name} (${agent.provider}${
+                    (item.thinkingOptionId ?? agent.thinkingOptionId)
+                      ? ` / ${item.thinkingOptionId ?? agent.thinkingOptionId}`
+                      : ""
+                  })`
+                : ""}
               {!item.includeAgentPrompt ? ` · ${t.badgeMinimal}` : ""}
               {item.hideFromBoard ? ` · ${t.badgeHidden}` : ""}
-              {item.thinkingOptionId ? ` · ${item.thinkingOptionId}` : ""}
             </Text>
             {item.lastError && (
               <Text style={{ color: theme.colors.statusDanger }}>
