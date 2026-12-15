@@ -1198,6 +1198,9 @@ export const BOARD_AGENT_LABELS: Readonly<Record<string, string>> =
   Object.freeze({
     [BOARD_AGENT_LABEL]: "true",
   });
+// CUSTOM(recurring-tasks): a run of a recurring task outside the board; the Tasks sidebar lists it
+// in Workers. Same string as RECURRING_RUN_LABEL in packages/protocol/src/board-agents.ts.
+export const RECURRING_RUN_LABEL = "paseo.recurring-run";
 // CUSTOM(sidebar-agent-tabs): the app's Tasks sidebar lists the refinement chat under
 // Orchestrators. Same string as REFINEMENT_CHAT_LABEL in packages/protocol/src/board-agents.ts
 // (the plugin builds against a pinned client).

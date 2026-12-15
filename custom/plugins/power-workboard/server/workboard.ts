@@ -64,6 +64,7 @@ import {
   type Task,
   type TaskTiming,
   BOARD_AGENT_LABELS, // CUSTOM(hidden-board-agents)
+  RECURRING_RUN_LABEL, // CUSTOM(recurring-tasks)
   BOARD_AGENT_LABEL, // CUSTOM(hidden-board-agents)
   REFINEMENT_CHAT_LABEL, // CUSTOM(sidebar-agent-tabs)
   TMP_CLEANUP_INTERVAL_MS, // CUSTOM(unattended-automation)
@@ -8465,7 +8466,7 @@ export class Workboard {
       prompt: minimal
         ? body
         : [config.instructions.trim(), body].filter(Boolean).join("\n\n"),
-      labels: BOARD_AGENT_LABELS,
+      labels: { ...BOARD_AGENT_LABELS, [RECURRING_RUN_LABEL]: "true" },
     });
     await this.store.update((data) => {
       const current = data.recurring.find((r) => r.id === template.id);
@@ -8490,10 +8491,14 @@ export class Workboard {
     await mkdir(directory, { recursive: true });
     return directory;
   }
-  /** Hidden runs that finished (or vanished) leave the list; a finished one is archived. */
+  /**
+   * Hidden runs: the newest of each template stays in the sidebar's Workers tab so its result can
+   * be read; an older one is archived once it finishes. A run that vanished leaves the list.
+   */
   private async settleHiddenRuns(): Promise<void> {
     for (const template of this.store.current.recurring) {
       const finished: string[] = [];
+      const newest = template.openAgents.at(-1)?.id;
       for (const run of template.openAgents) {
         // The first seconds may read idle before the turn begins.
         if (this.now() - Date.parse(run.at) < 20_000) continue;
@@ -8503,7 +8508,10 @@ export class Workboard {
         if (activity === undefined) continue;
         if (activity === null) finished.push(run.id);
         // A finished turn reads `attention` until someone looks; both mean it is done.
-        else if (activity === "idle" || activity === "attention") {
+        else if (
+          run.id !== newest &&
+          (activity === "idle" || activity === "attention")
+        ) {
           await this.host.archiveAgent(run.id).catch(() => undefined);
           finished.push(run.id);
         }

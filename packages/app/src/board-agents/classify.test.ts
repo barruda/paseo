@@ -34,6 +34,16 @@ describe("classifySidebarAgent", () => {
     );
   });
 
+  // CUSTOM(recurring-tasks)
+  it("puts a recurring task's run in Workers though it has no parent", () => {
+    expect(
+      classifySidebarAgent(
+        { labels: { "paseo.board-agent": "true", "paseo.recurring-run": "true" } },
+        lookup({}),
+      ),
+    ).toBe("workers");
+  });
+
   it("puts a subagent of a board agent in Workers", () => {
     const agents = {
       run: { labels: { "paseo.board-agent": "true" } },

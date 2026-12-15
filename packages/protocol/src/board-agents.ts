@@ -13,6 +13,12 @@ export const ASSISTANT_CHAT_LABEL = "pwb/assistant-chat";
  */
 export const REFINEMENT_CHAT_LABEL = "pwb/refinement-chat";
 
+/**
+ * CUSTOM(recurring-tasks): set by the power-workboard plugin on the agent a recurring task runs
+ * outside the board. The Tasks sidebar lists it in Workers, though it has no parent.
+ */
+export const RECURRING_RUN_LABEL = "paseo.recurring-run";
+
 const MAX_PARENT_HOPS = 4;
 
 type Labels = Record<string, unknown> | null | undefined;

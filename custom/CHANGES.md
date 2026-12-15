@@ -11771,13 +11771,18 @@ tests/profiles.test.ts --bail=1` ("the PM's language" block). Needs only
   agent load no settings files (no user CLAUDE.md, hooks or memory).
   Each template also has a **Reasoning** choice (low to max, or the agent's own), used for the
   hidden agent and for the board task's agent.
+  Hidden runs carry `paseo.recurring-run` (`RECURRING_RUN_LABEL`), which the Tasks sidebar lists in
+  **Workers**; the newest run of each template stays open and the previous one is archived once
+  it finishes.
   **Ignore Workboard process**: no board task; `fireHidden` starts the agent straight from the
   chosen orchestrator's agent settings (an orchestrator is required), in the project folder or in
   `$PASEO_HOME/recurring`, with the board-agent label (out of the sidebar), and archives it once
-  it reads idle or attention. A run that cannot start records `lastError` and spends the trigger.
+  the next run of the same template (see above). A run that cannot start records `lastError` and spends the trigger.
 - **Core files touched:** `packages/server/src/server/agent/providers/claude/{options.ts,agent.ts,
   agent.test.ts}` (`CUSTOM(minimal-agent)`: provider option `settingSources`, default all three;
-  needs a daemon restart, and a daemon without it rejects the option). Plugin files: `shared/model.ts`, `shared/rpc.ts`,
+  needs a daemon restart, and a daemon without it rejects the option), and
+  `packages/protocol/src/board-agents.ts` + `packages/app/src/board-agents/{classify.ts,classify.test.ts}`
+  (`CUSTOM(recurring-tasks)`: `RECURRING_RUN_LABEL` puts a run in Workers; app only). Plugin files: `shared/model.ts`, `shared/rpc.ts`,
   `server/workboard.ts`, `server/minimal-agent.ts`, `client/RecurringPanel.tsx`, `client/WorkboardScreen.tsx`,
   `tests/recurring-tasks.test.ts`.
 - **Re-apply:** In the Claude provider add `settingSources: z.array(z.enum(["user","project","local"])).optional()`

@@ -111,14 +111,22 @@ it("hide-from-board starts a bare agent with the description alone and no task, 
   expect(calls[0][1].systemPrompt).toBeUndefined();
   expect(calls[0][1].thinkingOptionId).toBe("low");
   expect(board.snapshot().recurring[0].openAgents).toHaveLength(1);
-  // Still running: kept. Idle past the first seconds: archived.
-  await board.refresh();
-  expect(board.snapshot().recurring[0].openAgents).toHaveLength(1);
+  expect(calls[0][1].labels).toMatchObject({ "paseo.recurring-run": "true" });
+  // The newest run stays open even when it has finished, so its result can be read in Workers.
   inventory.agents[0].activity = "attention";
   set(at(17, 11, 42));
   await board.refresh();
-  expect(board.snapshot().recurring[0].openAgents).toHaveLength(0);
+  expect(board.snapshot().recurring[0].openAgents).toHaveLength(1);
+  expect(inventory.agents[0].archivedAt).toBeNull();
+  // A second run archives the first once it has finished.
+  await board.mutate({
+    action: "recurring-run",
+    id: board.snapshot().recurring[0].id,
+  });
+  set(at(17, 11, 43));
+  await board.refresh();
   expect(inventory.agents[0].archivedAt).not.toBeNull();
+  expect(board.snapshot().recurring[0].openAgents).toHaveLength(1);
 });
 
 it("hide-from-board without an agent records the error and does not retry the spent time", async () => {

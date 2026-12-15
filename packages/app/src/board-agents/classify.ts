@@ -4,6 +4,7 @@
 import {
   ASSISTANT_CHAT_LABEL,
   BOARD_AGENT_LABEL,
+  RECURRING_RUN_LABEL,
   REFINEMENT_CHAT_LABEL,
 } from "@getpaseo/protocol/board-agents";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
@@ -29,6 +30,8 @@ export function classifySidebarAgent(
   getAgent: (id: string) => SidebarClassifiableAgent | undefined,
 ): SidebarAgentTab {
   if (isOrchestratorChat(agent)) return "orchestrators";
+  // CUSTOM(recurring-tasks): a run of a recurring task has no parent but is a worker.
+  if (agent.labels?.[RECURRING_RUN_LABEL] === "true") return "workers";
   if (agent.labels?.[BOARD_AGENT_LABEL] === "true") {
     return parentAgentIdOf(agent) ? "workers" : "orchestrators";
   }
