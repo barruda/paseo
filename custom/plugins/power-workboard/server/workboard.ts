@@ -1,9 +1,9 @@
 import { deskStatusOf, type DeskStatus } from "../shared/desk-status";
 import { taskNumberLabel } from "../shared/task-reference"; // CUSTOM(delete-task)
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
   archiveDueAt,
@@ -142,9 +142,11 @@ import {
 import {
   GATE_TIMEOUT_MS,
   changedPaths,
-  defaultGateDirectory,
+  gateWorktreePath,
+  markGateOwner,
   removeGateWorktree,
   runPackageGate,
+  sweepGateWorktrees,
 } from "./package-gate"; // CUSTOM(packages)
 import { packageGitOps, type PackageGitOps } from "./package-git"; // CUSTOM(packages)
 import { parseReport } from "./assistant/report";
@@ -165,7 +167,6 @@ import {
   compactPrompt,
   recentExchange,
 } from "./assistant/compact";
-import { mkdir } from "node:fs/promises";
 // CUSTOM(resource-pools)
 import {
   freeRamPercent,
@@ -898,6 +899,7 @@ export class Workboard {
         this.bindingInFlight.delete(task.binding!.operationId);
       await this.reconcile();
       await this.scan();
+      await this.sweepPackageGates();
       // CUSTOM(factory): active mode loads the factory (it needs the projects the scan read)
       // before the first orchestration, so no task starts on the JSON's config.
       await this.assistantOptions.factory?.ready();
@@ -5347,10 +5349,12 @@ export class Workboard {
                 // in a temporary worktree instead, and never touch the user's checkout.
                 const source = await this.host.currentBranch(directory);
                 if (!source) throw new Error("package-branch-source-missing");
-                const worktree = join(
-                  defaultGateDirectory(),
-                  `${pkg.id}-ticket`,
+                const worktree = await gateWorktreePath(
+                  projectDirectory,
+                  pkg.id,
+                  "-ticket",
                 );
+                await mkdir(dirname(worktree), { recursive: true });
                 await this.mergeLock.run(pkg.projectId, async () => {
                   await this.packageGit.mergeIntoBranch(
                     projectDirectory,
@@ -6294,7 +6298,7 @@ export class Workboard {
       const project = this.inventory.projects.find(
         (item) => item.id === pkg.projectId,
       );
-      if (project?.isGit)
+      if (project?.isGit && !this.packageGates.has(packageId))
         await removeGateWorktree(project.directory, packageId);
     }
     await this.store.update((data) => {
@@ -6303,6 +6307,7 @@ export class Workboard {
         (run) => run.packageId !== packageId,
       );
     });
+    await this.sweepPackageGates();
     this.changed();
   }
 
@@ -6392,7 +6397,12 @@ export class Workboard {
       if (pkg.branchMergeCount > 0) throw new Error("package-branch-missing");
       return;
     }
-    const worktree = join(defaultGateDirectory(), `${pkg.id}-merge`);
+    const worktree = await gateWorktreePath(
+      project.directory,
+      pkg.id,
+      "-merge",
+    );
+    await mkdir(dirname(worktree), { recursive: true });
     try {
       // The whole worktree lifetime stays under the lock, so a ticket merge and this
       // integration never check out the package branch in two worktrees at once.
@@ -6427,6 +6437,14 @@ export class Workboard {
       current.closedAt = this.stamp();
     });
     if (runGate) await this.startPackageGate(packageId, "close");
+    if (!this.packageGates.has(packageId)) {
+      const project = this.inventory.projects.find(
+        (item) => item.id === pkg.projectId,
+      );
+      if (project?.isGit)
+        await removeGateWorktree(project.directory, packageId);
+    }
+    await this.sweepPackageGates();
     this.changed();
   }
 
@@ -6566,6 +6584,19 @@ export class Workboard {
 
   private packageGates = new Set<string>();
   private gateAbort = new Map<string, AbortController>();
+  private gatePaths = new Map<string, string>();
+
+  private async sweepPackageGates(): Promise<void> {
+    try {
+      await sweepGateWorktrees(
+        this.inventory.projects,
+        this.store.current.packages,
+        this.packageGates,
+      );
+    } catch (error) {
+      console.error("Package gate sweep failed:", message(error));
+    }
+  }
 
   /** Starts one gate run in the background; the snapshot shows it as running. */
   private async startPackageGate(
@@ -6575,6 +6606,12 @@ export class Workboard {
     if (this.packageGates.has(packageId)) return null;
     const pkg = this.store.current.packages.find((p) => p.id === packageId);
     if (!pkg) throw new Error("package-not-found");
+    const project = this.inventory.projects.find((p) => p.id === pkg.projectId);
+    if (project?.isGit) {
+      const worktree = await gateWorktreePath(project.directory, packageId);
+      await markGateOwner(worktree, true);
+      this.gatePaths.set(packageId, worktree);
+    }
     const run = packageRunSchema.parse({
       id: `pkgrun-${randomUUID().slice(0, 8)}`,
       packageId,
@@ -6635,7 +6672,6 @@ export class Workboard {
         trigger:
           data.packageRuns.find((run) => run.id === runId)?.trigger ?? "manual",
         lastPassedCommit: lastPassed?.commit ?? null,
-        gateDirectory: defaultGateDirectory(),
         run: this.assistantOptions.verify ?? runVerify,
         signal: this.gateAbort.get(packageId)?.signal,
       });
@@ -6717,9 +6753,25 @@ export class Workboard {
         })
         .catch(() => undefined);
     } finally {
-      this.packageGates.delete(packageId);
-      this.gateAbort.delete(packageId);
-      this.changed();
+      await this.serial(async () => {
+        const worktree = this.gatePaths.get(packageId);
+        if (worktree) await markGateOwner(worktree, false);
+        this.gatePaths.delete(packageId);
+        this.packageGates.delete(packageId);
+        this.gateAbort.delete(packageId);
+        const pkg = this.store.current.packages.find(
+          (item) => item.id === packageId,
+        );
+        if (!pkg || pkg.status === "closed") {
+          const project = this.inventory.projects.find(
+            (item) => item.id === pkg?.projectId,
+          );
+          if (project?.isGit)
+            await removeGateWorktree(project.directory, packageId);
+          await this.sweepPackageGates();
+        }
+        this.changed();
+      });
     }
   }
 
@@ -8290,6 +8342,7 @@ export class Workboard {
         enabled: input.enabled,
         includeAgentPrompt: input.includeAgentPrompt,
         hideFromBoard: input.hideFromBoard,
+        thinkingOptionId: input.thinkingOptionId,
       };
       if (existing) {
         Object.assign(existing, next);
@@ -8325,7 +8378,6 @@ export class Workboard {
     await this.settleHiddenRuns();
   }
   /** CUSTOM(recurring-tasks): one run of the template; `trigger` null is Run now. */
-        thinkingOptionId: input.thinkingOptionId,
   private async fireRecurring(
     template: RecurringTask,
     trigger: number | null,
@@ -8367,6 +8419,7 @@ export class Workboard {
       task.projectId = template.projectId;
       task.orchestratorId = template.orchestratorId;
       task.minimalPrompt = !template.includeAgentPrompt;
+      task.thinkingOptionId = template.thinkingOptionId;
       task.projectName =
         this.inventory.projects.find((p) => p.id === template.projectId)
           ?.name ?? "";
@@ -8402,7 +8455,6 @@ export class Workboard {
         ? (() => {
             const providerOptions = minimalProviderOptions(config.provider);
             return providerOptions ? { providerOptions } : {};
-      task.thinkingOptionId = template.thinkingOptionId;
           })()
         : {}),
       provider: config.provider,

@@ -3,7 +3,7 @@
 // A failed run bisects the package's merges and points at the first suspect.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -69,6 +69,184 @@ export function defaultGateDirectory(
     "power-workboard",
     "gates",
   );
+}
+
+const GATE_PREFIX = "workboard-package-gate-";
+
+function ownerFile(worktree: string): string {
+  return `${worktree.replace(/-(merge|ticket)$/, "")}.owner`;
+}
+
+/** Record the daemon home because sibling worktree folders are shared across daemons. */
+export async function markGateOwner(
+  worktree: string,
+  running: boolean,
+): Promise<void> {
+  await mkdir(path.dirname(worktree), { recursive: true });
+  await writeFile(
+    ownerFile(worktree),
+    JSON.stringify({
+      home: defaultGateDirectory(),
+      pid: running ? process.pid : null,
+    }),
+  );
+}
+
+async function ownedByAnotherRun(worktree: string): Promise<boolean> {
+  let owner: { home?: string; pid?: number | null };
+  try {
+    owner = JSON.parse(await readFile(ownerFile(worktree), "utf8"));
+  } catch {
+    return false;
+  }
+  if (owner.home !== defaultGateDirectory()) return true;
+  if (!owner.pid || owner.pid === process.pid) return false;
+  try {
+    process.kill(owner.pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+  }
+}
+
+export function gateDirectoryForRepoRoot(root: string): string | null {
+  const parent = path.dirname(root);
+  return parent === root ||
+    parent === path.parse(root).root ||
+    existsSync(path.join(parent, "workboard", ".git"))
+    ? null
+    : path.join(parent, "worktrees");
+}
+
+/** Use the main checkout even when the project was opened from a linked worktree. */
+export async function gateWorktreePath(
+  projectDirectory: string,
+  packageId: string,
+  suffix = "",
+): Promise<string> {
+  if (!/^[\w-]+$/.test(packageId) || !/^(|-merge|-ticket)$/.test(suffix))
+    throw new Error("Invalid package gate name");
+  const common = (
+    await runGit([
+      "-C",
+      projectDirectory,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    ])
+  ).trim();
+  const root = path.dirname(common);
+  const directory = gateDirectoryForRepoRoot(root);
+  return directory === null
+    ? path.join(defaultGateDirectory(), `${packageId}${suffix}`)
+    : path.join(directory, `${GATE_PREFIX}${packageId}${suffix}`);
+}
+
+async function removeWorktree(
+  projectDirectory: string,
+  worktree: string,
+): Promise<boolean> {
+  if (!existsSync(worktree)) return false;
+  await runGit([
+    "-C",
+    projectDirectory,
+    "worktree",
+    "remove",
+    "--force",
+    worktree,
+  ]).catch(() => undefined);
+  await rm(worktree, { recursive: true, force: true });
+  console.log(`Package gate removed: ${worktree}`);
+  return true;
+}
+
+/** Sweep only registered gate worktrees, and leave active package runs alone. */
+export async function sweepGateWorktrees(
+  projects: readonly { id: string; directory: string; isGit: boolean }[],
+  packages: readonly { id: string; projectId: string; status: string }[],
+  active: ReadonlySet<string>,
+): Promise<void> {
+  const touched = new Set<string>();
+  const roots = new Set<string>();
+  const repositories = new Set<string>();
+  for (const project of projects) {
+    if (!project.isGit) continue;
+    try {
+      const common = (
+        await runGit([
+          "-C",
+          project.directory,
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-common-dir",
+        ])
+      ).trim();
+      repositories.add(path.dirname(common));
+      const parent = path.dirname(path.dirname(common));
+      if (parent !== path.parse(parent).root)
+        roots.add(path.join(parent, "worktrees"));
+    } catch (error) {
+      console.error(
+        `Package gate sweep: ${project.directory}: ${String(error)}`,
+      );
+    }
+  }
+  roots.add(defaultGateDirectory());
+  for (const root of roots) {
+    const old = root === defaultGateDirectory();
+    const entries = await readdir(root, { withFileTypes: true }).catch(
+      () => [],
+    );
+    for (const entry of entries) {
+      if (!entry.isDirectory() || (!old && !entry.name.startsWith(GATE_PREFIX)))
+        continue;
+      const name = old ? entry.name : entry.name.slice(GATE_PREFIX.length);
+      const id = name.replace(/-(merge|ticket)$/, "");
+      if (!/^pkg[_-][\w-]+$/.test(id) || active.has(id)) continue;
+      const pkg = packages.find((p) => p.id === id);
+      const project = projects.find((p) => p.id === pkg?.projectId);
+      if (pkg?.status === "open") {
+        if (!old) continue;
+        if (
+          project?.isGit &&
+          path.dirname(
+            await gateWorktreePath(project.directory, id).catch(() => ""),
+          ) === root
+        )
+          continue;
+      }
+      const worktree = path.join(root, entry.name);
+      if (await ownedByAnotherRun(worktree)) continue;
+      // Discover the owning repository from the worktree itself, including deleted packages.
+      let repo: string;
+      try {
+        const common = (
+          await runGit([
+            "-C",
+            worktree,
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+          ])
+        ).trim();
+        repo = path.dirname(common);
+      } catch {
+        // Unregistered old gate folders are still owned by the plugin; new folders are shared.
+        if (!old) continue;
+        await rm(worktree, { recursive: true, force: true });
+        await rm(ownerFile(worktree), { force: true });
+        console.log(`Package gate removed: ${worktree}`);
+        continue;
+      }
+      if (!old && !repositories.has(repo)) continue;
+      if (await removeWorktree(repo, worktree)) touched.add(repo);
+      await rm(ownerFile(worktree), { force: true });
+    }
+  }
+  for (const repo of touched)
+    await runGit(["-C", repo, "worktree", "prune"]).catch((error) =>
+      console.error(`Package gate prune failed: ${repo}: ${String(error)}`),
+    );
 }
 
 /** The paths a ticket changed against its base, for the risk rule. */
@@ -224,11 +402,15 @@ export async function runPackageGate(
   if (input.signal?.aborted) return errorRun(input, "error", "Canceled");
   const started = Date.now();
   const startedAt = input.now ?? new Date(started).toISOString();
-  const gateDir = input.gateDirectory ?? defaultGateDirectory();
-  const worktree = path.join(gateDir, input.pkg.id);
   const useWorktree = gate.runIn === "worktree" && input.project.isGit;
   let commit: string | null = null;
   try {
+    const worktree = useWorktree
+      ? input.gateDirectory
+        ? path.join(input.gateDirectory, input.pkg.id)
+        : await gateWorktreePath(input.project.directory, input.pkg.id)
+      : input.project.directory;
+    const gateDir = path.dirname(worktree);
     if (input.project.isGit)
       commit = await integrationCommit(
         input.pkg,
@@ -395,18 +577,24 @@ async function checkoutWorktree(
 export async function removeGateWorktree(
   projectDirectory: string,
   packageId: string,
-  gateDirectory: string = defaultGateDirectory(),
+  gateDirectory?: string,
   exec: GitExec = runGit,
 ): Promise<void> {
-  const worktree = path.join(gateDirectory, packageId);
-  if (!existsSync(worktree)) return;
-  await exec([
-    "-C",
-    projectDirectory,
-    "worktree",
-    "remove",
-    "--force",
-    worktree,
-  ]).catch(() => undefined);
-  await rm(worktree, { recursive: true, force: true }).catch(() => undefined);
+  for (const suffix of ["", "-merge", "-ticket"]) {
+    const worktree = gateDirectory
+      ? path.join(gateDirectory, `${packageId}${suffix}`)
+      : await gateWorktreePath(projectDirectory, packageId, suffix);
+    if (!existsSync(worktree)) continue;
+    await exec([
+      "-C",
+      projectDirectory,
+      "worktree",
+      "remove",
+      "--force",
+      worktree,
+    ]).catch(() => undefined);
+    await rm(worktree, { recursive: true, force: true });
+    await rm(ownerFile(worktree), { force: true });
+    console.log(`Package gate removed: ${worktree}`);
+  }
 }

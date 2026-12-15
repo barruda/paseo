@@ -9660,6 +9660,7 @@ src/subagents/track.browser.test.tsx --bail=1)`. Needs an app build/install. Wit
   the same-package guard, the remaining `board_list_tasks` snapshot, the merge commit read inside
   the lock, a vanished branch, branch-name validation and the dead `PmCardUpdateInput.action`).
 - **Follow-up 4:** `custom: package detail as a large modal with sub-tabs and hinted actions`.
+- **Follow-up 5:** `custom: workboard gates live beside the project's worktrees and go away when the package closes`.
 - **Why:** Every ticket paid for the full suite in its own agent turn, and the fixed "run everything"
   line in the orchestrator's instructions could not tell a migration from a one-file change. The
   analysis in `docs/improvements/workboard-test-tiers.html` found three layers run per ticket, two

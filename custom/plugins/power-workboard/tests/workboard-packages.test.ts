@@ -1,6 +1,10 @@
 // CUSTOM(packages): the board's package mutations, the test-tier override and the gate failure
 // card on the Project Manager board.
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fixture } from "./fixtures";
 import { Workboard } from "../server/workboard";
 import {
@@ -16,6 +20,18 @@ const project = {
   directory: "/fixture",
   isGit: false,
 };
+
+let testRoot: string;
+const originalHome = process.env.PASEO_HOME;
+beforeEach(() => {
+  testRoot = mkdtempSync(join(tmpdir(), "workboard-package-"));
+  process.env.PASEO_HOME = join(testRoot, "home");
+});
+afterEach(() => {
+  if (originalHome === undefined) delete process.env.PASEO_HOME;
+  else process.env.PASEO_HOME = originalHome;
+  rmSync(testRoot, { recursive: true, force: true });
+});
 
 async function setup() {
   const f = fixture({ defaultOrchestratorSeeded: true });
@@ -414,7 +430,10 @@ it("marks a gate interrupted by a restart as an error on load", async () => {
 // CUSTOM(packages): the optional integration branch.
 async function gitPackageBoard() {
   const f = fixture({ defaultOrchestratorSeeded: true });
-  f.inventory.projects.push({ ...project, isGit: true });
+  const directory = join(testRoot, "project");
+  mkdirSync(directory);
+  execFileSync("git", ["-C", directory, "init", "-q"]);
+  f.inventory.projects.push({ ...project, directory, isGit: true });
   vi.mocked(f.host.currentBranch).mockResolvedValue("main");
   const packageGit = {
     ensureBranch: vi.fn(async () => "created" as const),
@@ -446,6 +465,7 @@ async function gitPackageBoard() {
     ...f,
     board,
     packageGit,
+    directory,
     taskId,
     packageId: withPackage.packages[0]!.id,
   };
@@ -461,7 +481,7 @@ it("creates a package's branch from the base and keeps it while it has no merges
     });
     expect(board.packages[0]!.branch).toBe("pkg/auth");
     expect(f.packageGit.ensureBranch).toHaveBeenCalledWith(
-      "/fixture",
+      f.directory,
       "pkg/auth",
       "main",
     );
@@ -542,7 +562,7 @@ it("merges the package branch into the base when the package closes", async () =
     });
     expect(board.packages[0]!.status).toBe("closed");
     expect(f.packageGit.addWorktree).toHaveBeenCalledWith(
-      "/fixture",
+      f.directory,
       expect.stringContaining(f.packageId),
       "pkg/auth",
     );
