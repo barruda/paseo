@@ -9696,7 +9696,10 @@ src/subagents/track.browser.test.tsx --bail=1)`. Needs an app build/install. Wit
     protocol by default), records a decision card on the PM board and runs the gate in the ticket's
     worktree before the merge.
   - **The gate.** `tests.gateCommand` (else `verifyCommand`) runs by script in a dedicated git
-    worktree under `<PASEO_HOME>/plugin-data/power-workboard/gates/<packageId>`, never by an agent.
+    worktree under `<project-parent>/worktrees/workboard-package-gate-<packageId>`, never by an agent.
+    Root-level repositories and naming collisions use `<PASEO_HOME>/plugin-data/power-workboard/gates/`.
+    Closing a package removes its worktrees after any running gate finishes; startup and closing
+    sweep closed, missing and legacy gates, while leaving active runs alone.
     Triggers: nightly (the existing night window, once per window), on close, manually and every N
     merges. `tests.gateRequiredEnv` missing fails the run (`missing-deps`) instead of letting
     suites skip; `tests.gateEnv` sets the strict flags. `gateRunIn: "checkout"` runs the setup
@@ -11765,6 +11768,8 @@ tests/profiles.test.ts --bail=1` ("the PM's language" block). Needs only
   default, 26k with the flags alone, because Paseo's Claude provider forced `settingSources`
   user/project/local over the CLI flag. The core option `settingSources` (below) lets the minimal
   agent load no settings files (no user CLAUDE.md, hooks or memory).
+  Each template also has a **Reasoning** choice (low to max, or the agent's own), used for the
+  hidden agent and for the board task's agent.
   **Ignore Workboard process**: no board task; `fireHidden` starts the agent straight from the
   chosen orchestrator's agent settings (an orchestrator is required), in the project folder or in
   `$PASEO_HOME/recurring`, with the board-agent label (out of the sidebar), and archives it once

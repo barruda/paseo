@@ -639,6 +639,8 @@ export const taskSchema = z.object({
   timing: taskTimingSchema.nullable().default(null), // CUSTOM(night-tasks)
   /** CUSTOM(recurring-tasks): the agent gets the description alone (see `includeAgentPrompt`). */
   minimalPrompt: z.boolean().optional(),
+  /** CUSTOM(recurring-tasks): reasoning effort for this run; absent keeps the orchestrator's. */
+  thinkingOptionId: z.string().nullable().optional(),
   // CUSTOM(packages): the package this ticket belongs to (at most one), and its test level.
   packageId: z.string().nullable().default(null),
   testTier: testTierOverrideSchema.nullable().default(null),
@@ -900,6 +902,8 @@ export const recurringTaskSchema = z.object({
    * settings, stays out of the sidebar, and is archived when it goes idle.
    */
   hideFromBoard: z.boolean().default(false),
+  /** Reasoning effort for the run; null keeps the chosen agent's own. */
+  thinkingOptionId: z.string().trim().min(1).nullable().default(null),
   /** Hidden runs still working; archived once idle. */
   openAgents: z.array(z.object({ id: z.string(), at: z.string() })).default([]),
   lastAgentId: z.string().nullable().default(null),

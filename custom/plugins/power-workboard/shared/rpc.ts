@@ -380,6 +380,7 @@ export const mutationSchema = z.discriminatedUnion("action", [
     enabled: z.boolean().default(true),
     includeAgentPrompt: z.boolean().default(false),
     hideFromBoard: z.boolean().default(false),
+    thinkingOptionId: z.string().trim().min(1).nullable().default(null),
   }),
   z.object({
     action: z.literal("recurring-enable"),

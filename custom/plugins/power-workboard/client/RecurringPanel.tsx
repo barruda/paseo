@@ -30,6 +30,8 @@ const text = {
     project: "Project",
     anyProject: "Any",
     agent: "Agent",
+    reasoning: "Reasoning",
+    agentDefault: "Agent's own",
     anyAgent: "Any",
     save: "Save",
     cancel: "Cancel",
@@ -72,6 +74,8 @@ const text = {
     project: "项目",
     anyProject: "任意",
     agent: "代理",
+    reasoning: "推理强度",
+    agentDefault: "代理默认",
     anyAgent: "任意",
     save: "保存",
     cancel: "取消",
@@ -96,6 +100,8 @@ const text = {
 type Copy = (typeof text)[Language];
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** Levels both Claude and Codex accept. */
+const REASONING = ["low", "medium", "high", "xhigh", "max"];
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 
 function dayLabel(iso: string, t: Copy): string {
@@ -181,6 +187,7 @@ export function RecurringPanel({
               {agent ? ` · ${agent.name}` : ""}
               {!item.includeAgentPrompt ? ` · ${t.badgeMinimal}` : ""}
               {item.hideFromBoard ? ` · ${t.badgeHidden}` : ""}
+              {item.thinkingOptionId ? ` · ${item.thinkingOptionId}` : ""}
             </Text>
             {item.lastError && (
               <Text style={{ color: theme.colors.statusDanger }}>
@@ -272,6 +279,9 @@ function RecurringEditor({
   const [orchestratorId, setOrchestratorId] = useState<string | null>(
     item?.orchestratorId ?? null,
   );
+  const [thinkingOptionId, setThinkingOptionId] = useState<string | null>(
+    item?.thinkingOptionId ?? null,
+  );
   const [includeAgentPrompt, setIncludeAgentPrompt] = useState(
     item?.includeAgentPrompt ?? false,
   );
@@ -305,6 +315,7 @@ function RecurringEditor({
       enabled: item?.enabled ?? true,
       includeAgentPrompt,
       hideFromBoard,
+      thinkingOptionId,
     });
     setPending(false);
     if (ok) onClose();

@@ -97,6 +97,7 @@ it("hide-from-board starts a bare agent with the description alone and no task, 
     description: "ping",
     orchestratorId,
     hideFromBoard: true,
+    thinkingOptionId: "low",
   });
   set(at(17, 11, 41));
   await board.refresh();
@@ -108,6 +109,7 @@ it("hide-from-board starts a bare agent with the description alone and no task, 
   expect(calls).toHaveLength(1);
   expect(calls[0][1].prompt).toBe("ping");
   expect(calls[0][1].systemPrompt).toBeUndefined();
+  expect(calls[0][1].thinkingOptionId).toBe("low");
   expect(board.snapshot().recurring[0].openAgents).toHaveLength(1);
   // Still running: kept. Idle past the first seconds: archived.
   await board.refresh();

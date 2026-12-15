@@ -8325,6 +8325,7 @@ export class Workboard {
     await this.settleHiddenRuns();
   }
   /** CUSTOM(recurring-tasks): one run of the template; `trigger` null is Run now. */
+        thinkingOptionId: input.thinkingOptionId,
   private async fireRecurring(
     template: RecurringTask,
     trigger: number | null,
@@ -8401,11 +8402,12 @@ export class Workboard {
         ? (() => {
             const providerOptions = minimalProviderOptions(config.provider);
             return providerOptions ? { providerOptions } : {};
+      task.thinkingOptionId = template.thinkingOptionId;
           })()
         : {}),
       provider: config.provider,
       modeId: config.modeId,
-      thinkingOptionId: config.thinkingOptionId,
+      thinkingOptionId: template.thinkingOptionId ?? config.thinkingOptionId,
       unattended: runsUnattended(config),
       title: template.title,
       prompt: minimal
@@ -9281,7 +9283,7 @@ export class Workboard {
           : await this.orchestratorProfile(config)), // CUSTOM(agent-profiles)
         provider: startAgent.provider,
         modeId: config.modeId,
-        thinkingOptionId: startAgent.thinkingOptionId,
+        thinkingOptionId: task.thinkingOptionId ?? startAgent.thinkingOptionId, // CUSTOM(recurring-tasks)
         ...(startAgent.env ? { env: startAgent.env } : {}), // CUSTOM(factory)
         // CUSTOM(unattended-automation)
         unattended: runsUnattended(config),
