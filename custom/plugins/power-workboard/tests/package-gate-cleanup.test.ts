@@ -225,3 +225,15 @@ it("removes a closed package's gate immediately when no run is active", async ()
     f.board.dispose();
   }
 });
+
+it("removes a stale unregistered gate directory", async () => {
+  const { directory } = repo();
+  const stale = await gateWorktreePath(directory, "pkg_stale");
+  mkdirSync(stale, { recursive: true });
+  await sweepGateWorktrees(
+    [{ id: "p", directory, isGit: true }],
+    [],
+    new Set(),
+  );
+  expect(existsSync(stale)).toBe(false);
+});

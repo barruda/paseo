@@ -160,7 +160,7 @@ async function removeWorktree(
   return true;
 }
 
-/** Sweep only registered gate worktrees, and leave active package runs alone. */
+/** Sweep gate directories and leave active package runs alone. */
 export async function sweepGateWorktrees(
   projects: readonly { id: string; directory: string; isGit: boolean }[],
   packages: readonly { id: string; projectId: string; status: string }[],
@@ -231,8 +231,7 @@ export async function sweepGateWorktrees(
         ).trim();
         repo = path.dirname(common);
       } catch {
-        // Unregistered old gate folders are still owned by the plugin; new folders are shared.
-        if (!old) continue;
+        // A stale gate can outlive its Git registration.
         await rm(worktree, { recursive: true, force: true });
         await rm(ownerFile(worktree), { force: true });
         console.log(`Package gate removed: ${worktree}`);
