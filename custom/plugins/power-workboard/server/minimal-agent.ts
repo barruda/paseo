@@ -5,14 +5,32 @@ import { isClaudeProvider } from "./profiles";
 export const MINIMAL_CLAUDE_TOOLS = "Bash,Read,Edit,Write,Glob,Grep";
 
 /**
- * Provider options that keep a Claude agent's context near 9k tokens (measured with the CLI: 55k
- * by default): no skills or slash commands, no MCP servers, no user/project settings (so no
- * CLAUDE.md, hooks or memory, through `settingSources: []`), and six built-in tools. Other providers have nothing to switch
- * off here, so they get the bare prompt alone.
+ * Trim the optional tools and context supplied by each provider. Keep shell access for jobs
+ * whose descriptions ask the agent to run a command.
  */
 export function minimalProviderOptions(
   provider: string,
 ): Record<string, unknown> | undefined {
+  if (provider === "codex" || provider.startsWith("codex/")) {
+    return {
+      web_search: "disabled",
+      features: {
+        image_generation: false,
+        view_image: false,
+        browser_use: false,
+        computer_use: false,
+        apps: false,
+        plugins: false,
+        goals: false,
+        sleep_tool: false,
+        tool_suggest: false,
+        hooks: false,
+      },
+      skills: { include_instructions: false },
+      include_environment_context: false,
+      include_apps_instructions: false,
+    };
+  }
   if (!isClaudeProvider(provider)) return undefined;
   return {
     skills: [],

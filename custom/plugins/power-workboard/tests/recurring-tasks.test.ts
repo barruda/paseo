@@ -140,6 +140,67 @@ it("hide-from-board without an agent records the error and does not retry the sp
   expect(host.startAgentIn).not.toHaveBeenCalled();
 });
 
+it("trims the Codex context for a hidden run only when the prompt toggle is off", async () => {
+  const { board, host } = setup();
+  await board.refresh();
+  await board.mutate({
+    action: "orchestrator-save",
+    orchestrator: orchestratorConfigSchema
+      .omit({ id: true })
+      .parse({ name: "Luna", provider: "codex/gpt-6-luna" }),
+  });
+  const { id: orchestratorId } = board.snapshot().orchestrators[0];
+  await save(board, {
+    orchestratorId,
+    hideFromBoard: true,
+    thinkingOptionId: "low",
+  });
+  await save(board, {
+    title: "Full",
+    orchestratorId,
+    hideFromBoard: true,
+    includeAgentPrompt: true,
+  });
+  const [minimal, full] = board.snapshot().recurring;
+  await board.mutate({ action: "recurring-run", id: minimal.id });
+  await board.mutate({ action: "recurring-run", id: full.id });
+
+  expect(host.startAgentIn).toHaveBeenNthCalledWith(
+    1,
+    project.directory,
+    expect.objectContaining({
+      provider: "codex/gpt-6-luna",
+      prompt: "Reply hello",
+      thinkingOptionId: "low",
+      providerOptions: {
+        web_search: "disabled",
+        features: {
+          image_generation: false,
+          view_image: false,
+          browser_use: false,
+          computer_use: false,
+          apps: false,
+          plugins: false,
+          goals: false,
+          sleep_tool: false,
+          tool_suggest: false,
+          hooks: false,
+        },
+        skills: { include_instructions: false },
+        include_environment_context: false,
+        include_apps_instructions: false,
+      },
+    }),
+  );
+  expect(host.startAgentIn).toHaveBeenNthCalledWith(
+    2,
+    project.directory,
+    expect.not.objectContaining({
+      providerOptions: expect.objectContaining({ web_search: "disabled" }),
+    }),
+  );
+});
+
 it("a board task from a template is minimal unless the prompt toggle is on", async () => {
   const { board } = setup();
   await board.refresh();

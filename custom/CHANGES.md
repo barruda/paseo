@@ -11795,3 +11795,21 @@ tests/profiles.test.ts --bail=1` ("the PM's language" block). Needs only
 - **Verify:** `cd custom/plugins/power-workboard && npx vitest run tests/recurring-tasks.test.ts
 --bail=1`. Needs only `paseo plugin reload power-workboard`; then Board > Scheduled lists the
   template and the task appears in Ready to start at its time.
+
+## minimal-agent: trim Codex recurring runs
+
+- **Added:** 2026-12-15
+- **Commit:** `custom: trim Codex context for recurring tasks`
+- **Why:** A one-word Luna ping spent about 20k tokens of context before it answered.
+- **What:** With **Include system and agent prompt** off, pass per-thread options that disable
+  web search, optional tools and hooks, skill catalog instructions, app instructions, and
+  environment context. Shell stays available for automations that run commands. The isolated
+  daemon's `get_agent_status` measured 20,075 to 10,003 context tokens for the same ping.
+- **Core files touched:** `packages/server/src/server/agent/providers/codex/options.ts`.
+- **Re-apply:** Keep the typed `network_proxy` and `multi_agent_v2` keys and allow boolean
+  catchall keys on the `features` object. Allow the optional `skills.include_instructions`,
+  `include_environment_context`, and `include_apps_instructions` booleans. The Workboard sets
+  these options in `server/minimal-agent.ts` and the provider forwards them in `thread/start`.
+- **Verify:** Run `npx vitest run tests/recurring-tasks.test.ts --bail=1` in the plugin. After
+  restarting the daemon, select **Run now** for a Luna ping with the prompt toggle off and
+  check `lastUsage.contextWindowUsedTokens` in `get_agent_status`.

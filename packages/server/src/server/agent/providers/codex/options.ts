@@ -52,12 +52,16 @@ export const CodexProviderOptionsSchema = z
       .strict()
       .optional(),
     web_search: z.enum(["disabled", "cached", "indexed", "live"]).optional(),
+    // CUSTOM(minimal-agent): pass per-thread context switches through to the Codex app-server.
+    skills: z.object({ include_instructions: z.boolean().optional() }).strict().optional(),
+    include_environment_context: z.boolean().optional(),
+    include_apps_instructions: z.boolean().optional(),
     features: z
       .object({
         network_proxy: z.union([z.boolean(), NetworkPolicySchema]).optional(),
         multi_agent_v2: z.boolean().optional(),
       })
-      .strict()
+      .catchall(z.boolean())
       .optional(),
   })
   .strict() satisfies z.ZodType<ProviderOptions>;
