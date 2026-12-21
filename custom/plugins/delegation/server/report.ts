@@ -18,9 +18,9 @@ import { DELEGATION_MARKER, isDelegationEligible } from "../shared/policy";
 /** $ per million tokens: input, cache read, cache write (1 h TTL, what Claude Code uses), output. */
 const PRICES: { match: RegExp; price: [number, number, number, number] }[] = [
   { match: /fable|mythos/, price: [8, 0.2, 16, 40] },
-  { match: /opus-5-5/, price: [4, 0.2, 8, 20] },
+  { match: /opus-5-[56]/, price: [4, 0.2, 8, 20] },
   { match: /opus/, price: [5, 0.5, 10, 25] },
-  { match: /sonnet-5-5/, price: [2, 0.1, 4, 10] },
+  { match: /sonnet-5-[56]/, price: [2, 0.1, 4, 10] },
   { match: /sonnet/, price: [3, 0.3, 6, 15] },
   { match: /haiku-5-5/, price: [0.1, 0.01, 0.2, 0.5] },
   { match: /haiku/, price: [1, 0.1, 2, 5] },

@@ -11779,7 +11779,7 @@ tests/profiles.test.ts --bail=1` ("the PM's language" block). Needs only
   `$PASEO_HOME/recurring`, with the board-agent label (out of the sidebar), and archives it once
   the next run of the same template (see above). A run that cannot start records `lastError` and spends the trigger.
 - **Core files touched:** `packages/server/src/server/agent/providers/claude/{options.ts,agent.ts,
-  agent.test.ts}` (`CUSTOM(minimal-agent)`: provider option `settingSources`, default all three;
+agent.test.ts}` (`CUSTOM(minimal-agent)`: provider option `settingSources`, default all three;
   needs a daemon restart, and a daemon without it rejects the option), and
   `packages/protocol/src/board-agents.ts` + `packages/app/src/board-agents/{classify.ts,classify.test.ts}`
   (`CUSTOM(recurring-tasks)`: `RECURRING_RUN_LABEL` puts a run in Workers; app only). Plugin files: `shared/model.ts`, `shared/rpc.ts`,
@@ -11787,7 +11787,7 @@ tests/profiles.test.ts --bail=1` ("the PM's language" block). Needs only
   `tests/recurring-tasks.test.ts`.
 - **Re-apply:** In the Claude provider add `settingSources: z.array(z.enum(["user","project","local"])).optional()`
   to `ClaudeProviderOptionsSchema` and pass `this.config.providerOptions.settingSources ??
-  CLAUDE_SETTING_SOURCES` to the SDK. Add `recurringTaskSchema`/`recurringViewSchema` before `dataSchema` and the
+CLAUDE_SETTING_SOURCES` to the SDK. Add `recurringTaskSchema`/`recurringViewSchema` before `dataSchema` and the
   `recurring` field to `dataSchema` and `boardSchema`; add the four mutations; in the board tick
   call `fireDueRecurring()` before `promoteScheduled()`, add each template's `nextRunAt` to
   `armDueTimer`, and map `recurring` with `nextRunAt` into the snapshot; render `RecurringPanel`
@@ -11813,3 +11813,18 @@ tests/profiles.test.ts --bail=1` ("the PM's language" block). Needs only
 - **Verify:** Run `npx vitest run tests/recurring-tasks.test.ts --bail=1` in the plugin. After
   restarting the daemon, select **Run now** for a Luna ping with the prompt toggle off and
   check `lastUsage.contextWindowUsedTokens` in `get_agent_status`.
+
+## claude-5-6-models: Opus 5.6 and Sonnet 5.6 in the Claude model list
+
+- **Added:** 2026-12-21
+- **Commit:** `custom: add Claude Opus 5.6 and Sonnet 5.6 to the model list`
+- **Why:** The Claude list is a fixed manifest, not what the CLI reports, and upstream had not
+  added the 5.6 models yet.
+- **What:** Both need Claude Code 2.1.354 and default to `medium` effort. Opus 5.6 is the default
+  Claude model. Neither has fast mode: Opus 5.6 only offers it on Google Cloud, not on the Claude
+  API. The delegation report prices both like their 5.5 versions.
+- **Core files touched:** `packages/server/src/server/agent/providers/claude/model-manifest.ts`,
+  with `models.test.ts` and `agent.test.ts` beside it, and `packages/cli/tests/15-provider.test.ts`.
+- **Re-apply:** Once upstream lists the 5.6 models, take upstream's entries and drop these.
+  Until then, add the two entries marked `CUSTOM(claude-5-6-models)` above their 5.5 versions.
+- **Verify:** After restarting the daemon, Settings > Providers > Claude lists both models.

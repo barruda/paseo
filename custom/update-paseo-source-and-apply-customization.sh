@@ -272,6 +272,8 @@ if $VERIFY; then
   npm run build:client
   npm run typecheck
   step "Running customization tests"
+  # Opus 5.6 and Sonnet 5.6 in the Claude model list.
+  (cd packages/server && npx vitest run src/server/agent/providers/claude/models.test.ts --bail=1)
   (cd custom/plugins/power-workboard && npx vitest run tests/recurring-tasks.test.ts --bail=1)
   (cd custom/plugins/power-workboard && npx vitest run tests/package-gate-cleanup.test.ts --bail=1)
   (cd packages/app && npx vitest run src/command-center/agent-control-contributions.test.ts src/composer/agent-controls/mode.test.ts --bail=1)

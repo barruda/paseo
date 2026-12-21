@@ -138,6 +138,7 @@ describe("priceUsage", () => {
   it("prices by model family", () => {
     const usage = { input: 1e6, cacheRead: 0, cacheWrite: 0, output: 1e6 };
     expect(priceUsage("claude-opus-5-5", usage)).toBe(24);
+    expect(priceUsage("claude-opus-5-6", usage)).toBe(24);
     expect(priceUsage("claude-sonnet-5-5", usage)).toBe(12);
     expect(priceUsage("unknown", usage)).toBe(0);
   });
