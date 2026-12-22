@@ -411,3 +411,25 @@ it("localizes pinned labels and meanings while preserving custom window names", 
     await i18n.changeLanguage("en");
   }
 });
+
+// CUSTOM(sidebar-usage-accounts)
+describe("resolvePinnedUsage with several accounts of one source", () => {
+  it("names the accounts that share a source", () => {
+    const accounts = ["work@example.com", "home@example.com"].map((account) =>
+      report({
+        sourceId: "codex",
+        sourceLabel: "Codex",
+        account,
+        windows: [{ id: "weekly", label: "Weekly", usedPct: 10 }],
+      }),
+    );
+    const sources = resolvePinnedUsage(
+      [claude, ...accounts],
+      preferences([
+        { sourceId: "claude", windowId: "weekly" },
+        { sourceId: "codex", windowId: "weekly" },
+      ]),
+    );
+    expect(sources.map((source) => source.accountName)).toEqual([undefined, "home", "work"]);
+  });
+});

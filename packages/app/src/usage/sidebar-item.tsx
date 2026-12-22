@@ -61,14 +61,19 @@ export function UsageSidebarItem({ sources }: { sources: readonly PinnedUsageSou
   const label = t(builtinSidebarNavLabelKey("usage"));
   const openUsage = useOpenSidebarUsage();
   if (sources.length === 0) return null;
-  return (
+  // CUSTOM(sidebar-usage-accounts): with several accounts of one source, each gets its own line.
+  const rows = sources.some((source) => source.accountName)
+    ? sources.map((source) => [source])
+    : [sources];
+  return rows.map((row) => (
     <PinnedUsageTrigger
+      key={row[0]!.key}
       label={label}
-      sources={sources}
+      sources={row}
       errorLabel={t("providerUsage.refreshFailed")}
       onPress={openUsage}
     />
-  );
+  ));
 }
 
 const OpenSidebarUsageContext = createContext<(() => void) | null>(null);
@@ -228,6 +233,11 @@ function PinnedUsageLine({
           />
         ) : null}
       </View>
+      {source.accountName ? (
+        <Text style={styles.accountName} numberOfLines={1}>
+          {source.accountName}
+        </Text>
+      ) : null}
       {source.windows.map((window, windowIndex) => {
         const leadStyle = windowIndex === 0 ? styles.iconGap : styles.windowGap;
         const suffix = windowSuffix(window, layout);
@@ -298,6 +308,13 @@ const styles = StyleSheet.create((theme) => ({
   },
   sourceGap: {
     marginLeft: theme.spacing[3],
+  },
+  // A fixed width keeps the meters of stacked account lines aligned.
+  accountName: {
+    width: 84,
+    marginLeft: theme.spacing[1.5],
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
   },
   iconGap: {
     marginLeft: theme.spacing[1.5],

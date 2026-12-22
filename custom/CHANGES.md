@@ -11843,3 +11843,23 @@ CLAUDE_SETTING_SOURCES` to the SDK. Add `recurringTaskSchema`/`recurringViewSche
   pipelines view (`shared/rpc.ts`, `index.server.ts`).
 - **Verify:** `npx vitest run custom/plugins/power-workboard/tests/factory-shadow.test.ts --bail=1`,
   then reload the plugin and open an orchestrator with the factory active.
+
+## zerosub-usage: every ZeroSub account shows in Usage, and cost shares the resources line
+
+- **Added:** 2026-12-22
+- **Commit:** `custom: show every ZeroSub account in usage, cost on the resources line`
+- **Why:** Usage only read the CLIs' main logins, so a second ZeroSub account showed in neither the
+  Usage modal nor the sidebar. The footer needed room for the extra account lines.
+- **What:** The Claude and Codex usage sources also discover ZeroSub's managed account homes, read
+  from `<PASEO_HOME>/zerosub/state.json`. With several accounts of one source, the sidebar summary
+  gets one line per account, named after the email's local part. TokenLedger's footer row shows
+  only today's cost and sits left of the host vitals meters.
+- **Core files touched:** `plugins/{claude,codex}-usage-source/server/` (`zerosub.ts`, `usage.ts`),
+  marked `CUSTOM(zerosub-usage)`; `packages/app/src/usage/pinned.ts` and `sidebar-item.tsx`,
+  marked `CUSTOM(sidebar-usage-accounts)`; `packages/app/src/components/left-sidebar.tsx`, marked
+  `CUSTOM(footer-resources-line)`. Plugin: `custom/plugins/token-ledger/client/sidebar.tsx`.
+- **Re-apply:** In each source's global discovery, add one route per `zerosubHomes()` result. Set
+  `accountName` in `resolvePinnedUsage` and render one `PinnedUsageTrigger` per source when any has
+  it. In `SidebarFooterRows`, draw the `token-ledger` and `vitals` plugin items in one row.
+- **Verify:** After restarting the daemon, with two ChatGPT accounts in Accounts (ZeroSub), the
+  Usage modal shows two Codex cards and the sidebar two Codex lines.

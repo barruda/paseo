@@ -30,6 +30,8 @@ export interface PinnedUsageWindow {
 export interface PinnedUsageSource {
   key: string;
   icon: string | null;
+  // CUSTOM(sidebar-usage-accounts): set only while its source has several accounts.
+  accountName?: string;
   /** The displayed values are retained from before a failed refresh. */
   hasError: boolean;
   windows: PinnedUsageWindow[];
@@ -113,7 +115,13 @@ export function resolvePinnedUsage(
   t: TFunction = i18n.t,
 ): PinnedUsageSource[] {
   const pins = effectiveUsagePins(preferences, reports);
-  return usageReportsOn(reports, preferences).flatMap((entry) => {
+  const shown = usageReportsOn(reports, preferences);
+  // CUSTOM(sidebar-usage-accounts): accounts of one source share an icon, so they are named.
+  const accountName = (entry: UsageReportEntry): string | undefined =>
+    shown.some((other) => other !== entry && other.sourceId === entry.sourceId)
+      ? entry.account.label?.split("@")[0]
+      : undefined;
+  return shown.flatMap((entry) => {
     const snapshot = resolveUsageSnapshot(entry);
     if (!snapshot) return [];
     const windows = snapshot.report.windows
@@ -142,6 +150,7 @@ export function resolvePinnedUsage(
       {
         key: entry.id,
         icon: entry.icon ?? null,
+        ...(accountName(entry) ? { accountName: accountName(entry) } : {}),
         hasError: entry.report.status === "error",
         windows,
       },

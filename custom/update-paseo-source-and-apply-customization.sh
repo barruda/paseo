@@ -297,6 +297,9 @@ if $VERIFY; then
   node --test custom/scripts/sync-plugins.test.mjs
   # The chat's scroll arrows fade after 3 s without scrolling; scrolling up shows a top arrow.
   (cd packages/app && npx vitest run src/agent-stream/scroll-arrows.test.ts --bail=1)
+  # ZeroSub accounts show in Usage and each gets its own sidebar line.
+  npx vitest run plugins/claude-usage-source/server/stores.test.ts plugins/codex-usage-source/server/stores.test.ts --bail=1
+  (cd packages/app && npx vitest run src/usage/pinned.test.ts --bail=1)
   # Subagent rows start with "Claude subagent" or "Paseo subagent".
   (cd packages/app && npx vitest run src/subagents/track-presentation.test.ts src/task-navigation/provider-subagent-rows.test.ts --bail=1)
   # A subagent row opens its tab in the current Desk, or in the workspace panes without Desks.

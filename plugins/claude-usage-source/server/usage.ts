@@ -1,5 +1,6 @@
 import { discoverOmp, piAuthPath, readHarness, type StoreLookup } from "./stores.js";
 import type { UsageInput } from "../shared/input.js";
+import { zerosubHomes } from "./zerosub.js";
 import { execFile } from "node:child_process";
 import { existsSync, promises as fs } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -436,7 +437,19 @@ async function globalRoutes(lookup: ClaudeCredentialLookup): Promise<UsageInput[
     await claudeRoute(lookup),
     { route: { store: "pi", path: piAuthPath(lookup) } },
     ...discoverOmp(lookup).map((route) => ({ route })),
+    ...(await zerosubRoutes(lookup)),
   ];
+}
+
+// CUSTOM(zerosub-usage): one login per ZeroSub account.
+async function zerosubRoutes(lookup: ClaudeCredentialLookup): Promise<UsageInput[]> {
+  const env = lookup.env ?? process.env;
+  const homes = await zerosubHomes(env, lookup.home);
+  return Promise.all(
+    homes.map((home) =>
+      claudeRoute({ ...lookup, claudeHome: undefined, env: { ...env, CLAUDE_CONFIG_DIR: home } }),
+    ),
+  );
 }
 
 async function sessionRoutes(

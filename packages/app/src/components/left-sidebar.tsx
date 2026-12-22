@@ -655,22 +655,37 @@ function SidebarFooterRows({ onBeforeNavigate }: { onBeforeNavigate?: () => void
       ),
   );
   if (visibleItems.length === 0) return null;
+  const renderItem = (item: (typeof visibleItems)[number]) =>
+    item.kind === "plugin" ? (
+      <PluginSidebarItem
+        key={item.key}
+        group={item.group}
+        section="footer"
+        fallbackAnchorRef={rowsRef}
+        onBeforeNavigate={onBeforeNavigate}
+      />
+    ) : (
+      <UsageSidebarItem key={item.key} sources={usageSummary} />
+    );
+  // CUSTOM(footer-resources-line): today's cost and the host vitals share one line.
+  const pluginItem = (pluginId: string) =>
+    visibleItems.find((item) => item.kind === "plugin" && item.group.pluginId === pluginId);
+  const ledger = pluginItem("token-ledger");
+  const vitals = pluginItem("vitals");
   return (
     <>
       <View ref={rowsRef} collapsable={false} style={styles.footerRows}>
-        {visibleItems.map((item) =>
-          item.kind === "plugin" ? (
-            <PluginSidebarItem
-              key={item.key}
-              group={item.group}
-              section="footer"
-              fallbackAnchorRef={rowsRef}
-              onBeforeNavigate={onBeforeNavigate}
-            />
-          ) : (
-            <UsageSidebarItem key={item.key} sources={usageSummary} />
-          ),
-        )}
+        {visibleItems.map((item) => {
+          if (!ledger || !vitals) return renderItem(item);
+          if (item === ledger) return null;
+          if (item !== vitals) return renderItem(item);
+          return (
+            <View key="resources-line" style={styles.resourcesLine}>
+              <View style={styles.resourcesCost}>{renderItem(ledger)}</View>
+              <View style={styles.resourcesVitals}>{renderItem(vitals)}</View>
+            </View>
+          );
+        })}
       </View>
       <SidebarSeparator testID="sidebar-footer-separator" />
     </>
@@ -1203,6 +1218,18 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[2],
     paddingVertical: theme.spacing[1.5],
     gap: 2,
+  },
+  // CUSTOM(footer-resources-line)
+  resourcesLine: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  resourcesCost: {
+    flexShrink: 0,
+  },
+  resourcesVitals: {
+    flex: 1,
+    minWidth: 0,
   },
   footerIconButton: {
     width: density.iconButton,

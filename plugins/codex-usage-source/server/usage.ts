@@ -13,6 +13,7 @@ import {
   type UsageWindow,
 } from "@getpaseo/plugin/server/usage";
 import { z } from "zod";
+import { zerosubHomes } from "./zerosub.js";
 import type { CodexUsageInput } from "../shared/input.js";
 
 const authSchema = z.object({
@@ -69,6 +70,10 @@ export async function discover(
       home: scope.env.HOME || scope.env.USERPROFILE || homedir(),
     };
   const candidates = scope.kind === "global" ? globalRoutes(lookup) : sessionRoutes(scope, lookup);
+  // CUSTOM(zerosub-usage): one login per ZeroSub account.
+  if (scope.kind === "global")
+    for (const home of await zerosubHomes(lookup.env ?? process.env, lookup.home))
+      candidates.push({ route: { store: "codex", path: join(home, "auth.json") } });
   const present: UsageAccount[] = [];
   for (const input of candidates) {
     const auth = await readAuth(input, lookup);

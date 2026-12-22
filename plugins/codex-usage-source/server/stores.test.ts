@@ -260,3 +260,22 @@ test("OMP fetch re-reads its row after rotation and skips a newly disabled login
     ),
   ).rejects.toThrow("login store no longer exists");
 });
+
+test("discovers the logins of ZeroSub's managed Codex accounts", async () => {
+  const managed = join(home, ".paseo", "zerosub", "homes", "codex-second");
+  await json(join(home, ".codex", "auth.json"), {
+    tokens: { access_token: "fixture-main", account_id: "main" },
+  });
+  await json(join(managed, "auth.json"), {
+    tokens: { access_token: "fixture-second", account_id: "second" },
+  });
+  await json(join(home, ".paseo", "zerosub", "state.json"), {
+    accounts: [
+      { family: "codex", home: null },
+      { family: "claude", home: join(home, "claude-only") },
+      { family: "codex", home: managed },
+    ],
+  });
+  const accounts = await discover({ kind: "global" }, lookup());
+  expect(accounts.map((account) => account.key)).toEqual(["main", "second"]);
+});

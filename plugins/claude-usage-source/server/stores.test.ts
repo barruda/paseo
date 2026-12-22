@@ -314,3 +314,20 @@ test("Claude discovery honors CLAUDE_CONFIG_DIR", async () => {
     },
   ]);
 });
+
+test("discovers the logins of ZeroSub's managed Claude accounts", async () => {
+  const managed = join(home, ".paseo", "zerosub", "homes", "claude-second");
+  await json(join(managed, ".credentials.json"), {
+    claudeAiOauth: { accessToken: "fixture-second" },
+  });
+  await json(join(home, ".paseo", "zerosub", "state.json"), {
+    accounts: [
+      { family: "claude", home: null },
+      { family: "claude", home: managed },
+    ],
+  });
+  expect(await logins(lookup())).toContainEqual({
+    route: { store: "claude", path: join(managed, ".credentials.json") },
+    accountKey: "pi-account.pi-org",
+  });
+});
