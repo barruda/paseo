@@ -1,5 +1,6 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
 import { AccountsSurface } from "./client/accounts-surface";
+import { DraftAccount } from "./client/draft-account";
 import { contributeCommands } from "./client/commands";
 import { contributePills } from "./client/pills";
 import { PreferencesScreen } from "./client/settings-screen";
@@ -26,6 +27,12 @@ export default function contribute(client: PluginClientContext) {
     version: SWITCH_ROW_VERSION,
     schema: SwitchRowSchema,
     Component: SwitchRowView,
+  });
+
+  // CUSTOM(draft-account)
+  client.addComposerItem({
+    id: "draft-account",
+    Component: () => <DraftAccount store={store} />,
   });
 
   const stopCommands = contributeCommands(client, store);

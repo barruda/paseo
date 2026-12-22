@@ -300,6 +300,8 @@ if $VERIFY; then
   # ZeroSub accounts show in Usage and each gets its own sidebar line.
   npx vitest run plugins/claude-usage-source/server/stores.test.ts plugins/codex-usage-source/server/stores.test.ts --bail=1
   (cd packages/app && npx vitest run src/usage/pinned.test.ts --bail=1)
+  # A new agent picks its ZeroSub account before the first message.
+  npx vitest run custom/plugins/zerosub/shared/draft.test.ts --bail=1
   # Subagent rows start with "Claude subagent" or "Paseo subagent".
   (cd packages/app && npx vitest run src/subagents/track-presentation.test.ts src/task-navigation/provider-subagent-rows.test.ts --bail=1)
   # A subagent row opens its tab in the current Desk, or in the workspace panes without Desks.

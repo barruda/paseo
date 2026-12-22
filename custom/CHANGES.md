@@ -11863,3 +11863,20 @@ CLAUDE_SETTING_SOURCES` to the SDK. Add `recurringTaskSchema`/`recurringViewSche
   it. In `SidebarFooterRows`, draw the `token-ledger` and `vitals` plugin items in one row.
 - **Verify:** After restarting the daemon, with two ChatGPT accounts in Accounts (ZeroSub), the
   Usage modal shows two Codex cards and the sidebar two Codex lines.
+
+## zerosub-draft-account: a new agent picks its account before the first message
+
+- **Added:** 2026-12-22
+- **Commit:** `custom: pick the ZeroSub account before the first message`, on top of
+  `custom: vendor kapybara-org/zerosub 1.2.1`
+- **Why:** ZeroSub only offered the account on a running agent. Switching after the first turn
+  drops the prompt cache, and a Codex switch starts another agent.
+- **What:** `custom/plugins/zerosub` is our fork (MIT). With two or more accounts for the selected
+  provider, the draft and New workspace composers show an Account control. It writes the agent
+  metadata `zerosub.account`, which the `agent.session_open` hook binds to the agent on create, as
+  a pick made in the account pill would be.
+- **Core files touched:** none. In the fork, marked `CUSTOM(draft-account)`: `shared/draft.ts` and
+  its test, `client/draft-account.tsx`, `index.client.tsx`, `server/service.ts`.
+- **Re-apply:** On a new upstream release, diff it against the vendor commit and replay the change.
+- **Verify:** `npx vitest run custom/plugins/zerosub/shared/draft.test.ts --bail=1`. In a new
+  agent with a ChatGPT model, pick the non-default account and send; the account pill shows it.

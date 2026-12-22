@@ -59,7 +59,7 @@
     },
     {
       "id": "zerosub",
-      "source": "kapybara-org/zerosub",
+      "source": "custom/plugins/zerosub",
       "what": "Several Claude and Codex subscriptions side by side"
     },
     {

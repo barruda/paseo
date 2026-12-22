@@ -40,6 +40,7 @@ import { homesDir } from "./paths";
 import { Reopener } from "./reopen";
 import { SwitchGuard } from "./switch-guard";
 import { loadReadings, mergeUsage, saveReadings, showLimit } from "./usage";
+import { requestedAccountId } from "../shared/draft";
 import { chooseAccount, isLimited, mostAvailable } from "./routing";
 import {
   MAIN_ACCOUNT_ID,
@@ -345,6 +346,8 @@ export class Service {
     if (!family) return undefined;
     const adapter = this.adapters[family];
     const now = Date.now();
+    // CUSTOM(draft-account): the account picked before the first message becomes the agent's own.
+    if (request.reason === "create") await this.bindRequested(request, family, now);
     const state = await this.store.read();
     const decision = chooseAccount(state, {
       agentId: request.agentId,
@@ -384,6 +387,20 @@ export class Service {
       })`,
     );
     return { ...request, env: applyEnv(await adapter.env(account.home), request.env) };
+  }
+
+  // CUSTOM(draft-account)
+  private async bindRequested(
+    request: PluginSessionOpenRequest,
+    family: Family,
+    now: number,
+  ): Promise<void> {
+    const { accounts } = await this.store.read();
+    const accountId = requestedAccountId(accounts, request.metadata ?? {}, family);
+    if (!accountId) return;
+    await this.store.update((draft) => {
+      draft.bindings[request.agentId] = { accountId, source: "user", at: new Date(now).toISOString() };
+    });
   }
 
   /** A turn uses the account from its first token, so a long one keeps its usage fresh too. */

@@ -40,6 +40,12 @@ only exited nonzero. Homes that installed the git version keep it until switched
 Its dashboard's **Update** button no longer applies upstream releases: diff a new upstream
 version against the vendor commit and replay our changes.
 
+`zerosub` is our fork of `kapybara-org/zerosub` 1.2.1; it adds the account control to a new
+agent's composer. Homes that installed the registry version keep it until you
+`paseo plugin remove zerosub` and install `custom/plugins/zerosub`; accounts live in
+`<home>/zerosub` and survive the swap. See
+[CHANGES.md](CHANGES.md#zerosub-draft-account-a-new-agent-picks-its-account-before-the-first-message).
+
 `skills` is our copy of `gpambrozio/skills`. If the npm version is installed, run
 `paseo plugin remove skills` before the sync installs ours.
 
