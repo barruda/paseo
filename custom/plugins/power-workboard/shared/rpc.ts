@@ -99,6 +99,8 @@ const factoryPipelinesViewSchema = z.object({
   pipelineUsers: z.record(z.string(), z.array(z.string())).optional(),
   /** The delegation plugin's host settings; null while a plugin cannot read them. */
   hostDelegation: factoryDelegationSchema.nullable().optional(),
+  /** Active mode: the factory folder with links resolved, for the "Save writes to" line. */
+  root: z.string().optional(),
 });
 export type FactoryPipelinesView = z.infer<typeof factoryPipelinesViewSchema>;
 export const factoryPipelinesRpc = defineRpc({

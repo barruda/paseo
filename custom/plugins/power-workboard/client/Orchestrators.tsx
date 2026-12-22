@@ -44,7 +44,11 @@ import {
   workboardPageLabels,
 } from "./assistant/workboard-pages";
 import { pipelineStrings } from "./pipeline-strings"; // CUSTOM(factory)
-import { WorkerAgentSettings } from "./worker-agent-settings"; // CUSTOM(factory)
+// CUSTOM(factory)
+import {
+  FactoryTargetNote,
+  WorkerAgentSettings,
+} from "./worker-agent-settings";
 import { profileStrings } from "./profiles-strings";
 import { ASSISTANT_PROFILE, type SkillSelection } from "../shared/profiles";
 
@@ -1771,6 +1775,12 @@ export function OrchestratorTab(
           </Pressable>
         </View>
       </View>
+      {factoryOwnsConfig(board.factory) && ( // CUSTOM(factory)
+        <FactoryTargetNote
+          orchestrator={config}
+          color={theme.colors.foregroundMuted}
+        />
+      )}
       {error && (
         <Text style={[styles.meta, { color: theme.colors.statusDanger }]}>
           {error}

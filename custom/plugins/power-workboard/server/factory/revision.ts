@@ -1,5 +1,6 @@
 // CUSTOM(factory): the factory revision (docs/factory.md, "Loading and revisions"): git `HEAD`, plus
-// `+dirty.<content hash>` while there are uncommitted changes. `--no-optional-locks` keeps git
+// `+dirty.<content hash>` while there are uncommitted changes. The root may be a folder of a larger
+// repository, so `HEAD` and the changes are only the folder's own. `--no-optional-locks` keeps git
 // from rewriting `.git/index`, which the shadow watcher would take for a change.
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -17,20 +18,25 @@ async function git(root: string, ...args: string[]): Promise<string> {
   return stdout;
 }
 
-/** null outside a git repository or before its first commit. */
+/** null outside a git repository or before the folder's first commit. */
 export async function factoryRevision(root: string): Promise<string | null> {
   let head: string;
+  let prefix: string;
   try {
-    head = (await git(root, "rev-parse", "HEAD")).trim();
+    head = (await git(root, "log", "-1", "--format=%H", "--", ".")).trim();
+    prefix = (await git(root, "rev-parse", "--show-prefix")).trim();
   } catch {
     return null;
   }
+  if (!head) return null;
   const status = await git(
     root,
     "status",
     "--porcelain=v1",
     "-z",
     "--untracked-files=all",
+    "--",
+    ".",
   );
   if (!status) return head;
   const hash = createHash("sha256").update(status);
@@ -39,7 +45,7 @@ export async function factoryRevision(root: string): Promise<string | null> {
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!;
     if (entry[0] === "R" || entry[0] === "C") index++;
-    const file = entry.slice(3);
+    const file = entry.slice(3 + prefix.length);
     try {
       hash.update(file).update(await readFile(path.join(root, file)));
     } catch {

@@ -1,5 +1,6 @@
 // CUSTOM(factory): shadow mode (docs/factory.md, ticket 7): watch debounce, the diff against the
 // live config and the invalid-file case. Everything lives in temp folders; ~/.paseo is never read.
+import { execFile } from "node:child_process";
 import {
   cp,
   mkdir,
@@ -10,12 +11,14 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { factoryLines } from "../client/FactoryLine";
 import { strings } from "../client/strings";
 import { diffFactory } from "../shared/factory/diff";
 import { exportFactory } from "../server/factory/export";
 import { loadFactory } from "../server/factory/loader";
+import { factoryRevision } from "../server/factory/revision";
 import {
   FactoryShadow,
   resolveFactoryRoot,
@@ -507,5 +510,34 @@ describe("factory line", () => {
     expect(factoryLines({ ...summary, differences: null }, t)?.status).toBe(
       "factory: shadow, no valid factory yet",
     );
+  });
+
+  it("counts only its own folder inside a larger repository", async () => {
+    const repo = await temp("pwb-revision-repo-");
+    const root = path.join(repo, "factory");
+    const git = (...args: string[]) =>
+      promisify(execFile)(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", ...args],
+        { cwd: repo },
+      );
+    await git("init", "-q");
+    await write(path.join(repo, "other.txt"), "a\n");
+    await git("add", "other.txt");
+    await git("commit", "-qm", "other");
+    await write(path.join(root, "board.yaml"), "a: 1\n");
+    expect(await factoryRevision(root)).toBeNull();
+    await git("add", "factory");
+    await git("commit", "-qm", "factory");
+    const clean = await factoryRevision(root);
+    await write(path.join(repo, "other.txt"), "b\n");
+    await git("commit", "-qam", "unrelated");
+    await write(path.join(repo, "other.txt"), "c\n");
+    expect(await factoryRevision(root)).toBe(clean);
+    await write(path.join(root, "board.yaml"), "a: 2\n");
+    const second = await factoryRevision(root);
+    await write(path.join(root, "board.yaml"), "a: 3\n");
+    expect(second).toContain(`${clean}+dirty.`);
+    expect(await factoryRevision(root)).not.toBe(second);
   });
 });

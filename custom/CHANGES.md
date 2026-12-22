@@ -11828,3 +11828,18 @@ CLAUDE_SETTING_SOURCES` to the SDK. Add `recurringTaskSchema`/`recurringViewSche
 - **Re-apply:** Once upstream lists the 5.6 models, take upstream's entries and drop these.
   Until then, add the two entries marked `CUSTOM(claude-5-6-models)` above their 5.5 versions.
 - **Verify:** After restarting the daemon, Settings > Providers > Claude lists both models.
+
+## factory-subfolder: a factory can live inside a larger repository, and the editor names its file
+
+- **Added:** 2026-12-22
+- **Commit:** `custom: factory in a repository subfolder, show the file Save writes`
+- **Why:** Both factories live in `~/projetos/gnome-custom/factory/` so they can be committed and
+  pushed with that repository. The orchestrator editor did not say that Save writes factory files.
+- **What:** The factory revision counts only the factory folder's commits and changes. With the
+  factory active, the orchestrator editor shows the `worker.md` that Save writes and commits.
+- **Core files touched:** none (`custom/plugins/power-workboard`).
+- **Re-apply:** `server/factory/revision.ts`, `FactoryTargetNote` in
+  `client/worker-agent-settings.tsx` (rendered by `client/Orchestrators.tsx`), and `root` in the
+  pipelines view (`shared/rpc.ts`, `index.server.ts`).
+- **Verify:** `npx vitest run custom/plugins/power-workboard/tests/factory-shadow.test.ts --bail=1`,
+  then reload the plugin and open an orchestrator with the factory active.

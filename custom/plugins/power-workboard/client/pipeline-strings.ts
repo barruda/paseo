@@ -84,6 +84,7 @@ export interface PipelineStrings {
   sourceHost: string;
   /** Where the global (host) delegation settings are edited. */
   delegationGlobalWhere: string;
+  savesToFactory: string;
   sessionHint: string;
   workerHint: string;
   delegationAdvanced: string;
@@ -243,6 +244,7 @@ const en: PipelineStrings = {
   inheritValueFrom: "{value} (inherit {source})",
   inheritHostShort: "Inherit (global)",
   sourceHost: "global",
+  savesToFactory: "Factory is active: Save changes {file} and commits it in git.",
   delegationGlobalWhere:
     "Global: Settings → Bruno's Customizations → Delegation (or the caret of the composer's Delegation icon)",
   sessionHint:
@@ -409,6 +411,7 @@ const pt: PipelineStrings = {
   inheritValueFrom: "{value} (herda {source})",
   inheritHostShort: "Herdar (global)",
   sourceHost: "global",
+  savesToFactory: "Factory ativa: salvar altera {file} e faz commit no git.",
   delegationGlobalWhere:
     "Global: Settings → Bruno's Customizations → Delegation (ou a seta do ícone de Delegation no composer)",
   sessionHint:
@@ -575,6 +578,7 @@ const zh: PipelineStrings = {
   inheritValueFrom: "{value}（继承{source}）",
   inheritHostShort: "继承（全局）",
   sourceHost: "全局",
+  savesToFactory: "Factory 已启用：保存会修改 {file} 并提交到 git。",
   delegationGlobalWhere:
     "全局：Settings → Bruno's Customizations → Delegation（或输入框 Delegation 图标旁的下拉箭头）",
   sessionHint: "复用：该任务上最近运行此角色的代理继续工作。新建：全新的代理。",

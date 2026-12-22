@@ -1,3 +1,5 @@
+import { realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import { defineSettings } from "@getpaseo/plugin";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { builtinPipelinesView } from "./shared/factory/builtin-pipelines"; // CUSTOM(factory)
@@ -93,6 +95,7 @@ import { redeployPaseo } from "./server/redeploy"; // CUSTOM(redeploy-button)
 // CUSTOM(factory)
 import {
   defaultFactoryRoot,
+  resolveFactoryRoot,
   factoryStoreView,
   FactoryShadow,
 } from "./server/factory/shadow";
@@ -341,6 +344,14 @@ export default function contribute(server: PluginServerContext) {
   // CUSTOM(factory): the Pipelines tab; in active mode it edits the factory's pipelines. Off mode
   // shows the legacy `reviews` map as the projects' pipelines (COMPAT(factory-pipelines): added in
   // ticket 13 (2026-11-22), remove after 2027-02-20 once the factory cutover is done).
+  const factoryFolder = async () => {
+    const root = resolveFactoryRoot(
+      ready().assistantSettings().settings.factory.root,
+      defaultFactoryRoot(),
+      homedir(),
+    );
+    return realpath(root).catch(() => root);
+  };
   const pipelinesView = async () => {
     const applied = factory.applied();
     return applied
@@ -352,6 +363,7 @@ export default function contribute(server: PluginServerContext) {
               .projects.map((project) => project.id),
           ),
           hostDelegation: await readHostDelegation(),
+          root: await factoryFolder(),
         }
       : builtinPipelinesView(ready().assistantSettings().settings.reviews);
   };
