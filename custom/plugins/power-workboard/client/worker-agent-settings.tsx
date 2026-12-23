@@ -56,6 +56,21 @@ export function FactoryTargetNote({
   );
 }
 
+const AGENT_FIELDS = ["preset", "model", "thinking", "delegation"] as const;
+const WORKER_GONE = "This worker is no longer in the factory";
+
+/** Equal in one field; an explicit null thinking is not the same as an unset one. */
+const sameField = (a: OwnAgent, b: OwnAgent, key: keyof OwnAgent) =>
+  sameConfig({ value: a[key] }, { value: b[key] });
+
+/** `edits` without the ones the file already says. */
+const withoutSaved = (edits: OwnAgent, saved: OwnAgent): OwnAgent =>
+  Object.fromEntries(
+    Object.entries(edits).filter(
+      ([key]) => !sameField(edits, saved, key as keyof OwnAgent),
+    ),
+  );
+
 /**
  * The worker's agent settings as a draft. `none`: the factory is off, its view failed or no worker
  * matches, and the caller edits the board's own fields.
@@ -74,24 +89,67 @@ export function useWorkerAgent(
   const query = useFactoryPipelines(active);
   const writes = useFactoryWrites();
   const view = active ? query.data : undefined;
+  const workers = view?.source === "factory" ? view.workers : undefined;
+  const name = orchestrator?.name;
+  const found =
+    orchestrator && workers ? factoryWorkerId(orchestrator, workers) : null;
+  // A rename reaches the board before the view, which finds the worker by its name.
+  const known = useRef(found);
+  if (found) known.current = found;
   const id =
-    orchestrator && view?.source === "factory" && view.workers
-      ? factoryWorkerId(orchestrator, view.workers)
-      : null;
+    found ??
+    (known.current && workers?.[known.current] !== undefined
+      ? known.current
+      : null);
   const saved: OwnAgent = (id && view?.workerAgents?.[id]?.own) || {};
-  const [draft, setDraft] = useState<OwnAgent>(saved);
-  const savedKey = JSON.stringify(saved);
-  // A fresh view (after any write, or a file change) replaces the draft.
-  useEffect(() => setDraft(saved), [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  // "Set agent" for several orchestrators writes worker.md too, and the view is cached.
+  // Only the fields edited here, over what the file has: a fresh view fills in the others, and an
+  // edit goes only once its own value is written. A key set to undefined goes back to inherit.
+  const [edits, setEdits] = useState<OwnAgent>({});
+  const draft: OwnAgent = { ...saved, ...edits };
+  const savedNow = useRef(saved);
+  savedNow.current = saved;
+  const writing = useRef(false);
+  /**
+   * Edits the fields of `next` that differ from the draft this render shows. A late answer (the
+   * models of a provider just picked) never replaces a field changed since.
+   */
+  const edit = (next: OwnAgent) =>
+    setEdits((current) => {
+      const now: OwnAgent = { ...savedNow.current, ...current };
+      const changed = AGENT_FIELDS.filter(
+        (key) =>
+          key in next &&
+          !sameField(next, draft, key) &&
+          sameField(now, draft, key),
+      );
+      const result = { ...current };
+      for (const key of changed) Object.assign(result, { [key]: next[key] });
+      // While a save runs, going back to the old value is an edit over what it writes.
+      return writing.current ? result : withoutSaved(result, savedNow.current);
+    });
+  /** Drops the edits `written` holds for `keys`; what was chosen after them stays. */
+  const written = (sent: OwnAgent, keys: ReadonlyArray<keyof OwnAgent>) =>
+    setEdits((current) => {
+      const result = { ...current };
+      for (const key of keys)
+        if (key in result && sameField(result, sent, key)) delete result[key];
+      return result;
+    });
+  // "Set agent" for several orchestrators writes worker.md too, and the view is cached: read it
+  // again when the board runs another agent than the view says.
+  const agent = id ? view?.workerAgents?.[id] : undefined;
   const boardAgent = `${orchestrator?.provider} ${orchestrator?.thinkingOptionId}`;
-  const seen = useRef(boardAgent);
+  const viewAgent = agent ? `${agent.model} ${agent.thinking}` : null;
   const { refetch } = query;
   useEffect(() => {
-    if (seen.current === boardAgent) return;
-    seen.current = boardAgent;
-    if (active) void refetch();
-  }, [boardAgent, active, refetch]);
+    if (viewAgent !== null && viewAgent !== boardAgent) void refetch();
+  }, [boardAgent, viewAgent, refetch]);
+  const lost = active && !!workers && !found;
+  useEffect(() => {
+    if (lost) void refetch();
+  }, [lost, name, refetch]);
+  // Reads of a new provider's modes still running: the permission may change with the answer.
+  const [checks, setChecks] = useState(0);
   const presets = view?.presets ?? {};
   const chainOf = (own: OwnAgent) =>
     inheritChain({
@@ -104,46 +162,74 @@ export function useWorkerAgent(
     own.model ?? chainOf(own).model?.value ?? "";
   const status: "none" | "loading" | "ready" = id
     ? "ready"
-    : active && query.isPending
+    : active && (query.isPending || (lost && query.isFetching))
       ? "loading"
       : "none";
   return {
     status,
     draft,
-    setDraft,
+    edit,
+    checking: checks > 0,
+    async check<T>(work: Promise<T>): Promise<T> {
+      setChecks((count) => count + 1);
+      try {
+        return await work;
+      } finally {
+        setChecks((count) => count - 1);
+      }
+    },
     dirty: !!id && !sameConfig(saved, draft),
     presets,
     chain: chainOf(draft),
     model: modelOf(draft),
     modelOf,
     /**
-     * Writes the worker and answers with the agent `orchestrator-save` must carry: the board form
-     * may still hold the model from before this write. `boardWrite`: only that save can write it.
+     * Writes the worker and answers with the agent `orchestrator-save` must carry. Neither the
+     * cached view nor the board form can be trusted for it, so the file is read first: a stale one
+     * would put an old model back. `boardWrite`: only that save can write the thinking.
      */
     async save() {
-      const { patch, nullThinking } = workerSavePlan(saved, draft);
-      const fresh =
-        id && Object.keys(patch).length
-          ? await writes.saveAgentSettings({ kind: "worker", id }, patch)
-          : view;
-      const agent = id ? fresh?.workerAgents?.[id] : undefined;
-      if (!agent) throw new Error("This worker is no longer in the factory");
+      if (!id) throw new Error(WORKER_GONE);
+      writing.current = true;
+      const read = (await refetch({ throwOnError: true })).data;
+      const { patch, nullThinking } = workerSavePlan(
+        read?.workerAgents?.[id]?.own ?? {},
+        { ...read?.workerAgents?.[id]?.own, ...edits },
+      );
+      const keys = AGENT_FIELDS.filter((key) => key in patch);
+      const fresh = keys.length
+        ? await writes.saveAgentSettings({ kind: "worker", id }, patch)
+        : read;
+      const now = fresh?.workerAgents?.[id];
+      if (!now) throw new Error(WORKER_GONE);
+      // An explicit default thinking stays pending until `settle`: the board's save may fail.
+      written(edits, keys);
       return {
-        provider: agent.model,
-        thinkingOptionId: nullThinking ? null : agent.thinking,
-        boardWrite: nullThinking && agent.thinking !== null,
+        provider: now.model,
+        thinkingOptionId: nullThinking ? null : now.thinking,
+        boardWrite: nullThinking && now.thinking !== null,
       };
     },
-    /** Reads what the save left in the file and drops the draft. */
+    /** After the whole save: reads the file and drops the thinking the board's save wrote. */
     async settle() {
-      const fresh = (await refetch()).data;
-      setDraft((id && fresh?.workerAgents?.[id]?.own) || {});
+      if (edits.thinking !== null) return;
+      if (!(await refetch()).isError) written(edits, ["thinking"]);
+    },
+    /** The save ended, well or not. */
+    release() {
+      writing.current = false;
+      setEdits((current) => withoutSaved(current, savedNow.current));
     },
     /** Writes the preset's file; the worker takes it with the next Save. */
     async savePresetAs(name: string) {
       const preset = presetIdFor(name, Object.keys(presets));
       await writes.savePreset(preset, null, presetFromOwn(name, draft));
-      setDraft({ preset });
+      edit({
+        preset,
+        model: undefined,
+        thinking: undefined,
+        delegation: undefined,
+      });
     },
   };
 }
@@ -171,23 +257,29 @@ export function WorkerAgentCard({
   const s = usePipelineStrings();
   const text = profileStrings(usePaseoLanguage());
   const { providers } = usePaseo();
-  const { draft, setDraft, presets, chain, model } = worker;
+  const { draft, presets, chain, model } = worker;
   const provider = splitProvider(model).provider;
   const remembered = useRef<FactoryDelegation | undefined>(undefined);
+  const latest = useRef({ provider, modeId: permission.modeId });
+  latest.current = { provider, modeId: permission.modeId };
   /** A mode the new provider lacks goes back to the default, as in AgentFields. */
-  const change = async (next: Partial<OwnAgent>) => {
+  const change = async (next: OwnAgent) => {
+    worker.edit(next);
     const target = splitProvider(
       worker.modelOf({ ...draft, ...next }),
     ).provider;
-    if (target !== provider && permission.modeId) {
-      const modes = await providers
+    const { modeId } = permission;
+    if (target === provider || !modeId) return;
+    const modes = await worker.check(
+      providers
         .listModes(target)
         .then((result) => result.modes ?? [])
-        .catch(() => []);
-      if (!modes.some((mode) => mode.id === permission.modeId))
-        onPermission({ modeId: "" });
-    }
-    setDraft((current) => ({ ...current, ...next }));
+        .catch(() => []),
+    );
+    // Another provider or mode was chosen while it loaded: this answer is old.
+    if (latest.current.provider !== target || latest.current.modeId !== modeId)
+      return;
+    if (!modes.some((mode) => mode.id === modeId)) onPermission({ modeId: "" });
   };
   const mode = delegationMode(draft.delegation);
   const muted = { color: theme.colors.foregroundMuted };
@@ -210,6 +302,7 @@ export function WorkerAgentCard({
         value={{ model: draft.model, thinking: draft.thinking }}
         inherited={{ model: chain.model, thinking: chain.thinking }}
         onChange={(next) => void change(next)}
+        freeThinking
         theme={theme}
         s={s}
       />
@@ -237,8 +330,7 @@ export function WorkerAgentCard({
               }))}
               onValueChange={(next) => {
                 if (next === "global") remembered.current = draft.delegation;
-                setDraft({
-                  ...draft,
+                worker.edit({
                   delegation: withDelegationMode(
                     draft.delegation,
                     next,
@@ -251,7 +343,7 @@ export function WorkerAgentCard({
               <DelegationFields
                 value={draft.delegation}
                 inherited={chain.delegation}
-                onChange={(delegation) => setDraft({ ...draft, delegation })}
+                onChange={(delegation) => worker.edit({ delegation })}
                 // The mode says it is on; shown only while the file leaves it to inherit.
                 hideEnabled={draft.delegation?.enabled === true}
                 theme={theme}

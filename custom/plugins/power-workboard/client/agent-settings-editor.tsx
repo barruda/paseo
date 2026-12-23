@@ -177,6 +177,7 @@ export function ModelSettingsFields({
   theme,
   s,
   noDefaultThinking,
+  freeThinking,
 }: {
   value: ModelSettingsValue;
   inherited: ModelSettingsInherited;
@@ -184,6 +185,7 @@ export function ModelSettingsFields({
   theme: Theme;
   s: PipelineStrings;
   noDefaultThinking?: boolean;
+  freeThinking?: boolean;
 }) {
   const text = profileStrings(usePaseoLanguage());
   const inheritedProvider = inherited.model
@@ -192,6 +194,7 @@ export function ModelSettingsFields({
   return (
     <StageAgentFields
       noDefaultThinking={noDefaultThinking}
+      freeThinking={freeThinking}
       model={value.model}
       thinking={value.thinking}
       inheritedModel={inherited.model?.value}

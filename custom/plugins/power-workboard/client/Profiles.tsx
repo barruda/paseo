@@ -30,7 +30,7 @@ import {
   SettingsSelect,
   SettingsSwitch,
 } from "@getpaseo/plugin/client/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   assistantChatSettingsSchema,
   type AssistantChatSettings,
@@ -730,6 +730,7 @@ export function StageAgentFields({
   inheritProviderLabel,
   inheritThinkingLabel,
   noDefaultThinking,
+  freeThinking,
 }: {
   model: string | undefined;
   thinking: string | null | undefined;
@@ -746,8 +747,12 @@ export function StageAgentFields({
   inheritThinkingLabel: string;
   /** Leave out "Default" (an explicit null thinking), for levels that cannot save one. */
   noDefaultThinking?: boolean;
+  /** Without the catalog, a text field for the thinking too: the orchestrator's only card. */
+  freeThinking?: boolean;
 }) {
   const { providers } = usePaseo();
+  const queryClient = useQueryClient();
+  const picks = useRef(0);
   const effective = model ?? inheritedModel ?? "";
   const { provider, model: modelId } = splitProvider(effective);
   const catalog = useQuery({
@@ -802,19 +807,21 @@ export function StageAgentFields({
             />
           </Field>
         </GridItem>
-        <GridItem>
-          <Field label={s.freeThinking} theme={theme}>
-            <CompactInput
-              theme={theme}
-              accessibilityLabel={s.freeThinking}
-              value={thinking ?? ""}
-              onChangeText={(text) =>
-                onChange({ model, thinking: text.trim() || undefined })
-              }
-              placeholder={inheritThinkingLabel}
-            />
-          </Field>
-        </GridItem>
+        {freeThinking ? (
+          <GridItem>
+            <Field label={s.freeThinking} theme={theme}>
+              <CompactInput
+                theme={theme}
+                accessibilityLabel={s.freeThinking}
+                value={thinking ?? ""}
+                onChangeText={(text) =>
+                  onChange({ model, thinking: text.trim() || undefined })
+                }
+                placeholder={inheritThinkingLabel}
+              />
+            </Field>
+          </GridItem>
+        ) : null}
       </FieldGrid>
     );
   if (!catalog.isSuccess)
@@ -824,13 +831,17 @@ export function StageAgentFields({
       </Text>
     );
   const pickProvider = async (next: string) => {
+    const pick = ++picks.current;
     if (next === INHERIT) return onChange({ model: undefined, thinking });
     let nextModels: typeof modelList = [];
     try {
       nextModels = (await providers.listModels(next)).models ?? [];
+      // The fields below ask for the same list: with it here, they never show an empty one.
+      queryClient.setQueryData(["pwb-catalog", next, "models"], nextModels);
     } catch {
       // Left empty: the provider default is used.
     }
+    if (pick !== picks.current) return; // A newer choice is on its way.
     const nextModel =
       nextModels.find(
         (entry) => entry.isDefault && entry.isSelectable !== false,
@@ -932,7 +943,6 @@ export function StageAgentFields({
   );
 }
 
-/** "Skills · All" or "Skills · N": opens the picker, like the composer's Skills/MCPs pill. */
 /**
  * CUSTOM(factory): the permission of `provider` in the compact kit, with the choices and rules of
  * AgentFields: an empty mode is full access.
@@ -1038,6 +1048,7 @@ export function PermissionFields({
   );
 }
 
+/** "Skills · All" or "Skills · N": opens the picker, like the composer's Skills/MCPs pill. */
 export function SkillsChip({
   profile,
   value,
@@ -1296,6 +1307,8 @@ export function useProfileContent(profile: string) {
   });
   const [prompt, setPrompt] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
+  const latest = useRef(prompt);
+  latest.current = prompt;
   useEffect(() => {
     if (query.data && !touched) setPrompt(query.data.systemPrompt);
   }, [query.data, touched]);
@@ -1311,7 +1324,8 @@ export function useProfileContent(profile: string) {
     async save() {
       if (!touched || prompt === null) return;
       await callSet({ profile, text: prompt });
-      setTouched(false);
+      // Text typed while this one was being written stays, for the next save.
+      if (latest.current === prompt) setTouched(false);
       await query.refetch();
     },
     touched,

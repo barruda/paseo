@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import {
@@ -1225,6 +1225,8 @@ export function OrchestratorTab(
   const [draft, setDraft] = useState<Draft | null>(
     config ? toDraft(config) : null,
   );
+  const latestDraft = useRef(draft);
+  latestDraft.current = draft;
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [subTab, setSubTab] = useState<SubTab>("overview");
@@ -1264,12 +1266,10 @@ export function OrchestratorTab(
     // has. An edit of the agent alone is that one write.
     let orchestrator = parsed.data;
     let boardSave = true;
-    let boardWrite = false;
     if (worker.status === "ready") {
       try {
         const agent = await worker.save();
-        boardWrite = agent.boardWrite;
-        boardSave = dirty || boardWrite;
+        boardSave = dirty || agent.boardWrite;
         orchestrator = {
           ...orchestrator,
           provider: agent.provider,
@@ -1284,7 +1284,8 @@ export function OrchestratorTab(
       !boardSave ||
       (await mutate({ action: "orchestrator-save", orchestrator }))
     ) {
-      setDirty(false);
+      // A field changed while this was being written stays unsaved.
+      if (latestDraft.current === draft) setDirty(false);
       if (worker.status === "ready") await worker.settle();
       // CUSTOM(agent-profiles): the system prompt is saved with the form.
       try {
@@ -1388,6 +1389,7 @@ export function OrchestratorTab(
           }
         : { text: panel.idle, color: theme.colors.foregroundMuted };
   const unsaved = dirty || content.touched || worker.dirty;
+  const cannotSave = disabled || saving || worker.checking || !unsaved;
   const section = (title: string, children: ReactNode) => (
     <View
       style={[
@@ -1794,17 +1796,19 @@ export function OrchestratorTab(
           )}
           <Pressable
             accessibilityRole="button"
-            disabled={disabled || saving || !unsaved}
+            disabled={cannotSave}
             onPress={() => {
               setSaving(true);
-              void save().finally(() => setSaving(false));
+              void save().finally(() => {
+                worker.release();
+                setSaving(false);
+              });
             }}
             style={({ pressed }) => [
               styles.button,
               {
                 backgroundColor: theme.colors.accent,
-                opacity:
-                  disabled || saving || !unsaved ? 0.5 : pressed ? 0.8 : 1,
+                opacity: cannotSave ? 0.5 : pressed ? 0.8 : 1,
               },
             ]}
           >

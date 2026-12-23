@@ -9,6 +9,9 @@ import type { FactoryDelegation } from "../shared/factory/delegation";
 
 const daemon = vi.hoisted(() => ({
   calls: {} as Record<string, (input: any) => Promise<unknown>>,
+  /** Set to hold the answer of listModes("codex") / listModels("codex"). */
+  modesGate: null as Promise<void> | null,
+  modelsGate: null as Promise<void> | null,
 }));
 vi.mock("@getpaseo/plugin/client", () => ({
   useRpc: (rpc: { name: string }) => (input: unknown) =>
@@ -21,23 +24,29 @@ vi.mock("@getpaseo/plugin/client", () => ({
           available: true,
         })),
       }),
-      listModels: async (provider: string) => ({
-        models: (provider === "claude"
-          ? ["claude-opus-5-5", "claude-sonnet-5-5"]
-          : ["gpt-5"]
-        ).map((id, index) => ({
-          id,
-          label: id,
-          isDefault: index === 0,
-          thinkingOptions: [{ id: "high", label: "High" }],
-        })),
-      }),
-      listModes: async (provider: string) => ({
-        modes: (provider === "claude"
-          ? ["plan", "bypassPermissions"]
-          : ["full-access"]
-        ).map((id) => ({ id, label: id })),
-      }),
+      listModels: async (provider: string) => {
+        if (provider === "codex") await daemon.modelsGate;
+        return {
+          models: (provider === "claude"
+            ? ["claude-opus-5-5", "claude-sonnet-5-5"]
+            : ["gpt-5"]
+          ).map((id, index) => ({
+            id,
+            label: id,
+            isDefault: index === 0,
+            thinkingOptions: [{ id: "high", label: "High" }],
+          })),
+        };
+      },
+      listModes: async (provider: string) => {
+        if (provider === "codex") await daemon.modesGate;
+        return {
+          modes: (provider === "claude"
+            ? ["plan", "bypassPermissions"]
+            : ["full-access"]
+          ).map((id) => ({ id, label: id })),
+        };
+      },
     },
   }),
 }));
@@ -112,6 +121,7 @@ const FILE = "workers/night/worker.md";
 const open: Array<() => void> = [];
 afterEach(() => {
   act(() => open.splice(0).forEach((close) => close()));
+  daemon.modesGate = daemon.modelsGate = null;
   disposeBooted();
 });
 
@@ -142,7 +152,12 @@ async function openTab(
     }),
     [profilesSkillsRpc.name]: async () => ({ skills: [] }),
   };
-  const mutate = vi.fn(async (input: Mutation) => s.board.mutate(input));
+  /** `gate` holds the board's save; `fail` makes it answer as WorkboardScreen does on an error. */
+  const board = { gate: null as Promise<void> | null, fail: false };
+  const mutate = vi.fn(async (input: Mutation) => {
+    await board.gate;
+    return board.fail ? undefined : s.board.mutate(input);
+  });
   const client = new QueryClient();
   const element = () =>
     createElement(
@@ -211,15 +226,55 @@ async function openTab(
     );
     await act(async () => renderer.update(element()));
   };
+  const remount = async () => {
+    await act(async () => renderer.unmount());
+    await act(async () => {
+      renderer = TestRenderer.create(element());
+    });
+  };
+  const type = (from: string, to: string) =>
+    act(async () => {
+      renderer.root
+        .findAll(
+          (node) =>
+            (node.type as string) === "TextInput" && node.props.value === from,
+        )[0]!
+        .props.onChangeText(to);
+    });
+  const rerender = () => act(async () => renderer.update(element()));
+  const unsaved = () => texts().includes(strings("en").panel.unsaved);
   await press("Agent");
   await settled(() =>
     expect(labels().some((name) => name.startsWith("Thinking: "))).toBe(true),
   );
-  return { s, mutate, texts, labels, pick, save };
+  return {
+    s,
+    mutate,
+    board,
+    texts,
+    labels,
+    button,
+    press,
+    pick,
+    save,
+    settled,
+    remount,
+    rerender,
+    type,
+    unsaved,
+  };
 }
 
 const count = (labels: string[], prefix: string) =>
   labels.filter((name) => name.startsWith(prefix)).length;
+
+const hold = () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  return { gate, release };
+};
+const night = (tab: Awaited<ReturnType<typeof openTab>>) =>
+  tab.s.board.snapshot().orchestrators[0]!;
 
 describe("the Agent card", () => {
   it("has each field and Save once, the target note, and no preset picker without presets", async () => {
@@ -326,5 +381,151 @@ describe("the Agent card", () => {
     await tab.save();
     expect(await readRoot(tab.s.root, FILE)).toContain("thinking: null");
     expect(await readRoot(tab.s.root, FILE)).toContain(OPUS);
+  });
+});
+
+describe("the Agent card's Save against late and failed answers", () => {
+  it("a name saved after a bulk Set agent, over the cached view, keeps the new agent", async () => {
+    const tab = await openTab(OPUS);
+    await act(async () => {
+      await tab.s.board.mutate({
+        action: "orchestrators-set-agent",
+        ids: [night(tab).id],
+        provider: "codex/gpt-5",
+        modeId: null,
+        thinkingOptionId: "high",
+      });
+    });
+    await tab.remount();
+    await tab.press("General");
+    await tab.type("Night", "Night 2");
+    await tab.save();
+    const text = await readRoot(tab.s.root, FILE);
+    expect(text).toContain("name: Night 2");
+    expect(text).toContain("model: codex/gpt-5");
+    expect(text).toContain("thinking: high");
+    // The card shows it too: the view was read again.
+    await tab.press("Agent");
+    await tab.settled(() => expect(tab.labels()).toContain("Provider: codex"));
+    expect(tab.labels()).toContain("Thinking: High");
+  });
+
+  it("a name saved before the board shows the agent just saved keeps that agent", async () => {
+    const tab = await openTab(OPUS);
+    await tab.pick("Provider", "codex");
+    await tab.settled(() => expect(tab.labels()).toContain("Model: gpt-5"));
+    // The board's props still say Opus: nothing re-rendered the tab with a new snapshot.
+    await tab.press("Save");
+    await tab.settled(() => expect(tab.unsaved()).toBe(false));
+    await tab.press("General");
+    await tab.type("Night", "Night 2");
+    await tab.save();
+    const text = await readRoot(tab.s.root, FILE);
+    expect(text).toContain("name: Night 2");
+    expect(text).toContain("model: codex/gpt-5");
+  });
+
+  it("keeps what is edited while Save runs, in the agent and in the form", async () => {
+    const tab = await openTab(OPUS);
+    await tab.pick("Permissions", "bypassPermissions (default)");
+    const { gate, release } = hold();
+    tab.board.gate = gate;
+    await tab.press("Save");
+    await tab.settled(() => expect(tab.mutate).toHaveBeenCalled());
+    await tab.pick("Thinking", "High");
+    await tab.press("General");
+    await tab.type("Night", "Night 2");
+    await tab.press("Agent");
+    release();
+    await tab.settled(() => expect(night(tab).modeId).not.toBe("plan"));
+    await tab.rerender();
+    await tab.settled(() =>
+      expect(tab.button("Save").props.disabled).toBe(false),
+    );
+    expect(tab.labels()).toContain("Thinking: High");
+    expect(await readRoot(tab.s.root, FILE)).not.toMatch(/thinking|Night 2/);
+
+    await tab.save();
+    const text = await readRoot(tab.s.root, FILE);
+    expect(text).toContain("thinking: high");
+    expect(text).toContain("name: Night 2");
+    expect(text).not.toContain("permission: plan");
+  });
+
+  it("going back to the old value while Save writes a new one is an edit", async () => {
+    const tab = await openTab(OPUS);
+    await tab.pick("Permissions", "bypassPermissions (default)");
+    await tab.pick("Thinking", "High");
+    const { gate, release } = hold();
+    const write = daemon.calls[factoryAgentSettingsSaveRpc.name]!;
+    daemon.calls[factoryAgentSettingsSaveRpc.name] = async (input) => {
+      await gate;
+      return write(input);
+    };
+    await tab.press("Save");
+    await tab.pick("Thinking", "medium (inherit factory defaults)");
+    release();
+    await tab.settled(() =>
+      expect(tab.button("Save").props.disabled).toBe(false),
+    );
+    expect(await readRoot(tab.s.root, FILE)).toContain("thinking: high");
+    await tab.save();
+    expect(await readRoot(tab.s.root, FILE)).not.toContain("thinking");
+  });
+
+  it("a failed board save keeps the pending default thinking, and Save again writes it", async () => {
+    const tab = await openTab(`${OPUS}\npreset: deep`, {
+      "presets/deep.yaml": "name: Deep\nthinking: high\n",
+    });
+    await tab.pick("Code delegation", "Off");
+    await tab.pick("Thinking", "Default");
+    tab.board.fail = true;
+    await tab.press("Save");
+    await tab.settled(() => {
+      expect(tab.mutate).toHaveBeenCalledTimes(1);
+      expect(tab.button("Save").props.disabled).toBe(false);
+    });
+    expect(await readRoot(tab.s.root, FILE)).toContain("enabled: false");
+    expect(tab.labels()).toContain("Thinking: Default");
+    expect(tab.unsaved()).toBe(true);
+
+    tab.board.fail = false;
+    await tab.save();
+    const text = await readRoot(tab.s.root, FILE);
+    expect(text).toContain("thinking: null");
+    expect(text).toContain("enabled: false");
+    expect(tab.labels()).toContain("Thinking: Default");
+  });
+
+  it("a thinking picked while the new provider's modes load stays, and Save waits for them", async () => {
+    const tab = await openTab(OPUS);
+    const { gate, release } = hold();
+    daemon.modesGate = gate;
+    await tab.pick("Provider", "codex");
+    await tab.pick("Thinking", "High");
+    expect(tab.button("Save").props.disabled).toBe(true);
+    release();
+    await tab.settled(() =>
+      expect(tab.button("Save").props.disabled).toBe(false),
+    );
+    expect(tab.labels()).toContain("Provider: codex");
+    expect(tab.labels()).toContain("Thinking: High");
+    await tab.save();
+    const text = await readRoot(tab.s.root, FILE);
+    expect(text).toContain("model: codex/gpt-5");
+    expect(text).toContain("thinking: high");
+    expect(text).toContain("permission: full");
+  });
+
+  it("a thinking picked while the new provider's models load stays", async () => {
+    // The old thinking is none of codex's, so the late answer wants to clear it.
+    const tab = await openTab(`${OPUS}\nthinking: low`);
+    const { gate, release } = hold();
+    daemon.modelsGate = gate;
+    await tab.pick("Provider", "codex");
+    await tab.pick("Thinking", "High");
+    release();
+    await tab.settled(() => expect(tab.labels()).toContain("Provider: codex"));
+    expect(tab.labels()).toContain("Thinking: High");
   });
 });

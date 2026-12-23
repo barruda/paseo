@@ -11884,7 +11884,8 @@ CLAUDE_SETTING_SOURCES` to the SDK. Add `recurringTaskSchema`/`recurringViewSche
 ## factory-agent-card: one Agent card in the orchestrator, with three delegation choices
 
 - **Added:** 2026-12-23
-- **Commit:** `custom: one Agent card for the factory's orchestrators`
+- **Commit:** `custom: one Agent card for the factory's orchestrators`, `custom: keep agent edits
+across late and failed saves`
 - **Why:** With the factory active, the Agent tab had two cards with Model and Thinking, both writing
   the same `worker.md` with a Save each, and delegation fields that did not apply.
 - **What:** One card: Provider, Model, Thinking (each can inherit), Permissions and delegation, saved
@@ -11896,8 +11897,9 @@ CLAUDE_SETTING_SOURCES` to the SDK. Add `recurringTaskSchema`/`recurringViewSche
 - **Core files touched:** none (`custom/plugins/power-workboard`).
 - **Re-apply:** `client/worker-agent-settings.tsx` (`useWorkerAgent`, `WorkerAgentCard`), used by
   `OrchestratorTab` in `client/Orchestrators.tsx`; `delegationLine` and `withDelegationMode` in
-  `client/stage-agent.ts`; `PermissionFields` in `client/Profiles.tsx`. Save writes `worker.md`
-  before `orchestrator-save`, which then carries the model just written: the board form's copy may
-  be stale and would revert it.
+  `client/stage-agent.ts`; `PermissionFields` in `client/Profiles.tsx`. Save reads
+  the worker again, writes `worker.md`, and only then sends `orchestrator-save` with the model the
+  file has: the cached view and the board form may be stale and would revert it. The draft holds
+  only the edited fields over the file's, so edits made during a save, or left by a failed one, stay.
 - **Verify:** in the plugin folder, `npx vitest run tests/factory-agent-card.test.ts
 tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestrator's Agent tab.
