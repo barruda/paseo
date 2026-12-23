@@ -1,17 +1,27 @@
 import { expect, it } from "vitest";
 import {
   descriptionRuns,
+  listCardWidth,
   listGridColumns,
   loadListPreferencesFrom,
   saveListPreferencesTo,
 } from "../client/list-card";
 
 it("fits chosen columns with 280px minimum and gaps", () => {
-  expect(listGridColumns(1188, 4)).toBe(4);
-  expect(listGridColumns(1187, 4)).toBe(3);
-  expect(listGridColumns(604, 4)).toBe(2);
-  expect(listGridColumns(603, 4)).toBe(1);
+  expect(listGridColumns(1156, 4)).toBe(4);
+  expect(listGridColumns(1155, 4)).toBe(3);
+  expect(listGridColumns(572, 4)).toBe(2);
+  expect(listGridColumns(571, 4)).toBe(1);
   expect(listGridColumns(2000, 2)).toBe(2);
+});
+it("rounds card width down so the chosen columns always fit in one row", () => {
+  for (const width of [2193, 2208.5, 1600.3, 1156]) {
+    const columns = listGridColumns(width, 4);
+    const card = listCardWidth(width, 4);
+    expect(columns * card + (columns - 1) * 12).toBeLessThanOrEqual(width);
+  }
+  expect(listGridColumns(2193, 4)).toBe(4);
+  expect(listCardWidth(2193, 4)).toBe(539);
 });
 it("removes common markdown while retaining line breaks", () => {
   expect(

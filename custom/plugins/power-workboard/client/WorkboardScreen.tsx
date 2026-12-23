@@ -194,7 +194,7 @@ import { scopeStrings } from "./scope-strings";
 import { ReportsScreen } from "./assistant/ReportsScreen";
 import {
   descriptionRuns,
-  listGridColumns,
+  listCardWidth,
   loadListPreferences,
   saveListPreferences,
 } from "./list-card";
@@ -380,7 +380,7 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
   const [cardMenu, setCardMenu] = useState<CardMenuRequest | null>(null);
   const rootRef = useRef<View>(null);
   const [rootSize, setRootSize] = useState({ width: 0, height: 0 });
-  const [boardWidth, setBoardWidth] = useState(0);
+  const [listWidth, setListWidth] = useState(0);
   const windowSize = useWindowDimensions();
   const menuViewport =
     Platform.OS === "web"
@@ -2035,10 +2035,7 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
         />
       )}
       <View style={styles.boardRow}>
-        <View
-          style={styles.boardArea}
-          onLayout={(event) => setBoardWidth(event.nativeEvent.layout.width)}
-        >
+        <View style={styles.boardArea}>
           {viewMode === "columns" ? (
             <BoardView
               key={props.host.id}
@@ -2349,7 +2346,12 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
                   </Text>
                 </Pressable>
               </View>
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
+              <View
+                style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}
+                onLayout={(event) =>
+                  setListWidth(event.nativeEvent.layout.width)
+                }
+              >
                 {cards
                   .filter((card) =>
                     board.settings.groups.some(
@@ -2364,20 +2366,9 @@ function HostWorkboard(props: PluginSurfaceProps & { initialPage?: Page }) {
                     <View
                       key={card.id}
                       style={{
-                        width: Math.max(
-                          0,
-                          (boardWidth -
-                            32 -
-                            (listGridColumns(
-                              boardWidth,
-                              listPreferences.columns,
-                            ) -
-                              1) *
-                              12) /
-                            listGridColumns(
-                              boardWidth,
-                              listPreferences.columns,
-                            ),
+                        width: listCardWidth(
+                          listWidth,
+                          listPreferences.columns,
                         ),
                       }}
                     >
@@ -4344,7 +4335,7 @@ export function TaskCard({
           />
         </View>
       )}
-      {listView && (
+      {listView && !listView.hideDetails && (
         <View
           style={{
             flexGrow: 1,
@@ -4377,265 +4368,297 @@ export function TaskCard({
           {t.ticketPanel.updated} {shortDate(card.updatedAt, t.locale)}
         </Text>
       )}
-      <View style={styles.cardBottom}>
-        {!listView?.hideDetails &&
-          (isDraft ? (
-            <Text
-              style={[styles.cardMeta, { color: theme.colors.foregroundMuted }]}
-            >
-              {t.noWorkspace}
-            </Text>
-          ) : (
-            <HintButton
-              hint={
-                reasons.length
-                  ? reasons.join(" · ")
-                  : `${t.activity[card.activity]} · ${time}`
-              }
-              accessibilityRole="button"
-              accessibilityLabel={
-                reasons.length
-                  ? `${t.attentionReason}: ${reasons.join(" · ")}`
-                  : `${t.activity[card.activity]} · ${time}`
-              }
-              style={styles.cardFooter}
-            >
-              <Icon
-                name="MessageCircle"
-                size={13}
-                color={activityColor(card.activity, theme)}
-              />
-              <Text
-                style={[
-                  styles.cardMeta,
-                  { color: activityColor(card.activity, theme) },
-                ]}
-              >
-                {t.activity[card.activity]}
-              </Text>
+      {!listView?.hideDetails && (
+        <View style={styles.cardBottom}>
+          {!listView?.hideDetails &&
+            (isDraft ? (
               <Text
                 style={[
                   styles.cardMeta,
                   { color: theme.colors.foregroundMuted },
                 ]}
               >
-                {time}
+                {t.noWorkspace}
               </Text>
-            </HintButton>
-          ))}
-        <View style={styles.cardActions}>
-          {!listView?.hideDetails && card.number > 0 ? (
-            <Text
-              style={[styles.cardMeta, { color: theme.colors.foregroundMuted }]}
-            >
-              {`#${card.number}`}
-            </Text>
-          ) : null}
-          {/* CUSTOM(factory): the pipeline stage chip, `spec · gate` or `implement 2/3`. */}
-          {!listView?.hideDetails && card.stageChip ? (
-            <Text
-              numberOfLines={1}
-              style={[styles.cardMeta, { color: theme.colors.foregroundMuted }]}
-            >
-              {card.stageChip}
-            </Text>
-          ) : null}
-          {!listView?.hideDetails && !isDraft && (
-            <CardAction
-              theme={theme}
-              hint={agentsOpen ? t.hideDetails : t.details}
-              accessibilityRole="button"
-              accessibilityLabel={agentsOpen ? t.hideDetails : t.details}
-              accessibilityState={{ expanded: agentsOpen }}
-              aria-expanded={agentsOpen}
-              onPress={() => setAgentsOpen((value) => !value)}
-              style={({ pressed }) => [
-                styles.iconAction,
-                pressed && { backgroundColor: theme.colors.surface2 },
-              ]}
-            >
-              <Icon
-                name={agentsOpen ? "ChevronUp" : "ChevronDown"}
-                size={14}
-                color={theme.colors.foregroundMuted}
-              />
-            </CardAction>
-          )}
-          {(isDraft || card.binding) && !listView && (
-            <CardAction
-              theme={theme}
-              hint={card.binding ? t.resumeBinding : t.startHint}
-              accessibilityRole="button"
-              accessibilityLabel={card.binding ? t.retry : t.start}
-              disabled={disabled}
-              onPress={onStart}
-              style={({ pressed }) => [
-                styles.startAction,
-                { opacity: disabled ? 0.5 : 1 },
-                pressed && { backgroundColor: theme.colors.surface2 },
-              ]}
-            >
-              <Icon
-                name="Play"
-                size={15}
-                color={
-                  disabled
-                    ? theme.colors.foregroundMuted
-                    : theme.colors.foreground
+            ) : (
+              <HintButton
+                hint={
+                  reasons.length
+                    ? reasons.join(" · ")
+                    : `${t.activity[card.activity]} · ${time}`
                 }
-              />
+                accessibilityRole="button"
+                accessibilityLabel={
+                  reasons.length
+                    ? `${t.attentionReason}: ${reasons.join(" · ")}`
+                    : `${t.activity[card.activity]} · ${time}`
+                }
+                style={styles.cardFooter}
+              >
+                <Icon
+                  name="MessageCircle"
+                  size={13}
+                  color={activityColor(card.activity, theme)}
+                />
+                <Text
+                  style={[
+                    styles.cardMeta,
+                    { color: activityColor(card.activity, theme) },
+                  ]}
+                >
+                  {t.activity[card.activity]}
+                </Text>
+                <Text
+                  style={[
+                    styles.cardMeta,
+                    { color: theme.colors.foregroundMuted },
+                  ]}
+                >
+                  {time}
+                </Text>
+              </HintButton>
+            ))}
+          <View style={styles.cardActions}>
+            {!listView?.hideDetails && card.number > 0 ? (
               <Text
                 style={[
                   styles.cardMeta,
-                  {
-                    color: disabled
-                      ? theme.colors.foregroundMuted
-                      : theme.colors.foreground,
-                  },
+                  { color: theme.colors.foregroundMuted },
                 ]}
               >
-                {card.binding ? t.retry : t.start}
+                {`#${card.number}`}
               </Text>
-            </CardAction>
-          )}
-          {isDraft && !card.binding && (
-            <CardAction
-              theme={theme}
-              hint={t.refineHint}
-              accessibilityRole="button"
-              accessibilityLabel={t.refine}
-              disabled={disabled}
-              onPress={onRefine}
-              style={({ pressed }) => [
-                styles.startAction,
-                { opacity: disabled ? 0.5 : 1 },
-                pressed && { backgroundColor: theme.colors.surface2 },
-              ]}
-            >
-              <Icon
-                name="MessagesSquare"
-                size={15}
-                color={
-                  disabled
-                    ? theme.colors.foregroundMuted
-                    : theme.colors.foreground
-                }
-              />
-              <Text
-                style={[
-                  styles.cardMeta,
-                  {
-                    color: disabled
-                      ? theme.colors.foregroundMuted
-                      : theme.colors.foreground,
-                  },
-                ]}
-              >
-                {board.refinements[card.id] ? t.refineOpen : t.refine}
-              </Text>
-            </CardAction>
-          )}
-          {card.mergedDrafts.map((source) => (
-            <CardAction
-              theme={theme}
-              hint={`${t.detachDraft}: ${source.title}`}
-              key={source.draftId}
-              accessibilityRole="button"
-              accessibilityLabel={`${t.detachDraft}: ${source.title}`}
-              disabled={disabled}
-              onPress={() => onDetachDraft(source.draftId)}
-              style={styles.startAction}
-            >
+            ) : null}
+            {/* CUSTOM(factory): the pipeline stage chip, `spec · gate` or `implement 2/3`. */}
+            {!listView?.hideDetails && card.stageChip ? (
               <Text
                 numberOfLines={1}
                 style={[
                   styles.cardMeta,
-                  { color: theme.colors.foreground, flexShrink: 1 },
+                  { color: theme.colors.foregroundMuted },
                 ]}
               >
-                {t.detachDraft}: {source.title}
+                {card.stageChip}
               </Text>
-            </CardAction>
-          ))}
-          {card.binding && (
+            ) : null}
+            {!listView?.hideDetails && !isDraft && (
+              <CardAction
+                theme={theme}
+                hint={agentsOpen ? t.hideDetails : t.details}
+                accessibilityRole="button"
+                accessibilityLabel={agentsOpen ? t.hideDetails : t.details}
+                accessibilityState={{ expanded: agentsOpen }}
+                aria-expanded={agentsOpen}
+                onPress={() => setAgentsOpen((value) => !value)}
+                style={({ pressed }) => [
+                  styles.iconAction,
+                  pressed && { backgroundColor: theme.colors.surface2 },
+                ]}
+              >
+                <Icon
+                  name={agentsOpen ? "ChevronUp" : "ChevronDown"}
+                  size={14}
+                  color={theme.colors.foregroundMuted}
+                />
+              </CardAction>
+            )}
+            {(isDraft || card.binding) && !listView && (
+              <CardAction
+                theme={theme}
+                hint={card.binding ? t.resumeBinding : t.startHint}
+                accessibilityRole="button"
+                accessibilityLabel={card.binding ? t.retry : t.start}
+                disabled={disabled}
+                onPress={onStart}
+                style={({ pressed }) => [
+                  styles.startAction,
+                  { opacity: disabled ? 0.5 : 1 },
+                  pressed && { backgroundColor: theme.colors.surface2 },
+                ]}
+              >
+                <Icon
+                  name="Play"
+                  size={15}
+                  color={
+                    disabled
+                      ? theme.colors.foregroundMuted
+                      : theme.colors.foreground
+                  }
+                />
+                <Text
+                  style={[
+                    styles.cardMeta,
+                    {
+                      color: disabled
+                        ? theme.colors.foregroundMuted
+                        : theme.colors.foreground,
+                    },
+                  ]}
+                >
+                  {card.binding ? t.retry : t.start}
+                </Text>
+              </CardAction>
+            )}
+            {isDraft && !card.binding && (
+              <CardAction
+                theme={theme}
+                hint={t.refineHint}
+                accessibilityRole="button"
+                accessibilityLabel={t.refine}
+                disabled={disabled}
+                onPress={onRefine}
+                style={({ pressed }) => [
+                  styles.startAction,
+                  { opacity: disabled ? 0.5 : 1 },
+                  pressed && { backgroundColor: theme.colors.surface2 },
+                ]}
+              >
+                <Icon
+                  name="MessagesSquare"
+                  size={15}
+                  color={
+                    disabled
+                      ? theme.colors.foregroundMuted
+                      : theme.colors.foreground
+                  }
+                />
+                <Text
+                  style={[
+                    styles.cardMeta,
+                    {
+                      color: disabled
+                        ? theme.colors.foregroundMuted
+                        : theme.colors.foreground,
+                    },
+                  ]}
+                >
+                  {board.refinements[card.id] ? t.refineOpen : t.refine}
+                </Text>
+              </CardAction>
+            )}
+            {card.mergedDrafts.map((source) => (
+              <CardAction
+                theme={theme}
+                hint={`${t.detachDraft}: ${source.title}`}
+                key={source.draftId}
+                accessibilityRole="button"
+                accessibilityLabel={`${t.detachDraft}: ${source.title}`}
+                disabled={disabled}
+                onPress={() => onDetachDraft(source.draftId)}
+                style={styles.startAction}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.cardMeta,
+                    { color: theme.colors.foreground, flexShrink: 1 },
+                  ]}
+                >
+                  {t.detachDraft}: {source.title}
+                </Text>
+              </CardAction>
+            ))}
+            {card.binding && (
+              <CardAction
+                theme={theme}
+                hint={t.cancelBinding}
+                accessibilityRole="button"
+                accessibilityLabel={t.cancelBinding}
+                disabled={disabled}
+                onPress={onCancelBinding}
+                style={({ pressed }) => [
+                  styles.iconAction,
+                  { opacity: disabled ? 0.5 : 1 },
+                  pressed && { backgroundColor: theme.colors.surface2 },
+                ]}
+              >
+                <Icon name="X" size={15} color={theme.colors.foregroundMuted} />
+              </CardAction>
+            )}
+            {!isDraft && (
+              <CardAction
+                theme={theme}
+                hint={t.notes}
+                accessibilityRole="button"
+                accessibilityLabel={t.notes}
+                disabled={disabled}
+                onPress={onEdit}
+                style={({ pressed }) => [
+                  styles.iconAction,
+                  { opacity: disabled ? 0.5 : 1 },
+                  pressed && { backgroundColor: theme.colors.surface2 },
+                ]}
+              >
+                <Icon
+                  name="FileText"
+                  size={15}
+                  color={theme.colors.foregroundMuted}
+                />
+              </CardAction>
+            )}
             <CardAction
               theme={theme}
-              hint={t.cancelBinding}
+              hint={t.status}
               accessibilityRole="button"
-              accessibilityLabel={t.cancelBinding}
-              disabled={disabled}
-              onPress={onCancelBinding}
+              accessibilityLabel={t.status}
+              disabled={
+                disabled ||
+                pending ||
+                card.binding !== null ||
+                card.archived !== null
+              }
+              onPress={onStatus}
               style={({ pressed }) => [
                 styles.iconAction,
-                { opacity: disabled ? 0.5 : 1 },
-                pressed && { backgroundColor: theme.colors.surface2 },
-              ]}
-            >
-              <Icon name="X" size={15} color={theme.colors.foregroundMuted} />
-            </CardAction>
-          )}
-          {!isDraft && (
-            <CardAction
-              theme={theme}
-              hint={t.notes}
-              accessibilityRole="button"
-              accessibilityLabel={t.notes}
-              disabled={disabled}
-              onPress={onEdit}
-              style={({ pressed }) => [
-                styles.iconAction,
-                { opacity: disabled ? 0.5 : 1 },
+                {
+                  opacity:
+                    disabled || pending || card.binding || card.archived
+                      ? 0.5
+                      : 1,
+                },
                 pressed && { backgroundColor: theme.colors.surface2 },
               ]}
             >
               <Icon
-                name="FileText"
+                name="ArrowRightLeft"
                 size={15}
                 color={theme.colors.foregroundMuted}
               />
             </CardAction>
-          )}
-          <CardAction
-            theme={theme}
-            hint={t.status}
-            accessibilityRole="button"
-            accessibilityLabel={t.status}
-            disabled={
-              disabled ||
-              pending ||
-              card.binding !== null ||
-              card.archived !== null
-            }
-            onPress={onStatus}
-            style={({ pressed }) => [
-              styles.iconAction,
-              {
-                opacity:
-                  disabled || pending || card.binding || card.archived
-                    ? 0.5
-                    : 1,
-              },
-              pressed && { backgroundColor: theme.colors.surface2 },
-            ]}
-          >
-            <Icon
-              name="ArrowRightLeft"
-              size={15}
-              color={theme.colors.foregroundMuted}
-            />
-          </CardAction>
-          {isDraft &&
-            groupKind(card.stage, board.settings.groups) === "canceled" && (
+            {isDraft &&
+              groupKind(card.stage, board.settings.groups) === "canceled" && (
+                <CardAction
+                  theme={theme}
+                  hint={t.archiveDraft}
+                  accessibilityRole="button"
+                  accessibilityLabel={t.archiveDraft}
+                  disabled={disabled}
+                  onPress={onArchive}
+                  style={({ pressed }) => [
+                    styles.iconAction,
+                    { opacity: disabled ? 0.5 : 1 },
+                    pressed && { backgroundColor: theme.colors.surface2 },
+                  ]}
+                >
+                  <Icon
+                    name="Archive"
+                    size={15}
+                    color={theme.colors.foregroundMuted}
+                  />
+                </CardAction>
+              )}
+            {archiveTask && (
               <CardAction
                 theme={theme}
-                hint={t.archiveDraft}
+                hint={t.archiveTask}
                 accessibilityRole="button"
-                accessibilityLabel={t.archiveDraft}
-                disabled={disabled}
-                onPress={onArchive}
+                accessibilityLabel={t.archiveTask}
+                testID={`workboard-archive-task-${card.id}`}
+                disabled={disabled || pending}
+                onPress={archiveTask}
                 style={({ pressed }) => [
                   styles.iconAction,
-                  { opacity: disabled ? 0.5 : 1 },
+                  { opacity: disabled || pending ? 0.5 : 1 },
                   pressed && { backgroundColor: theme.colors.surface2 },
                 ]}
               >
@@ -4646,59 +4669,42 @@ export function TaskCard({
                 />
               </CardAction>
             )}
-          {archiveTask && (
-            <CardAction
-              theme={theme}
-              hint={t.archiveTask}
-              accessibilityRole="button"
-              accessibilityLabel={t.archiveTask}
-              testID={`workboard-archive-task-${card.id}`}
-              disabled={disabled || pending}
-              onPress={archiveTask}
-              style={({ pressed }) => [
-                styles.iconAction,
-                { opacity: disabled || pending ? 0.5 : 1 },
-                pressed && { backgroundColor: theme.colors.surface2 },
-              ]}
-            >
-              <Icon
-                name="Archive"
-                size={15}
-                color={theme.colors.foregroundMuted}
-              />
-            </CardAction>
-          )}
-          {/* CUSTOM(card-open-agent): pin and move live here so the title gets the card's width. */}
-          {card.pinState !== "none" && (
-            <HintButton
-              hint={pinHint}
-              accessibilityRole="button"
-              accessibilityLabel={pinHint}
-              style={styles.iconAction}
-            >
-              <Icon name="Pin" size={13} color={theme.colors.foregroundMuted} />
-            </HintButton>
-          )}
-          {Platform.OS !== "web" && onContextMenu && (
-            <HintButton
-              hint={t.packages.menu}
-              accessibilityRole="button"
-              accessibilityLabel={t.packages.menu}
-              onPress={(event) =>
-                menuAt(event.nativeEvent.pageX, event.nativeEvent.pageY)
-              }
-              style={styles.iconAction}
-            >
-              <Icon
-                name="MoreHorizontal"
-                size={13}
-                color={theme.colors.foregroundMuted}
-              />
-            </HintButton>
-          )}
-          {dragHandle}
+            {/* CUSTOM(card-open-agent): pin and move live here so the title gets the card's width. */}
+            {card.pinState !== "none" && (
+              <HintButton
+                hint={pinHint}
+                accessibilityRole="button"
+                accessibilityLabel={pinHint}
+                style={styles.iconAction}
+              >
+                <Icon
+                  name="Pin"
+                  size={13}
+                  color={theme.colors.foregroundMuted}
+                />
+              </HintButton>
+            )}
+            {Platform.OS !== "web" && onContextMenu && (
+              <HintButton
+                hint={t.packages.menu}
+                accessibilityRole="button"
+                accessibilityLabel={t.packages.menu}
+                onPress={(event) =>
+                  menuAt(event.nativeEvent.pageX, event.nativeEvent.pageY)
+                }
+                style={styles.iconAction}
+              >
+                <Icon
+                  name="MoreHorizontal"
+                  size={13}
+                  color={theme.colors.foregroundMuted}
+                />
+              </HintButton>
+            )}
+            {dragHandle}
+          </View>
         </View>
-      </View>
+      )}
       {listView && listView.actions.length > 0 && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {listView.actions.map((action) => (

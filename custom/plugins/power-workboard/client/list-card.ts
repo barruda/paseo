@@ -77,11 +77,21 @@ export function saveListPreferences(
     return false;
   }
 }
+const minCardWidth = 280;
+const cardGap = 12;
+
+/** Columns that fit in the grid row's own width (it already excludes padding and scrollbar). */
 export function listGridColumns(width: number, chosen: number): number {
   return Math.max(
     1,
-    Math.min(chosen, Math.floor((Math.max(0, width - 32) + 12) / 292)),
+    Math.min(chosen, Math.floor((width + cardGap) / (minCardWidth + cardGap))),
   );
+}
+
+/** Rounded down so subpixel layout never pushes the last card to the next row. */
+export function listCardWidth(width: number, chosen: number): number {
+  const columns = listGridColumns(width, chosen);
+  return Math.max(0, Math.floor((width - (columns - 1) * cardGap) / columns));
 }
 export function descriptionRuns(
   text: string,
