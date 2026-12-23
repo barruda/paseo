@@ -12,6 +12,7 @@ import {
   stalePipelines,
   targetsToApply,
   usedByText,
+  workerSavePlan,
 } from "../client/factory-presets";
 import { startDraft, updateStage } from "../shared/factory/pipeline-edit";
 import type { PipelineFile } from "../shared/factory/schema";
@@ -73,6 +74,24 @@ describe("own fields and saves", () => {
     ).toEqual({ delegation: null });
     expect(agentSettingsPatch({}, { thinking: "high" })).toEqual({
       thinking: "high",
+    });
+  });
+
+  it("workerSavePlan leaves a new explicit default thinking to the orchestrator's save", () => {
+    expect(
+      workerSavePlan({ thinking: "high" }, { thinking: null, model: "a/b" }),
+    ).toEqual({ patch: { model: "a/b" }, nullThinking: true });
+    expect(workerSavePlan({}, { thinking: null })).toEqual({
+      patch: {},
+      nullThinking: true,
+    });
+    expect(workerSavePlan({ thinking: null }, {})).toEqual({
+      patch: { thinking: null },
+      nullThinking: false,
+    });
+    expect(workerSavePlan({ thinking: "high" }, {})).toEqual({
+      patch: { thinking: null },
+      nullThinking: false,
     });
   });
 

@@ -47,7 +47,8 @@ import { pipelineStrings } from "./pipeline-strings"; // CUSTOM(factory)
 // CUSTOM(factory)
 import {
   FactoryTargetNote,
-  WorkerAgentSettings,
+  WorkerAgentCard,
+  useWorkerAgent,
 } from "./worker-agent-settings";
 import { profileStrings } from "./profiles-strings";
 import { ASSISTANT_PROFILE, type SkillSelection } from "../shared/profiles";
@@ -1229,6 +1230,9 @@ export function OrchestratorTab(
   const [subTab, setSubTab] = useState<SubTab>("overview");
   const ps = profileStrings(usePaseoLanguage()); // CUSTOM(agent-profiles)
   const content = useProfileContent(props.id);
+  // CUSTOM(factory): with the factory active, the agent is a draft over the worker's own file.
+  const worker = useWorkerAgent(config, factoryOwnsConfig(board.factory));
+  const [saving, setSaving] = useState(false);
   // Pick up a save from another window only while nothing is being edited here.
   const [dirty, setDirty] = useState(false);
   useEffect(() => {
@@ -1242,7 +1246,8 @@ export function OrchestratorTab(
     );
   const edit = (change: Partial<Draft>) => {
     setDirty(true);
-    setDraft({ ...draft, ...change });
+    // CUSTOM(factory): functional, since the Agent card also edits after reading a provider's modes.
+    setDraft((current) => current && { ...current, ...change });
   };
   const save = async () => {
     const parsed = fromDraft(config.id, draft, config.enabled);
@@ -1255,10 +1260,32 @@ export function OrchestratorTab(
       return;
     }
     setError(null);
+    // CUSTOM(factory): the worker's file first, then the rest of the form with the agent it now
+    // has. An edit of the agent alone is that one write.
+    let orchestrator = parsed.data;
+    let boardSave = true;
+    let boardWrite = false;
+    if (worker.status === "ready") {
+      try {
+        const agent = await worker.save();
+        boardWrite = agent.boardWrite;
+        boardSave = dirty || boardWrite;
+        orchestrator = {
+          ...orchestrator,
+          provider: agent.provider,
+          thinkingOptionId: agent.thinkingOptionId,
+        };
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : String(failure));
+        return;
+      }
+    }
     if (
-      await mutate({ action: "orchestrator-save", orchestrator: parsed.data })
+      !boardSave ||
+      (await mutate({ action: "orchestrator-save", orchestrator }))
     ) {
       setDirty(false);
+      if (worker.status === "ready") await worker.settle();
       // CUSTOM(agent-profiles): the system prompt is saved with the form.
       try {
         await content.save();
@@ -1360,7 +1387,7 @@ export function OrchestratorTab(
             color: theme.colors.foregroundMuted,
           }
         : { text: panel.idle, color: theme.colors.foregroundMuted };
-  const unsaved = dirty || content.touched;
+  const unsaved = dirty || content.touched || worker.dirty;
   const section = (title: string, children: ReactNode) => (
     <View
       style={[
@@ -1668,7 +1695,7 @@ export function OrchestratorTab(
     content,
     skills: draft.skills,
     memory: draft.memory,
-    provider: draft.provider,
+    provider: worker.status === "ready" ? worker.model : draft.provider,
     onSkills: (skills: SkillSelection) => edit({ skills }),
     onMemory: (memory: boolean) => edit({ memory }),
     disabled,
@@ -1679,30 +1706,38 @@ export function OrchestratorTab(
     <>
       {section(
         panel.sections.agent,
-        /* CUSTOM(agent-profiles): selects backed by the daemon's catalog */
-        <AgentFields
-          value={{
-            provider: draft.provider,
-            modeId: draft.modeId,
-            autoAccept: draft.autoAccept,
-            thinkingOptionId: draft.thinkingOptionId,
-          }}
-          onChange={(change) => edit(change)}
-          disabled={disabled}
-          theme={theme}
-          s={ps}
-        />,
-      )}
-      {factoryOwnsConfig(board.factory) && ( // CUSTOM(factory)
-        <WorkerAgentSettings
-          orchestrator={config}
-          theme={theme}
-          onError={(failure) =>
-            setError(
-              failure instanceof Error ? failure.message : String(failure),
-            )
-          }
-        />
+        worker.status === "ready" ? ( // CUSTOM(factory)
+          <WorkerAgentCard
+            worker={worker}
+            permission={{ modeId: draft.modeId, autoAccept: draft.autoAccept }}
+            onPermission={edit}
+            onError={(failure) =>
+              setError(
+                failure instanceof Error ? failure.message : String(failure),
+              )
+            }
+            disabled={disabled}
+            theme={theme}
+          />
+        ) : worker.status === "loading" ? (
+          <Text style={[styles.meta, { color: theme.colors.foregroundMuted }]}>
+            {ps.catalogLoading}
+          </Text>
+        ) : (
+          /* CUSTOM(agent-profiles): selects backed by the daemon's catalog */
+          <AgentFields
+            value={{
+              provider: draft.provider,
+              modeId: draft.modeId,
+              autoAccept: draft.autoAccept,
+              thinkingOptionId: draft.thinkingOptionId,
+            }}
+            onChange={(change) => edit(change)}
+            disabled={disabled}
+            theme={theme}
+            s={ps}
+          />
+        ),
       )}
       {section(
         panel.sections.skillsMemory,
@@ -1759,13 +1794,17 @@ export function OrchestratorTab(
           )}
           <Pressable
             accessibilityRole="button"
-            disabled={disabled || !unsaved}
-            onPress={() => void save()}
+            disabled={disabled || saving || !unsaved}
+            onPress={() => {
+              setSaving(true);
+              void save().finally(() => setSaving(false));
+            }}
             style={({ pressed }) => [
               styles.button,
               {
                 backgroundColor: theme.colors.accent,
-                opacity: disabled || !unsaved ? 0.5 : pressed ? 0.8 : 1,
+                opacity:
+                  disabled || saving || !unsaved ? 0.5 : pressed ? 0.8 : 1,
               },
             ]}
           >

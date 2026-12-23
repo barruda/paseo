@@ -340,7 +340,7 @@ levels chain: stage own, stage preset, worker own, worker preset, `defaults.work
 plugin. The compiler does the flattening, so stamps and agent starts see only effective values and
 the preset id is never hashed. A run whose effective `delegation` is non-empty passes it to the agent as the
 env `PASEO_DELEGATION_OVERRIDE` (JSON), which the plugin merges over the host settings; delegation
-only takes effect on Claude Opus and Fable sessions. A `pm` stage runs in the PM chat, so a `preset`,
+only takes effect on Claude Opus, Fable and Mythos sessions. A `pm` stage runs in the PM chat, so a `preset`,
 `model`, `thinking` or `delegation` on it is a pipeline problem (`pm/worker.md` configures it). `session: continue`
 reuses the role's live agent, which cannot change model or system prompt, so the pipeline
 state records each agent's effective config hash (`agentConfigs`); a stage whose hash differs

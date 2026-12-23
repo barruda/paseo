@@ -11528,8 +11528,8 @@ scope)`) list, read and act only on its projects' tasks, packages, orchestrators
   chosen implementer type's fields, each field with an "Inherit" choice naming the value and where
   it comes from. With no stage selected (or the toolbar's "Defaults & presets") the panel edits
   `defaults.worker` and the presets: create, edit, delete, and "Apply to…" stages, workers and
-  defaults in one commit. The Orchestrators tab's worker form gets the Preset picker and Code
-  delegation in active mode. "(host)" labels show the host's real delegation settings. Presets
+  defaults in one commit. The Orchestrators tab edits the worker's in active mode
+  (see `factory-agent-card`). "(host)" labels show the host's real delegation settings. Presets
   (`presets/<id>.yaml`: name, description, model, thinking, delegation) are named bundles a worker,
   `defaults.worker` or a stage takes with `preset: <id>` (not on `pm` stages; an unknown id is a
   `reference` issue). The compiler flattens each level (own over preset) before the chain, so
@@ -11880,3 +11880,24 @@ CLAUDE_SETTING_SOURCES` to the SDK. Add `recurringTaskSchema`/`recurringViewSche
 - **Re-apply:** On a new upstream release, diff it against the vendor commit and replay the change.
 - **Verify:** `npx vitest run custom/plugins/zerosub/shared/draft.test.ts --bail=1`. In a new
   agent with a ChatGPT model, pick the non-default account and send; the account pill shows it.
+
+## factory-agent-card: one Agent card in the orchestrator, with three delegation choices
+
+- **Added:** 2026-12-23
+- **Commit:** `custom: one Agent card for the factory's orchestrators`
+- **Why:** With the factory active, the Agent tab had two cards with Model and Thinking, both writing
+  the same `worker.md` with a Save each, and delegation fields that did not apply.
+- **What:** One card: Provider, Model, Thinking (each can inherit), Permissions and delegation, saved
+  by the editor's own Save. An edit of the agent alone is one commit. Code delegation is Use global,
+  Off or Custom; only Custom shows fields, the others show one line with the effective values and
+  where they come from. A model that is not Claude Opus, Fable or Mythos shows "Does not apply to
+  this model" and the file keeps its delegation. The preset picker shows once the factory has a
+  preset; "Defaults & presets" in Pipelines creates the first. Without the factory nothing changes.
+- **Core files touched:** none (`custom/plugins/power-workboard`).
+- **Re-apply:** `client/worker-agent-settings.tsx` (`useWorkerAgent`, `WorkerAgentCard`), used by
+  `OrchestratorTab` in `client/Orchestrators.tsx`; `delegationLine` and `withDelegationMode` in
+  `client/stage-agent.ts`; `PermissionFields` in `client/Profiles.tsx`. Save writes `worker.md`
+  before `orchestrator-save`, which then carries the model just written: the board form's copy may
+  be stale and would revert it.
+- **Verify:** in the plugin folder, `npx vitest run tests/factory-agent-card.test.ts
+tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestrator's Agent tab.

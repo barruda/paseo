@@ -802,6 +802,19 @@ export function StageAgentFields({
             />
           </Field>
         </GridItem>
+        <GridItem>
+          <Field label={s.freeThinking} theme={theme}>
+            <CompactInput
+              theme={theme}
+              accessibilityLabel={s.freeThinking}
+              value={thinking ?? ""}
+              onChangeText={(text) =>
+                onChange({ model, thinking: text.trim() || undefined })
+              }
+              placeholder={inheritThinkingLabel}
+            />
+          </Field>
+        </GridItem>
       </FieldGrid>
     );
   if (!catalog.isSuccess)
@@ -920,6 +933,111 @@ export function StageAgentFields({
 }
 
 /** "Skills · All" or "Skills · N": opens the picker, like the composer's Skills/MCPs pill. */
+/**
+ * CUSTOM(factory): the permission of `provider` in the compact kit, with the choices and rules of
+ * AgentFields: an empty mode is full access.
+ */
+export function PermissionFields({
+  provider,
+  value,
+  onChange,
+  disabled,
+  theme,
+  s,
+}: {
+  provider: string;
+  value: Pick<AgentValue, "modeId" | "autoAccept">;
+  onChange(change: Partial<Pick<AgentValue, "modeId" | "autoAccept">>): void;
+  disabled: boolean;
+  theme: Theme;
+  s: ProfileStrings;
+}) {
+  const { providers } = usePaseo();
+  const modes = useQuery({
+    queryKey: ["pwb-catalog", provider, "modes"],
+    enabled: !!provider,
+    gcTime: 0,
+    retry: false,
+    queryFn: async () => {
+      const result = await providers.listModes(provider);
+      if (result.error) throw new Error(result.error);
+      return result.modes ?? [];
+    },
+  });
+  const list = modes.data ?? [];
+  const feature = isFeaturePermissionProvider(provider);
+  const fullMode = fullAccessModeOf(list);
+  const modeLabel = feature ? s.mode : s.permissions;
+  const none = { value: DEFAULT, label: s.providerDefault };
+  const options = list.map((mode) => ({
+    value: mode.id,
+    label:
+      !feature && mode.id === fullMode?.id
+        ? `${mode.label} ${s.permissionDefault}`
+        : mode.label,
+  }));
+  return (
+    <>
+      <FieldGrid>
+        <GridItem>
+          <Field label={modeLabel} theme={theme}>
+            {modes.isError ? (
+              <CompactInput
+                theme={theme}
+                accessibilityLabel={modeLabel}
+                editable={!disabled}
+                value={value.modeId}
+                onChangeText={(modeId) => onChange({ modeId })}
+                placeholder="bypassPermissions"
+              />
+            ) : (
+              <CompactSelect<string>
+                label={modeLabel}
+                theme={theme}
+                disabled={disabled}
+                value={
+                  value.modeId ||
+                  (feature ? undefined : fullMode?.id) ||
+                  DEFAULT
+                }
+                options={withCurrent(
+                  feature || !fullMode ? [none, ...options] : options,
+                  value.modeId,
+                )}
+                onValueChange={(next) =>
+                  onChange({ modeId: next === DEFAULT ? "" : next })
+                }
+              />
+            )}
+          </Field>
+        </GridItem>
+        {feature ? (
+          <GridItem>
+            <Field label={s.permissions} theme={theme}>
+              <CompactSelect<string>
+                label={s.permissions}
+                theme={theme}
+                disabled={disabled}
+                value={value.autoAccept ? "full" : "ask"}
+                options={[
+                  { value: "full", label: s.permissionFull },
+                  { value: "ask", label: s.permissionAsk },
+                ]}
+                onValueChange={(next) =>
+                  onChange({ autoAccept: next === "full" })
+                }
+              />
+            </Field>
+          </GridItem>
+        ) : null}
+      </FieldGrid>
+      <Text style={[styles.meta, { color: theme.colors.foregroundMuted }]}>
+        {s.permissionsHint}
+      </Text>
+    </>
+  );
+}
+
 export function SkillsChip({
   profile,
   value,

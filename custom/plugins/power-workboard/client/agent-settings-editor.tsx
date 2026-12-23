@@ -54,7 +54,7 @@ export type PresetControl = {
 
 const NO_PRESET = "__none";
 
-function PresetPicker({
+export function PresetPicker({
   control,
   theme,
   s,
@@ -154,43 +154,71 @@ export function ModelSettingsEditor({
   preset?: PresetControl;
   noDefaultThinking?: boolean;
 }) {
+  return (
+    <Section title={title} theme={theme}>
+      {preset ? <PresetPicker control={preset} theme={theme} s={s} /> : null}
+      <ModelSettingsFields
+        value={value}
+        inherited={inherited}
+        onChange={onChange}
+        noDefaultThinking={noDefaultThinking}
+        theme={theme}
+        s={s}
+      />
+    </Section>
+  );
+}
+
+/** Provider, Model and Thinking with their Inherit choices, without a section around them. */
+export function ModelSettingsFields({
+  value,
+  inherited,
+  onChange,
+  theme,
+  s,
+  noDefaultThinking,
+}: {
+  value: ModelSettingsValue;
+  inherited: ModelSettingsInherited;
+  onChange(next: ModelSettingsValue): void;
+  theme: Theme;
+  s: PipelineStrings;
+  noDefaultThinking?: boolean;
+}) {
   const text = profileStrings(usePaseoLanguage());
   const inheritedProvider = inherited.model
     ? splitProvider(inherited.model.value).provider
     : undefined;
   return (
-    <Section title={title} theme={theme}>
-      {preset ? <PresetPicker control={preset} theme={theme} s={s} /> : null}
-      <StageAgentFields
-        noDefaultThinking={noDefaultThinking}
-        model={value.model}
-        thinking={value.thinking}
-        inheritedModel={inherited.model?.value}
-        inheritProviderLabel={
-          inherited.model
-            ? inheritLabel(
-                s.inheritValueFrom,
-                inheritedProvider ?? "",
-                inherited.model.source,
-                s,
-              )
-            : s.inherit.replace(" ({preset})", "")
-        }
-        inheritThinkingLabel={
-          inherited.thinking
-            ? inheritLabel(
-                s.inheritValueFrom,
-                inherited.thinking.value ?? text.providerDefault,
-                inherited.thinking.source,
-                s,
-              )
-            : s.inherit.replace(" ({preset})", "")
-        }
-        onChange={(next) => onChange(next)}
-        theme={theme}
-        s={text}
-      />
-    </Section>
+    <StageAgentFields
+      noDefaultThinking={noDefaultThinking}
+      model={value.model}
+      thinking={value.thinking}
+      inheritedModel={inherited.model?.value}
+      inheritProviderLabel={
+        inherited.model
+          ? inheritLabel(
+              s.inheritValueFrom,
+              inheritedProvider ?? "",
+              inherited.model.source,
+              s,
+            )
+          : s.inherit.replace(" ({preset})", "")
+      }
+      inheritThinkingLabel={
+        inherited.thinking
+          ? inheritLabel(
+              s.inheritValueFrom,
+              inherited.thinking.value ?? text.providerDefault,
+              inherited.thinking.source,
+              s,
+            )
+          : s.inherit.replace(" ({preset})", "")
+      }
+      onChange={(next) => onChange(next)}
+      theme={theme}
+      s={text}
+    />
   );
 }
 
@@ -202,40 +230,93 @@ const formatValue = (s: PipelineStrings, value: unknown): string => {
   return text.length > 40 ? `${text.slice(0, 40)}...` : text || "—";
 };
 
+type DelegationProps = {
+  value: FactoryDelegation | undefined;
+  inherited: InheritedDelegation;
+  onChange(next: FactoryDelegation | undefined): void;
+  theme: Theme;
+  s: PipelineStrings;
+};
+
+const effectiveDelegation = (
+  value: FactoryDelegation | undefined,
+  inherited: InheritedDelegation,
+) =>
+  ({
+    ...Object.fromEntries(
+      Object.entries(inherited).map(([key, entry]) => [key, entry.value]),
+    ),
+    ...value,
+  }) as FactoryDelegation;
+
 /**
  * Code delegation: Delegate and Implementer, the fields of the effective implementer type, When
  * and Review, and Advanced. `value` is this level's own partial; `inherited` what each field would
  * take instead; `model` the effective model, for the "does not apply" hint.
  */
 export function CodeDelegationEditor({
+  model,
+  ...props
+}: DelegationProps & { model: string | undefined }) {
+  const { value, inherited, theme, s } = props;
+  const [open, setOpen] = useState(false);
+  const muted = { color: theme.colors.foregroundMuted };
+  const explicit =
+    Object.keys(value ?? {}).length > 0 ||
+    Object.values(inherited).some((entry) => entry.source.kind !== "host");
+  const parts = delegationSummary(effectiveDelegation(value, inherited), s);
+  const summary = `${explicit ? "" : `${s.inheritHostShort} · `}${parts.join(" · ")}`;
+
+  return (
+    <View style={styles.block}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={s.delegation}
+        accessibilityState={{ expanded: open }}
+        onPress={() => setOpen(!open)}
+        style={styles.header}
+      >
+        <Text style={[styles.title, { color: theme.colors.foreground }]}>
+          {`${open ? "▾" : "▸"} ${s.delegation}`}
+        </Text>
+        <Text numberOfLines={1} style={[styles.summary, muted]}>
+          {summary}
+        </Text>
+      </Pressable>
+      {open ? (
+        <>
+          {delegationApplies(model) ? null : (
+            <Text style={[styles.hint, { color: theme.colors.statusWarning }]}>
+              {s.delegationNotApplied}
+            </Text>
+          )}
+          <DelegationFields {...props} />
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+/** The delegation fields themselves. `hideEnabled` leaves out Delegate, for a caller that has its
+ * own control for it. */
+export function DelegationFields({
   value,
   inherited,
   onChange,
-  model,
   theme,
   s,
-}: {
-  value: FactoryDelegation | undefined;
-  inherited: InheritedDelegation;
-  onChange(next: FactoryDelegation | undefined): void;
-  model: string | undefined;
-  theme: Theme;
-  s: PipelineStrings;
-}) {
-  const [open, setOpen] = useState(false);
+  hideEnabled,
+}: DelegationProps & { hideEnabled?: boolean }) {
   const [advanced, setAdvanced] = useState(false);
   const muted = { color: theme.colors.foregroundMuted };
   const set = (
     key: keyof FactoryDelegation,
     next: FactoryDelegation[keyof FactoryDelegation],
   ) => onChange(withDelegationField(value, key, next));
-  const effective = {
-    ...Object.fromEntries(
-      Object.entries(inherited).map(([key, entry]) => [key, entry.value]),
-    ),
-    ...value,
-  } as FactoryDelegation;
-  const visible = visibleDelegationFields(effective);
+  const visible = visibleDelegationFields(
+    effectiveDelegation(value, inherited),
+  );
+  const top = visible.top.filter((key) => !hideEnabled || key !== "enabled");
   const enumLabel = (key: keyof FactoryDelegation, option: string) =>
     key === "implementerRunner"
       ? s.delegationRunners[option as "claude" | "paseo"]
@@ -251,12 +332,6 @@ export function CodeDelegationEditor({
       s,
     );
   };
-  const explicit =
-    Object.keys(value ?? {}).length > 0 ||
-    Object.values(inherited).some((entry) => entry.source.kind !== "host");
-  const parts = delegationSummary(effective, s);
-  const summary = `${explicit ? "" : `${s.inheritHostShort} · `}${parts.join(" · ")}`;
-
   const cell = (key: keyof FactoryDelegation) => {
     const field = DELEGATION_FIELDS.find((entry) => entry.key === key)!;
     const label = s.delegationFields[key];
@@ -318,55 +393,32 @@ export function CodeDelegationEditor({
 
   return (
     <View style={styles.block}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={s.delegation}
-        accessibilityState={{ expanded: open }}
-        onPress={() => setOpen(!open)}
-        style={styles.header}
-      >
-        <Text style={[styles.title, { color: theme.colors.foreground }]}>
-          {`${open ? "▾" : "▸"} ${s.delegation}`}
-        </Text>
-        <Text numberOfLines={1} style={[styles.summary, muted]}>
-          {summary}
-        </Text>
-      </Pressable>
-      {open ? (
+      <FieldGrid>{top.map(cell)}</FieldGrid>
+      {visible.implementer.length ? (
+        <FieldGrid>{visible.implementer.map(cell)}</FieldGrid>
+      ) : null}
+      {visible.when.length ? (
+        <FieldGrid>{visible.when.map(cell)}</FieldGrid>
+      ) : null}
+      {visible.advanced.length ? (
         <>
-          {delegationApplies(model) ? null : (
-            <Text style={[styles.hint, { color: theme.colors.statusWarning }]}>
-              {s.delegationNotApplied}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={s.delegationAdvanced}
+            accessibilityState={{ expanded: advanced }}
+            onPress={() => setAdvanced(!advanced)}
+            style={styles.header}
+          >
+            <Text style={[styles.hint, muted]}>
+              {`${advanced ? "▾" : "▸"} ${s.delegationAdvanced}`}
             </Text>
-          )}
-          <FieldGrid>{visible.top.map(cell)}</FieldGrid>
-          {visible.implementer.length ? (
-            <FieldGrid>{visible.implementer.map(cell)}</FieldGrid>
+          </Pressable>
+          {advanced ? (
+            <FieldGrid>{visible.advanced.map(cell)}</FieldGrid>
           ) : null}
-          {visible.when.length ? (
-            <FieldGrid>{visible.when.map(cell)}</FieldGrid>
-          ) : null}
-          {visible.advanced.length ? (
-            <>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={s.delegationAdvanced}
-                accessibilityState={{ expanded: advanced }}
-                onPress={() => setAdvanced(!advanced)}
-                style={styles.header}
-              >
-                <Text style={[styles.hint, muted]}>
-                  {`${advanced ? "▾" : "▸"} ${s.delegationAdvanced}`}
-                </Text>
-              </Pressable>
-              {advanced ? (
-                <FieldGrid>{visible.advanced.map(cell)}</FieldGrid>
-              ) : null}
-            </>
-          ) : null}
-          <Text style={[styles.hint, muted]}>{s.delegationGlobalWhere}</Text>
         </>
       ) : null}
+      <Text style={[styles.hint, muted]}>{s.delegationGlobalWhere}</Text>
     </View>
   );
 }

@@ -18,11 +18,12 @@ import type { AgentSettingsPatch } from "./factory-presets";
 
 export const FACTORY_VIEW_KEY = ["power-workboard", "factory-pipelines"];
 
-export function useFactoryPipelines() {
+export function useFactoryPipelines(enabled = true) {
   const call = useRpc(factoryPipelinesRpc);
   return useQuery({
     queryKey: FACTORY_VIEW_KEY,
     queryFn: () => call({}),
+    enabled,
     staleTime: 30_000,
   });
 }

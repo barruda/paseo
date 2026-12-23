@@ -92,6 +92,11 @@ export interface PipelineStrings {
   sourceDefault: string;
   delegation: string;
   delegationNotApplied: string;
+  /** The orchestrator's Agent tab: the three delegation choices and its one-line summary. */
+  delegationModes: { global: string; off: string; custom: string };
+  delegationNotForModel: string;
+  delegationRunnerShort: { claude: string; paseo: string };
+  sourceOwn: string;
   on: string;
   off: string;
   delegationFields: Record<
@@ -244,7 +249,8 @@ const en: PipelineStrings = {
   inheritValueFrom: "{value} (inherit {source})",
   inheritHostShort: "Inherit (global)",
   sourceHost: "global",
-  savesToFactory: "Factory is active: Save changes {file} and commits it in git.",
+  savesToFactory:
+    "Factory is active: Save changes {file} and commits it in git.",
   delegationGlobalWhere:
     "Global: Settings → Bruno's Customizations → Delegation (or the caret of the composer's Delegation icon)",
   sessionHint:
@@ -258,7 +264,11 @@ const en: PipelineStrings = {
   sourceDefault: "factory defaults",
   delegation: "Code delegation",
   delegationNotApplied:
-    "Delegation only applies to Claude Opus and Fable sessions; this stage's model will not use it.",
+    "Delegation only applies to Claude Opus, Fable and Mythos sessions; this stage's model will not use it.",
+  delegationModes: { global: "Use global", off: "Off", custom: "Custom" },
+  delegationNotForModel: "Does not apply to this model",
+  delegationRunnerShort: { claude: "Claude subagent", paseo: "Paseo" },
+  sourceOwn: "this orchestrator",
   on: "on",
   off: "off",
   delegationFields: {
@@ -425,7 +435,15 @@ const pt: PipelineStrings = {
   sourceDefault: "padrões da fábrica",
   delegation: "Delegação de código",
   delegationNotApplied:
-    "A delegação só vale para sessões Claude Opus e Fable; o modelo desta etapa não vai usá-la.",
+    "A delegação só vale para sessões Claude Opus, Fable e Mythos; o modelo desta etapa não vai usá-la.",
+  delegationModes: {
+    global: "Usar global",
+    off: "Desligada",
+    custom: "Personalizada",
+  },
+  delegationNotForModel: "Não se aplica a este modelo",
+  delegationRunnerShort: { claude: "Subagente Claude", paseo: "Paseo" },
+  sourceOwn: "este orquestrador",
   on: "ligado",
   off: "desligado",
   delegationFields: {
@@ -591,7 +609,11 @@ const zh: PipelineStrings = {
   sourceDefault: "工厂默认值",
   delegation: "代码委派",
   delegationNotApplied:
-    "委派仅对 Claude Opus 和 Fable 会话生效；此阶段的模型不会使用它。",
+    "委派仅对 Claude Opus、Fable 和 Mythos 会话生效；此阶段的模型不会使用它。",
+  delegationModes: { global: "使用全局", off: "关闭", custom: "自定义" },
+  delegationNotForModel: "不适用于此模型",
+  delegationRunnerShort: { claude: "Claude 子代理", paseo: "Paseo" },
+  sourceOwn: "此编排器",
   on: "开",
   off: "关",
   delegationFields: {

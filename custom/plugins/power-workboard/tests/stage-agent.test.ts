@@ -2,6 +2,10 @@
 import { describe, expect, it } from "vitest";
 import {
   HOST_DELEGATION_DEFAULTS,
+  delegationApplies,
+  delegationLine,
+  delegationMode,
+  implementerModelLabel,
   inheritLabel,
   inheritChain,
   sourceLabel,
@@ -10,6 +14,7 @@ import {
   workerSourceName,
   visibleDelegationFields,
   withDelegationField,
+  withDelegationMode,
 } from "../client/stage-agent";
 import { pipelineStrings } from "../client/pipeline-strings";
 
@@ -266,5 +271,88 @@ describe("stageWorker with a project", () => {
     expect(
       workerSourceName("default", "Default", "tdwey", view.projectWorkers),
     ).toBe("Default");
+  });
+});
+
+describe("the Agent tab's delegation", () => {
+  it("applies to Claude Opus, Fable and Mythos only", () => {
+    for (const model of [
+      "claude/claude-opus-5-6",
+      "claude/claude-fable-5-2",
+      "claude/claude-mythos-5-2",
+      "claude/", // The provider's default is Opus.
+    ])
+      expect(delegationApplies(model), model).toBe(true);
+    for (const model of [
+      "claude/claude-sonnet-5-6",
+      "claude/claude-haiku-5-5",
+      "codex/gpt-6",
+      "opencode/anthropic/claude-opus-5-5",
+    ])
+      expect(delegationApplies(model), model).toBe(false);
+  });
+
+  it("tells and changes the mode", () => {
+    expect(delegationMode(undefined)).toBe("global");
+    expect(delegationMode({})).toBe("global");
+    expect(delegationMode({ enabled: false, when: "balanced" })).toBe("off");
+    expect(delegationMode({ review: false })).toBe("custom");
+
+    const own = { when: "aggressive" as const };
+    expect(withDelegationMode(own, "custom")).toBe(own);
+    const off = withDelegationMode(own, "off");
+    expect(off).toEqual({ when: "aggressive", enabled: false });
+    expect(withDelegationMode(off, "custom")).toEqual({
+      when: "aggressive",
+      enabled: true,
+    });
+    expect(withDelegationMode(own, "global")).toBeUndefined();
+    expect(withDelegationMode(undefined, "custom", own)).toBe(own);
+    expect(withDelegationMode(undefined, "custom")).toEqual({ enabled: true });
+  });
+
+  it("names the implementer's model", () => {
+    expect(implementerModelLabel("claude-sonnet-5-6")).toBe("Sonnet 5.6");
+    expect(implementerModelLabel("claude-opus-5-5[1m]")).toBe("Opus 5.5 [1m]");
+    expect(implementerModelLabel("sonnet")).toBe("Sonnet");
+    expect(implementerModelLabel("gpt-6-luna")).toBe("gpt-6-luna");
+  });
+
+  it("puts the effective values and their origin on one line", () => {
+    const line = (
+      own: Parameters<typeof delegationLine>[0],
+      input: Partial<Parameters<typeof inheritChain>[0]>,
+    ) =>
+      delegationLine(
+        own,
+        inheritChain({ presets: {}, below: [], ...input }).delegation,
+        words,
+      );
+    expect(line(undefined, {})).toBe("Off (global)");
+    expect(line({ enabled: false }, {})).toBe("Off (this orchestrator)");
+    expect(line(undefined, { host: { enabled: true } })).toBe(
+      "Claude subagent · Sonnet · medium · balanced (global)",
+    );
+    expect(
+      line(undefined, {
+        host: { enabled: true, implementerRunner: "paseo" },
+      }),
+    ).toBe("Paseo · claude · balanced (global)");
+    // Own value, own preset, the defaults and the host, one field each.
+    expect(
+      line(
+        { implementerRunner: "claude" },
+        {
+          presets,
+          selfPreset: "deep",
+          below: [
+            { kind: "default", own: { delegation: { when: "aggressive" } } },
+          ],
+          host: { enabled: true, implementerEffort: "low" },
+        },
+      ),
+    ).toBe(
+      "Claude subagent (this orchestrator) · Opus (preset Deep) · low (global) · aggressive (factory defaults)",
+    );
   });
 });

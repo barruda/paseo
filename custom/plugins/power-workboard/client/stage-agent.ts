@@ -306,15 +306,16 @@ export function visibleDelegationFields(
   };
 }
 
-/** Delegation applies to Claude Opus and Fable sessions only. */
+/**
+ * Delegation applies to Claude Opus, Fable and Mythos sessions only. No model is the provider's
+ * default, which is Opus: the rule of `isDelegationEligible` (custom/plugins/delegation).
+ */
 export function delegationApplies(provider: string | undefined): boolean {
   if (!provider) return true; // Unknown: no hint.
   const slash = provider.indexOf("/");
   const name = provider.slice(0, slash === -1 ? undefined : slash);
   const model = slash === -1 ? "" : provider.slice(slash + 1).toLowerCase();
-  return (
-    name === "claude" && (model.includes("opus") || model.includes("fable"))
-  );
+  return name === "claude" && (!model || /opus|fable|mythos/.test(model));
 }
 
 export const DELEGATION_FIELDS = [
@@ -385,4 +386,93 @@ export function delegationSummary(
   if (!parts.length && Object.keys(effective).length)
     parts.push(String(Object.keys(effective).length));
   return parts;
+}
+
+/** The three choices of a worker's delegation in the Agent tab. */
+export type DelegationMode = "global" | "off" | "custom";
+
+export function delegationMode(
+  own: FactoryDelegation | undefined,
+): DelegationMode {
+  if (!own || !Object.keys(own).length) return "global";
+  return own.enabled === false ? "off" : "custom";
+}
+
+/**
+ * `own` moved to a mode. Off keeps the other fields (hidden, never cleared); Custom takes back
+ * `remembered`, what the level had before it went to global.
+ */
+export function withDelegationMode(
+  own: FactoryDelegation | undefined,
+  mode: DelegationMode,
+  remembered?: FactoryDelegation,
+): FactoryDelegation | undefined {
+  if (mode === delegationMode(own)) return own;
+  if (mode === "global") return undefined;
+  if (mode === "off") return { ...own, enabled: false };
+  const base = delegationMode(own) === "global" ? remembered : own;
+  return delegationMode(base) === "custom" ? base : { ...base, enabled: true };
+}
+
+/** `claude-sonnet-5-6` and `sonnet` as "Sonnet 5.6" and "Sonnet"; any other id as it is. */
+export function implementerModelLabel(id: string): string {
+  const match =
+    /^(?:claude-)?(opus|sonnet|haiku|fable|mythos)(?:-(\d+)(?:-(\d{1,2}))?)?(\[\w+\])?$/.exec(
+      id,
+    );
+  if (!match) return id;
+  const [, family, major, minor, suffix] = match;
+  const version = [major, minor].filter(Boolean).join(".");
+  return [family![0]!.toUpperCase() + family!.slice(1), version, suffix]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/**
+ * The effective delegation and where it comes from, in one line. The source closes each run of
+ * values that share it: "Paseo · Sonnet 5.6 · medium · balanced (global)".
+ */
+export function delegationLine(
+  own: FactoryDelegation | undefined,
+  inherited: InheritedDelegation,
+  words: SourceWords & {
+    off: string;
+    sourceOwn: string;
+    delegationRunnerShort: { claude: string; paseo: string };
+  },
+): string {
+  const value = <K extends keyof FactoryDelegation>(key: K) =>
+    own?.[key] ?? inherited[key].value;
+  const part = (key: keyof FactoryDelegation, text: string) => ({
+    text,
+    source:
+      own?.[key] === undefined
+        ? sourceLabel(inherited[key].source, words)
+        : words.sourceOwn,
+  });
+  const paseo = value("implementerRunner") === "paseo";
+  const modelKey = !paseo
+    ? "implementerModel"
+    : value("paseoModel")
+      ? "paseoModel"
+      : "paseoProvider";
+  const effortKey = paseo ? "paseoThinkingOptionId" : "implementerEffort";
+  const parts = value("enabled")
+    ? [
+        part(
+          "implementerRunner",
+          words.delegationRunnerShort[paseo ? "paseo" : "claude"],
+        ),
+        part(modelKey, implementerModelLabel(String(value(modelKey)))),
+        part(effortKey, String(value(effortKey))),
+        part("when", String(value("when"))),
+      ].filter((entry) => entry.text)
+    : [part("enabled", words.off.charAt(0).toUpperCase() + words.off.slice(1))];
+  return parts
+    .map((entry, index) =>
+      parts[index + 1]?.source === entry.source
+        ? entry.text
+        : `${entry.text} (${entry.source})`,
+    )
+    .join(" · ");
 }

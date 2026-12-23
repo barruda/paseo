@@ -75,6 +75,20 @@ export function agentSettingsPatch(
   return patch;
 }
 
+/**
+ * What a worker's save sends. `agent-settings.save` cannot write an explicit null thinking (null
+ * removes the key); `orchestrator-save` can, so a new one is flagged and left out of the patch.
+ */
+export function workerSavePlan(
+  saved: OwnAgent,
+  draft: OwnAgent,
+): { patch: AgentSettingsPatch; nullThinking: boolean } {
+  const patch = agentSettingsPatch(saved, draft);
+  const nullThinking = draft.thinking === null && saved.thinking !== null;
+  if (nullThinking) delete patch.thinking;
+  return { patch, nullThinking };
+}
+
 /** A preset in one line: model · thinking · delegation. */
 export function presetSummary(
   preset: {
