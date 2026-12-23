@@ -36,21 +36,21 @@ import {
 
 /** Which factory file the orchestrator's Save writes, shown in the editor's header. */
 export function FactoryTargetNote({
-  orchestrator,
+  workerId,
   color,
 }: {
-  orchestrator: { id: string; name: string };
+  /** The worker `useWorkerAgent` writes. */
+  workerId: string | null;
   color: string;
 }) {
   const s = usePipelineStrings();
   const view = useFactoryPipelines().data;
-  const id = view?.workers ? factoryWorkerId(orchestrator, view.workers) : null;
-  if (view?.source !== "factory" || !view.root || !id) return null;
+  if (view?.source !== "factory" || !view.root || !workerId) return null;
   return (
     <Text selectable style={{ color, fontSize: 12 }}>
       {s.savesToFactory.replace(
         "{file}",
-        `${view.root}/workers/${id}/worker.md`,
+        `${view.root}/workers/${workerId}/worker.md`,
       )}
     </Text>
   );
@@ -91,24 +91,26 @@ export function useWorkerAgent(
   const view = active ? query.data : undefined;
   const workers = view?.source === "factory" ? view.workers : undefined;
   const name = orchestrator?.name;
-  const found =
-    orchestrator && workers ? factoryWorkerId(orchestrator, workers) : null;
-  // A rename reaches the board before the view, which finds the worker by its name.
-  const known = useRef(found);
-  if (found) known.current = found;
-  const id =
-    found ??
-    (known.current && workers?.[known.current] !== undefined
-      ? known.current
-      : null);
+  // The worker is found by name once, then kept while it exists: a rename reaches the board before
+  // the view, where the new name may be another worker's. For the same reason a view cached before
+  // this tab opened is not searched: `lost` reads it again.
+  const fresh = query.isFetchedAfterMount && !query.isError;
+  const known = useRef<string | null>(null);
+  if (workers && !(known.current && Object.hasOwn(workers, known.current)))
+    known.current =
+      fresh && orchestrator ? factoryWorkerId(orchestrator, workers) : null;
+  const id = workers ? known.current : null;
   const saved: OwnAgent = (id && view?.workerAgents?.[id]?.own) || {};
   // Only the fields edited here, over what the file has: a fresh view fills in the others, and an
   // edit goes only once its own value is written. A key set to undefined goes back to inherit.
-  const [edits, setEdits] = useState<OwnAgent>({});
-  const draft: OwnAgent = { ...saved, ...edits };
+  // `savedNow` is set before useState, which runs the queued updaters that read it.
   const savedNow = useRef(saved);
   savedNow.current = saved;
+  const [edits, setEdits] = useState<OwnAgent>({});
+  const draft: OwnAgent = { ...saved, ...edits };
   const writing = useRef(false);
+  /** What the running save left in the file, which a render may not show yet. */
+  const wrote = useRef<OwnAgent | null>(null);
   /**
    * Edits the fields of `next` that differ from the draft this render shows. A late answer (the
    * models of a provider just picked) never replaces a field changed since.
@@ -144,7 +146,7 @@ export function useWorkerAgent(
   useEffect(() => {
     if (viewAgent !== null && viewAgent !== boardAgent) void refetch();
   }, [boardAgent, viewAgent, refetch]);
-  const lost = active && !!workers && !found;
+  const lost = active && !!workers && !id;
   useEffect(() => {
     if (lost) void refetch();
   }, [lost, name, refetch]);
@@ -162,10 +164,13 @@ export function useWorkerAgent(
     own.model ?? chainOf(own).model?.value ?? "";
   const status: "none" | "loading" | "ready" = id
     ? "ready"
-    : active && (query.isPending || (lost && query.isFetching))
+    : active &&
+        (query.isPending ||
+          (lost && (query.isFetching || !query.isFetchedAfterMount)))
       ? "loading"
       : "none";
   return {
+    id,
     status,
     draft,
     edit,
@@ -191,6 +196,7 @@ export function useWorkerAgent(
     async save() {
       if (!id) throw new Error(WORKER_GONE);
       writing.current = true;
+      wrote.current = null;
       const read = (await refetch({ throwOnError: true })).data;
       const { patch, nullThinking } = workerSavePlan(
         read?.workerAgents?.[id]?.own ?? {},
@@ -204,6 +210,7 @@ export function useWorkerAgent(
       if (!now) throw new Error(WORKER_GONE);
       // An explicit default thinking stays pending until `settle`: the board's save may fail.
       written(edits, keys);
+      wrote.current = now.own;
       return {
         provider: now.model,
         thinkingOptionId: nullThinking ? null : now.thinking,
@@ -213,12 +220,16 @@ export function useWorkerAgent(
     /** After the whole save: reads the file and drops the thinking the board's save wrote. */
     async settle() {
       if (edits.thinking !== null) return;
-      if (!(await refetch()).isError) written(edits, ["thinking"]);
+      const read = await refetch();
+      if (read.isError) return;
+      written(edits, ["thinking"]);
+      wrote.current = (id && read.data?.workerAgents?.[id]?.own) || {};
     },
     /** The save ended, well or not. */
     release() {
       writing.current = false;
-      setEdits((current) => withoutSaved(current, savedNow.current));
+      const own = wrote.current ?? savedNow.current;
+      setEdits((current) => withoutSaved(current, own));
     },
     /** Writes the preset's file; the worker takes it with the next Save. */
     async savePresetAs(name: string) {

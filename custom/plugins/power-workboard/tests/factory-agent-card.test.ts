@@ -154,6 +154,10 @@ async function openTab(
   };
   /** `gate` holds the board's save; `fail` makes it answer as WorkboardScreen does on an error. */
   const board = { gate: null as Promise<void> | null, fail: false };
+  // `files` may add workers: the tab is always Night's.
+  const id = s.board
+    .snapshot()
+    .orchestrators.find((o) => o.name === "Night")!.id;
   const mutate = vi.fn(async (input: Mutation) => {
     await board.gate;
     return board.fail ? undefined : s.board.mutate(input);
@@ -164,7 +168,7 @@ async function openTab(
       QueryClientProvider,
       { client },
       createElement(OrchestratorTab, {
-        id: s.board.snapshot().orchestrators[0]!.id,
+        id,
         board: { ...s.board.snapshot(), factory: s.factory.summary() },
         t: strings("en"),
         theme: { colors: {} } as PluginSurfaceProps["theme"],
@@ -242,6 +246,13 @@ async function openTab(
         .props.onChangeText(to);
     });
   const rerender = () => act(async () => renderer.update(element()));
+  /** The Thinking select of AgentFields, what the tab shows when it knows no worker. */
+  const agentFields = () =>
+    renderer.root.findAll(
+      (node) =>
+        (node.type as string) === "SettingsSelect" &&
+        node.props.label === "Thinking",
+    );
   const unsaved = () => texts().includes(strings("en").panel.unsaved);
   await press("Agent");
   await settled(() =>
@@ -249,6 +260,7 @@ async function openTab(
   );
   return {
     s,
+    id,
     mutate,
     board,
     texts,
@@ -262,6 +274,7 @@ async function openTab(
     rerender,
     type,
     unsaved,
+    agentFields,
   };
 }
 
@@ -274,7 +287,10 @@ const hold = () => {
   return { gate, release };
 };
 const night = (tab: Awaited<ReturnType<typeof openTab>>) =>
-  tab.s.board.snapshot().orchestrators[0]!;
+  tab.s.board.snapshot().orchestrators.find((o) => o.id === tab.id)!;
+
+const DAY_FILE = "workers/day/worker.md";
+const DAY = WORKER("model: claude/claude-sonnet-5-5").replace("Night", "Day");
 
 describe("the Agent card", () => {
   it("has each field and Save once, the target note, and no preset picker without presets", async () => {
@@ -527,5 +543,148 @@ describe("the Agent card's Save against late and failed answers", () => {
     release();
     await tab.settled(() => expect(tab.labels()).toContain("Provider: codex"));
     expect(tab.labels()).toContain("Thinking: High");
+  });
+});
+
+describe("the Agent card after a rename to another worker's name", () => {
+  const rename = async () => {
+    const tab = await openTab(OPUS, { [DAY_FILE]: DAY });
+    await tab.press("General");
+    await tab.type("Night", "Day");
+    await tab.save();
+    expect(night(tab).name).toBe("Day");
+    return tab;
+  };
+  /** Night's file has the new thinking and Day's is untouched. */
+  const onlyNight = async (tab: Awaited<ReturnType<typeof rename>>) => {
+    const text = await readRoot(tab.s.root, FILE);
+    expect(text).toContain("name: Day");
+    expect(text).toContain(OPUS);
+    expect(text).toContain("thinking: high");
+    expect(await readRoot(tab.s.root, DAY_FILE)).toBe(DAY);
+  };
+
+  it("keeps writing its own worker in the same tab, over the cached and the fresh view", async () => {
+    const tab = await rename();
+    await tab.press("Agent");
+    // The view still says "Night" for night, so "Day" would find only the other worker.
+    await tab.settled(() =>
+      expect(tab.labels()).toContain("Model: claude-opus-5-5"),
+    );
+    expect(tab.texts().join("\n")).toContain("~/factory/workers/night/");
+    await tab.pick("Thinking", "High");
+    await tab.save();
+    await onlyNight(tab);
+
+    // Now the view has both workers named "Day".
+    await tab.pick("Code delegation", "Off");
+    await tab.save();
+    expect(await readRoot(tab.s.root, FILE)).toContain("enabled: false");
+    await onlyNight(tab);
+    expect(tab.texts().join("\n")).toContain("~/factory/workers/night/");
+  });
+
+  it("does not take the other worker when the tab opens again over the cached view", async () => {
+    const tab = await rename();
+    await tab.remount();
+    expect(tab.texts().join("\n")).not.toContain("workers/day/");
+    await tab.press("Agent");
+    // Two workers have the name, so the card gives way to the board's own fields, by id.
+    await tab.settled(() => expect(tab.agentFields()).toHaveLength(1));
+    expect(tab.texts().join("\n")).not.toContain("workers/day/");
+    await act(async () => tab.agentFields()[0]!.props.onValueChange("high"));
+    await tab.save();
+    await onlyNight(tab);
+  });
+});
+
+describe("the Agent card's agent-only Save", () => {
+  // The answer comes before or after the write, and React renders it in or out of act.
+  for (const late of [false, true])
+    for (const batched of [false, true])
+      it(`going back to the old value meanwhile is an edit (late ${late}, batched ${batched})`, async () => {
+        const tab = await openTab(OPUS);
+        await tab.pick("Thinking", "High");
+        const { gate, release } = hold();
+        const write = daemon.calls[factoryAgentSettingsSaveRpc.name]!;
+        const called = vi.fn();
+        daemon.calls[factoryAgentSettingsSaveRpc.name] = async (input) => {
+          called();
+          if (!late) await gate;
+          const view = await write(input);
+          if (late) await gate;
+          return view;
+        };
+        await tab.press("Save");
+        await tab.settled(() => expect(called).toHaveBeenCalled());
+        await tab.pick("Thinking", "medium (inherit factory defaults)");
+        const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+        env.IS_REACT_ACT_ENVIRONMENT = batched;
+        try {
+          release();
+          const done = () =>
+            vi.waitFor(() =>
+              expect(tab.button("Save").props.disabled).toBe(false),
+            );
+          if (batched) await act(() => new Promise((r) => setTimeout(r, 300)));
+          await done();
+        } finally {
+          env.IS_REACT_ACT_ENVIRONMENT = true;
+        }
+        expect(await readRoot(tab.s.root, FILE)).toContain("thinking: high");
+        expect(tab.labels()).toContain(
+          "Thinking: medium (inherit factory defaults)",
+        );
+        expect(tab.unsaved()).toBe(true);
+        expect(tab.mutate).not.toHaveBeenCalled();
+        await tab.save();
+        expect(await readRoot(tab.s.root, FILE)).not.toContain("thinking");
+      });
+});
+
+describe("a form already edited when a bulk Set agent runs", () => {
+  const bulk = (tab: Awaited<ReturnType<typeof openTab>>) =>
+    act(async () => {
+      await tab.s.board.mutate({
+        action: "orchestrators-set-agent",
+        ids: [tab.id],
+        provider: "codex/gpt-5",
+        modeId: "full-access",
+        thinkingOptionId: "high",
+        autoAccept: false,
+      });
+    });
+
+  it("saves its own field and leaves the agent and the permission as set", async () => {
+    const tab = await openTab(OPUS);
+    await tab.press("General");
+    await tab.type("Night", "Night 2");
+    await bulk(tab);
+    await tab.rerender();
+    expect(tab.unsaved()).toBe(true);
+    await tab.save();
+    expect(night(tab)).toMatchObject({
+      name: "Night 2",
+      provider: "codex/gpt-5",
+      thinkingOptionId: "high",
+      modeId: "full-access",
+      autoAccept: false,
+    });
+    expect(await readRoot(tab.s.root, FILE)).toContain(
+      "permission: full-access",
+    );
+  });
+
+  it("a permission edited here wins over the bulk one", async () => {
+    const tab = await openTab(OPUS);
+    await tab.pick("Permissions", "bypassPermissions (default)");
+    await bulk(tab);
+    await tab.rerender();
+    await tab.save();
+    expect(night(tab)).toMatchObject({
+      provider: "codex/gpt-5",
+      modeId: "bypassPermissions",
+      autoAccept: false,
+    });
   });
 });

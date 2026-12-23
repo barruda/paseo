@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { PluginSurfaceProps } from "@getpaseo/plugin/client";
 import {
@@ -1222,11 +1222,12 @@ export function OrchestratorTab(
   const { board, t, theme, disabled, mutate } = props;
   const panel = t.panel;
   const config = board.orchestrators.find((o) => o.id === props.id);
-  const [draft, setDraft] = useState<Draft | null>(
-    config ? toDraft(config) : null,
-  );
-  const latestDraft = useRef(draft);
-  latestDraft.current = draft;
+  // Only the fields edited here, over the saved config: a change from elsewhere ("Set agent" for
+  // several, another window) still reaches the others, and a save does not put them back.
+  const [changes, setChanges] = useState<Partial<Draft>>({});
+  const draft: Draft | null = config
+    ? { ...toDraft(config), ...changes }
+    : null;
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [subTab, setSubTab] = useState<SubTab>("overview");
@@ -1235,22 +1236,24 @@ export function OrchestratorTab(
   // CUSTOM(factory): with the factory active, the agent is a draft over the worker's own file.
   const worker = useWorkerAgent(config, factoryOwnsConfig(board.factory));
   const [saving, setSaving] = useState(false);
-  // Pick up a save from another window only while nothing is being edited here.
-  const [dirty, setDirty] = useState(false);
-  useEffect(() => {
-    if (config && !dirty) setDraft(toDraft(config));
-  }, [config, dirty]);
+  const dirty = Object.keys(changes).length > 0;
   if (!config || !draft)
     return (
       <Text style={[styles.empty, { color: theme.colors.foregroundMuted }]}>
         {panel.gone}
       </Text>
     );
-  const edit = (change: Partial<Draft>) => {
-    setDirty(true);
-    // CUSTOM(factory): functional, since the Agent card also edits after reading a provider's modes.
-    setDraft((current) => current && { ...current, ...change });
-  };
+  const edit = (change: Partial<Draft>) =>
+    setChanges((current) => ({
+      ...current,
+      // AgentFields sends its whole value: the fields it did not change are not edits.
+      ...Object.fromEntries(
+        Object.entries(change).filter(
+          ([key, value]) =>
+            key in current || value !== draft[key as keyof Draft],
+        ),
+      ),
+    }));
   const save = async () => {
     const parsed = fromDraft(config.id, draft, config.enabled);
     if (!parsed.success) {
@@ -1285,7 +1288,13 @@ export function OrchestratorTab(
       (await mutate({ action: "orchestrator-save", orchestrator }))
     ) {
       // A field changed while this was being written stays unsaved.
-      if (latestDraft.current === draft) setDirty(false);
+      setChanges((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(
+            ([key, value]) => value !== changes[key as keyof Draft],
+          ),
+        ),
+      );
       if (worker.status === "ready") await worker.settle();
       // CUSTOM(agent-profiles): the system prompt is saved with the form.
       try {
@@ -1820,7 +1829,7 @@ export function OrchestratorTab(
       </View>
       {factoryOwnsConfig(board.factory) && ( // CUSTOM(factory)
         <FactoryTargetNote
-          orchestrator={config}
+          workerId={worker.id}
           color={theme.colors.foregroundMuted}
         />
       )}

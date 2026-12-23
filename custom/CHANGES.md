@@ -11885,7 +11885,8 @@ CLAUDE_SETTING_SOURCES` to the SDK. Add `recurringTaskSchema`/`recurringViewSche
 
 - **Added:** 2026-12-23
 - **Commit:** `custom: one Agent card for the factory's orchestrators`, `custom: keep agent edits
-across late and failed saves`
+across late and failed saves`,
+  `custom: keep the Agent card on its own worker after a rename`
 - **Why:** With the factory active, the Agent tab had two cards with Model and Thinking, both writing
   the same `worker.md` with a Save each, and delegation fields that did not apply.
 - **What:** One card: Provider, Model, Thinking (each can inherit), Permissions and delegation, saved
@@ -11900,6 +11901,9 @@ across late and failed saves`
   `client/stage-agent.ts`; `PermissionFields` in `client/Profiles.tsx`. Save reads
   the worker again, writes `worker.md`, and only then sends `orchestrator-save` with the model the
   file has: the cached view and the board form may be stale and would revert it. The draft holds
-  only the edited fields over the file's, so edits made during a save, or left by a failed one, stay.
+  only the edited fields over the file's, so edits made during a save, or left by a failed one, stay. The
+  form (`changes` in `OrchestratorTab`) works the same way. `useWorkerAgent` finds the worker by
+  name once, in a view read after the tab opened, and keeps it: after a rename the name may be
+  another worker's.
 - **Verify:** in the plugin folder, `npx vitest run tests/factory-agent-card.test.ts
 tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestrator's Agent tab.
