@@ -11907,3 +11907,37 @@ across late and failed saves`,
   another worker's.
 - **Verify:** in the plugin folder, `npx vitest run tests/factory-agent-card.test.ts
 tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestrator's Agent tab.
+
+## assistant-manager: a voice assistant for the Linux desktop on the local model
+
+- **Added:** 2026-12-25
+- **Commit:** `custom: Assistant Manager, a voice assistant on the local model`
+- **Why:** The Project Manager only handles the board. Bruno wanted one key to ask for anything on
+  the machine (apps, sound, files, the browser) without sending it to a cloud model.
+- **What:** Plugin `custom/plugins/assistant-manager`: one chat on the local Qwen through OpenCode,
+  its own `am_*` tools, and an ask/get/stop RPC contract for `bin/ask-assistant-manager`. Its
+  README covers use, tools and the safety rules. The key and popup are in the `gnome-custom`
+  repository (`pa-voice --target assistant-manager`). It is left out of `custom/plugins.json` on
+  purpose: that list installs on every daemon home, and this one drives the personal Brave.
+- **Core files touched:** none.
+- **Re-apply:** `paseo plugin install custom/plugins/assistant-manager --home ~/.paseo` (absolute
+  path), on Personal only. After an OpenCode or Paseo update, check that the agent still
+  denies everything but `paseo_am_*`: the name prefix comes from Paseo's OpenCode bridge.
+- **Verify:** `npx vitest run custom/plugins/assistant-manager --bail=1`. Then
+  `echo "quanta memória livre eu tenho?" | custom/plugins/assistant-manager/bin/ask-assistant-manager`,
+  and ask it to create a terminal: it must say it has no such tool.
+
+## status-summary-opt-out: keep an agent's messages away from the summary model
+
+- **Added:** 2026-12-25
+- **Commit:** `custom: let an agent opt out of the cloud status summary`
+- **Why:** The [status summary](#agent-status-summary-what-each-agent-was-asked-and-where-it-stands-under-the-composer)
+  sends recent messages to Haiku. The Assistant Manager reads the user's screen and pages, and
+  runs on a local model so that this stays on the machine.
+- **What:** An agent with the label `paseo.status-summary: off` gets no summary, so no automatic
+  rename from it either.
+- **Core files touched:** `packages/server/src/server/agent-status-summary.ts` and its test, marked
+  `CUSTOM(status-summary-opt-out)`.
+- **Re-apply:** In `generate`, return early for that label next to the `agent.internal` check.
+- **Verify:** `(cd packages/server && npx vitest run src/server/agent-status-summary.test.ts --bail=1)`.
+  Needs a daemon restart.

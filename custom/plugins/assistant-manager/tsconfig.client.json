@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["client/**/*.tsx", "index.client.tsx", "shared/**/*.ts"],
+  "exclude": ["node_modules"]
+}

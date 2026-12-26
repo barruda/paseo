@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# CUSTOM(assistant-manager): send a message to the Assistant Manager from outside Paseo and print
+# its ack as JSON: {"id","status":"ok|needs-input|error","message","agentId","sentAt","link"}.
+# A plugin RPC lasts at most 25 s, so this polls until the Assistant Manager answers or
+# --timeout passes; still unanswered at --timeout, the ack comes out as status "ok" — the work
+# goes on: "Ainda estou trabalhando; veja a conversa."
+#
+#   ask-assistant-manager [--source NAME] [--timeout SECONDS] [--open] MESSAGE...
+#   echo "MESSAGE" | ask-assistant-manager --source voice
+#   ask-assistant-manager --chat [--open]    # open the conversation; prints {"agentId","link"}
+#   ask-assistant-manager --stop             # stop the turn; prints {"status":"ok","message":"Parado."}
+#
+# Exit code: 0 ok, 2 needs-input, 1 error. --open opens the conversation in the desktop app.
+# The CLI: $PASEO_CLI, else the one of the build the paseo-personal launcher runs, else this
+# checkout's source through npx tsx. It talks to the daemon of $PASEO_HOME (default ~/.paseo).
+set -euo pipefail
+
+source_name="cli"
+timeout_s=90
+open_chat=false
+mode="ask"
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --source) source_name="$2"; shift 2 ;;
+    --timeout) timeout_s="$2"; shift 2 ;;
+    --open) open_chat=true; shift ;;
+    --chat) mode="chat"; shift ;;
+    --stop) mode="stop"; shift ;;
+    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+
+here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+cli=()
+if [[ -n "${PASEO_CLI:-}" ]]; then
+  cli=("$PASEO_CLI")
+else
+  launcher="$HOME/.local/share/applications/paseo-personal.desktop"
+  app=""
+  [[ -f "$launcher" ]] && app="$(grep -m1 '^Exec=' "$launcher" | sed -E 's/.*"([^"]+\/Paseo)".*/\1/')"
+  if [[ -n "$app" && -x "$(dirname "$app")/resources/bin/paseo" ]]; then
+    cli=("$(dirname "$app")/resources/bin/paseo")
+  else
+    root="$(cd "$here/../../../.." && pwd)"
+    cli=(npx --prefix "$root" tsx "$root/packages/cli/src/index.js")
+  fi
+fi
+
+# The result must be a JSON object; ask/ask.get must also carry a status string.
+rpc() {
+  local out
+  out="$("${cli[@]}" plugin rpc assistant-manager "$1" "$2" --json 2>/dev/null)" || return 1
+  jq -e "${3:-type == \"object\" and (.status | type == \"string\")}" >/dev/null 2>&1 <<<"$out" || return 1
+  printf '%s\n' "$out"
+}
+
+fail() {
+  jq -n --arg m "$1" --arg now "$(date -u +%FT%TZ)" \
+    '{id: null, status: "error", message: $m, agentId: null, sentAt: $now, link: null}'
+  exit 1
+}
+
+open_link() {
+  local link
+  link="$(jq -r '.link // empty' <<<"$1")"
+  if $open_chat && [[ -n "$link" ]]; then
+    xdg-open "$link" >/dev/null 2>&1 || true
+  fi
+}
+
+if [[ "$mode" == "chat" ]]; then
+  ack="$(rpc assistant-manager.chat.open '{"fresh": false}' 'type == "object"')" \
+    || fail "Não consegui abrir a conversa do Assistant Manager (o daemon está ligado?)"
+  jq . <<<"$ack"
+  open_link "$ack"
+  exit 0
+fi
+
+if [[ "$mode" == "stop" ]]; then
+  ack="$(rpc assistant-manager.stop '{}' 'type == "object"')" \
+    || fail "Não consegui parar o Assistant Manager (o daemon está ligado?)"
+  agent_id="$(jq -r '.agentId // empty' <<<"$ack")"
+  # `paseo stop <id>` interrupts the agent's turn; it never archives or deletes.
+  if [[ -n "$agent_id" ]]; then
+    "${cli[@]}" stop "$agent_id" >/dev/null 2>&1 || true
+  fi
+  jq -n '{status: "ok", message: "Parado."}'
+  exit 0
+fi
+
+text="${*:-}"
+[[ -n "$text" ]] || text="$(cat)"
+[[ -n "${text//[[:space:]]/}" ]] || { echo "ask-assistant-manager: no message" >&2; exit 1; }
+
+input="$(jq -n --arg t "$text" --arg s "$source_name" '{text: $t, source: $s, waitMs: 25000}')"
+ack="$(rpc assistant-manager.ask "$input")" \
+  || fail "Não consegui chamar o Assistant Manager (o daemon está ligado e a CLI do Paseo é nova o suficiente?)"
+
+deadline=$((SECONDS + timeout_s))
+while [[ "$(jq -r .status <<<"$ack")" == "pending" ]]; do
+  if ((SECONDS >= deadline)); then
+    # Still working: the message is in the chat and the work goes on.
+    ack="$(jq --arg m "Ainda estou trabalhando; veja a conversa." \
+      '.status = "ok" | .message = $m' <<<"$ack")"
+    break
+  fi
+  get="$(jq -n --arg id "$(jq -r .id <<<"$ack")" '{id: $id, waitMs: 25000}')"
+  ack="$(rpc assistant-manager.ask.get "$get")" \
+    || fail "Perdi o daemon enquanto esperava o Assistant Manager"
+done
+
+jq . <<<"$ack"
+open_link "$ack"
+case "$(jq -r .status <<<"$ack")" in
+  ok) exit 0 ;;
+  needs-input) exit 2 ;;
+  *) exit 1 ;;
+esac
