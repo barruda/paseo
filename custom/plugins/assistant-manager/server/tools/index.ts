@@ -1,15 +1,29 @@
 import type { AgentToolDefinition } from "@getpaseo/plugin/server";
 import type { McpClient } from "../mcp-client";
+import type { PhoneLink } from "../phone-link";
+import type { PhoneScreen } from "../phone-screen";
 import type { ToolDeps } from "../tooling";
 import type { GuiGate } from "../gui-policy";
 import { browserTools } from "./browser";
 import { guiTools } from "./gui";
+import { phoneTools } from "./phone";
+import { phoneControlTools } from "./phone-control";
 import { systemTools } from "./system";
+import { windowTools } from "./windows";
 
 export function assistantTools(
   deps: ToolDeps,
   browser: McpClient,
   gate: GuiGate,
+  phone: PhoneScreen,
+  link: PhoneLink,
 ): AgentToolDefinition[] {
-  return [...systemTools(deps), ...browserTools(deps, browser), ...guiTools(deps, gate)];
+  return [
+    ...systemTools(deps),
+    ...browserTools(deps, browser),
+    ...guiTools(deps, gate),
+    ...windowTools(deps, gate),
+    ...phoneTools(deps, phone),
+    ...phoneControlTools(deps, gate, link),
+  ];
 }

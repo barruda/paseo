@@ -9,8 +9,15 @@ tools of this plugin. The voice key and its popup live in
 - Press the deck's wide key, speak, press again to send. Press while it works to stop it.
 - Use the **Assistant Manager** sidebar row, or click the popup's reply, to open the conversation.
 - `echo "abaixa o volume" | bin/ask-assistant-manager`
+- **From the phone:** the Android app **Meu Assistente** (`~/projetos/poe-widget`, folder
+  `assistente/`) talks to the daemon over the LAN. Paseo's dictation does the speech, then the app
+  sends the same `ask` RPC with `source: "phone"`. Permission questions of
+  a message from the phone appear on the phone.
 
 A message sent more than 30 minutes after the last one starts a new conversation.
+
+Simple window commands ("joga pra esquerda") never get here: the voice key runs them by rules, see
+`window_rules.py` in the same folder as `pa-voice`.
 
 ## Models
 
@@ -25,18 +32,21 @@ With any model but Qwen, what you say and what the tools return leaves the machi
 
 ## Tools
 
-| Tool                                                                                              | Does                                                                      | Asks first                                                          |
-| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `am_open_app`, `am_volume`, `am_media`                                                            | Open or focus an app, sound, player                                       | no                                                                  |
-| `am_find_files`                                                                                   | Find files by name under home                                             | no                                                                  |
-| `am_open_file`                                                                                    | Open a file with its app                                                  | programs, scripts, pages, hidden files                              |
-| `am_system_status`                                                                                | Memory, load, disk, GPU                                                   | no                                                                  |
-| `am_look_at_screen`                                                                               | Answer a question about the screen, on the local model                    | no                                                                  |
-| `am_ask_project_manager`                                                                          | Hand work to the Project Manager                                          | always                                                              |
-| `am_windows`                                                                                      | List the open windows                                                     | no                                                                  |
-| `am_app_read`, `am_app_look`                                                                      | Read a window's buttons and fields, or find a point in its picture        | first use of each app                                               |
-| `am_app_do` (several steps at once), `am_app_click`, `am_app_type`, `am_app_key`, `am_app_scroll` | Act on that window                                                        | risky buttons, points found by sight, keys that send, save or close |
-| `am_browser_*`                                                                                    | Open, search, read, click and type in Brave Personal, in a tab of its own | risky clicks, sending text                                          |
+| Tool                                                                                              | Does                                                                                                     | Asks first                                                                               |
+| ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `am_open_app`, `am_volume`, `am_media`                                                            | Open or focus an app, sound, player                                                                      | no                                                                                       |
+| `am_find_files`                                                                                   | Find files by name under home                                                                            | no                                                                                       |
+| `am_open_file`                                                                                    | Open a file with its app                                                                                 | programs, scripts, pages, hidden files                                                   |
+| `am_system_status`                                                                                | Memory, load, disk, GPU                                                                                  | no                                                                                       |
+| `am_look_at_screen`                                                                               | Answer a question about the screen, on the local model                                                   | no                                                                                       |
+| `am_look_at_phone`                                                                                | Answer a question about the phone's screen, sent with the message by the Android app; on the local model | no                                                                                       |
+| `am_phone_read`, `am_phone_do`                                                                    | Read the app open on the phone; open apps, tap, type, scroll                                             | first use of each app but Brave (opening is free), risky buttons, Enter outside a search |
+| `am_ask_project_manager`                                                                          | Hand work to the Project Manager                                                                         | always                                                                                   |
+| `am_windows`                                                                                      | List the open windows                                                                                    | no                                                                                       |
+| `am_app_read`, `am_app_look`                                                                      | Read a window's buttons and fields, or find a point in its picture                                       | first use of each app                                                                    |
+| `am_app_do` (several steps at once), `am_app_click`, `am_app_type`, `am_app_key`, `am_app_scroll` | Act on that window                                                                                       | risky buttons, points found by sight, keys that send, save or close                      |
+| `am_window_arrange`, `am_window_undo`                                                             | Move, tile, maximize or focus windows; put them back                                                     | no                                                                                       |
+| `am_browser_*`                                                                                    | Open, search, read, click and type in Brave Personal, in a tab of its own                                | risky clicks, sending text                                                               |
 
 ## Safety
 
@@ -69,6 +79,14 @@ The limits are in code, so neither the model nor a page it reads can lift them.
   `BLOCKED_APPS` lists equal. Every question and every input step goes through one queue
   (`GuiGate`), so no click can land on Permitir while a question is on screen. A new conversation or
   a stop forgets which apps were allowed.
+
+- **Phone.** Over adb, only for a message that came from its app, and only while it is unlocked and
+  the Depuração por Wi-Fi reaches it. `server/phone-policy.ts` refuses banks, payment, passwords,
+  mail, settings, system dialogs and terminals; a browser is used by the address it shows, so mail
+  and banks stay out there too. Its page is read through the inspection channel adb gives
+  (`server/tools/phone-page.ts`), only the tab on screen. The screen is read before each
+  tap, and again after a question. The app is a client, so what it must do (ask, hide its panel, copy the text to paste,
+  list the apps) rides on the answer it is polling: `server/phone-link.ts`.
 
 ## Limits
 

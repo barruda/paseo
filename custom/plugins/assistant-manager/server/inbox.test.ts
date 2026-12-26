@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Inbox, readTurn, type InboxDeps, type TurnResult } from "./inbox";
+import { Inbox, PHONE_MESSAGE_MAX, readTurn, type InboxDeps, type TurnResult } from "./inbox";
 import { MODELS } from "./models";
 
 const done = (lastMessage: string): TurnResult => ({ status: "idle", error: null, lastMessage });
@@ -37,6 +37,15 @@ describe("Inbox", () => {
       model: "Qwen4 35B",
       link: "paseo://h/s/agent/qwen",
     });
+  });
+
+  it("keeps a long answer with its lines for the phone, and cuts it for the popup", async () => {
+    const reply = `**Preparo**\n${"Misture. ".repeat(60)}fim`;
+    const { deps } = setup({ qwen: async () => done(reply) });
+    const phone = await new Inbox().ask(deps, "oi", 1000, "qwen", PHONE_MESSAGE_MAX);
+    expect(phone.message).toBe(reply.replaceAll("**", ""));
+    const popup = await new Inbox().ask(deps, "oi", 1000, "qwen");
+    expect(popup.message).toHaveLength(300);
   });
 
   it("goes on to the next model after an error or a silence, and says which one answered", async () => {

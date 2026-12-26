@@ -6,6 +6,8 @@ import type { Model } from "./models";
 
 const KEEP = 30;
 const MESSAGE_MAX = 300;
+/** The phone shows the answer in a panel that scrolls, not in a small popup. */
+export const PHONE_MESSAGE_MAX = 2_000;
 const PATIENCE_MS = 30_000;
 
 export interface TurnResult {
@@ -35,13 +37,20 @@ interface Entry {
   answer: AskAnswer;
   /** The key of the model at work. */
   model?: string;
+  messageMax: number;
   settled: Promise<void>;
 }
 
 export class Inbox {
   private entries: Entry[] = [];
 
-  ask(deps: InboxDeps, text: string, waitMs: number, announced?: string): Promise<AskAnswer> {
+  ask(
+    deps: InboxDeps,
+    text: string,
+    waitMs: number,
+    announced?: string,
+    messageMax = MESSAGE_MAX,
+  ): Promise<AskAnswer> {
     const answer: AskAnswer = {
       id: `am-${randomUUID().slice(0, 8)}`,
       status: "pending",
@@ -55,7 +64,7 @@ export class Inbox {
     // A correction goes to the model already at work, which the new message interrupts.
     const working = previous?.answer.status === "pending" ? previous.model : undefined;
     if (previous) settle(previous.answer, "error", "Substituída por outra mensagem.");
-    const entry: Entry = { answer, settled: Promise.resolve() };
+    const entry: Entry = { answer, messageMax, settled: Promise.resolve() };
     entry.settled = this.work(deps, entry, text, working ?? announced, announced);
     this.entries = [entry, ...this.entries].slice(0, KEEP);
     return this.get(answer.id, waitMs);
@@ -100,7 +109,8 @@ export class Inbox {
         if (status !== "error") {
           await deps.answered(model, text, message);
           const surprise = announced !== undefined && announced !== model.key;
-          return settle(answer, status, surprise ? `${model.label}: ${message}` : message);
+          const said = surprise ? `${model.label}: ${message}` : message;
+          return settle(answer, status, said, entry.messageMax);
         }
         await deps.failed(model, message);
         // Another model would repeat what this one already did.
@@ -150,10 +160,10 @@ function reasonOf(error: unknown): string {
 }
 
 /** The first outcome wins: a stopped or replaced message keeps its answer when its turn ends. */
-function settle(answer: AskAnswer, status: AskStatus, message: string): void {
+function settle(answer: AskAnswer, status: AskStatus, message: string, max = MESSAGE_MAX): void {
   if (answer.status !== "pending") return;
   answer.status = status;
-  answer.message = oneLine(message);
+  answer.message = max > MESSAGE_MAX ? paragraphs(message, max) : oneLine(message);
 }
 
 export function readTurn(result: TurnResult): [AskStatus, string] {
@@ -164,6 +174,12 @@ export function readTurn(result: TurnResult): [AskStatus, string] {
   const reply = result.lastMessage?.trim();
   if (!reply) return ["error", "O assistente terminou sem responder."];
   return [reply.endsWith("?") ? "needs-input" : "ok", reply];
+}
+
+/** The panel shows plain text, so the bold marks go. */
+function paragraphs(value: string, max: number): string {
+  const text = value.replaceAll("**", "").trim();
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 function oneLine(value: string): string {

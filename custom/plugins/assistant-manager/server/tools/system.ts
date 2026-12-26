@@ -569,7 +569,7 @@ const VISION_INSTRUCTIONS = [
   "Responda só à pergunta, de forma breve.",
 ].join("\n");
 
-type VisionContent =
+export type VisionContent =
   | { type: "image_url"; image_url: { url: string } }
   | { type: "text"; text: string };
 
@@ -593,7 +593,7 @@ function visionAnswer(data: VisionResponse): string {
   throw new Error("Resposta inválida do modelo de visão.");
 }
 
-async function askVision(
+export async function askVision(
   fetchFn: typeof fetch,
   modelUrl: string,
   content: VisionContent[],

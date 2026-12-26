@@ -5,6 +5,15 @@ import { z } from "zod";
 export const askStatusSchema = z.enum(["pending", "ok", "needs-input", "error"]);
 export type AskStatus = z.infer<typeof askStatusSchema>;
 
+/** Something the phone app has to do before the answer can go on. */
+export const phoneDemandSchema = z.object({
+  id: z.string(),
+  /** Ask the user, take the panel off the screen, copy the text, or list the apps. */
+  kind: z.enum(["confirm", "hide", "copy", "apps"]),
+  text: z.string(),
+});
+export type PhoneDemand = z.infer<typeof phoneDemandSchema>;
+
 export const askAnswerSchema = z.object({
   id: z.string(),
   status: askStatusSchema,
@@ -15,6 +24,8 @@ export const askAnswerSchema = z.object({
   link: z.string().nullable(),
   /** The label of the model that answered. */
   model: z.string().nullable(),
+  /** Only while pending, and only to an app that sent `control`. */
+  demand: phoneDemandSchema.nullable().optional(),
 });
 export type AskAnswer = z.infer<typeof askAnswerSchema>;
 
@@ -29,6 +40,14 @@ export const askRpc = defineRpc({
     source: z.string().max(40).default("cli"),
     /** The key of the model already announced to the user (`models.json`). */
     model: z.string().max(40).optional(),
+    /** A JPEG of the phone's screen, `data` in base64. Only the Android app sends it. */
+    screen: z
+      .object({ mimeType: z.literal("image/jpeg"), data: z.string().min(1).max(4_000_000) })
+      .optional(),
+    /** The app open on the phone, as Android names it. */
+    app: z.object({ package: z.string().max(255), label: z.string().max(100) }).optional(),
+    /** The phone app answers demands (`phoneReplyRpc`), so its screen can be used. */
+    control: z.boolean().default(false),
     waitMs,
   }),
   output: askAnswerSchema,
@@ -38,6 +57,19 @@ export const askGetRpc = defineRpc({
   input: z.object({ id: z.string(), waitMs }),
   output: askAnswerSchema,
 });
+export const phoneReplyRpc = defineRpc({
+  name: "assistant-manager.phone.reply",
+  input: z.object({
+    id: z.string(),
+    allow: z.boolean().optional(),
+    apps: z
+      .array(z.object({ label: z.string().max(200), component: z.string().max(500) }))
+      .max(1_000)
+      .optional(),
+  }),
+  output: z.object({}),
+});
+export type PhoneReply = z.output<typeof phoneReplyRpc.input>;
 export const chatOpenRpc = defineRpc({
   name: "assistant-manager.chat.open",
   input: z.object({ fresh: z.boolean().default(false) }),

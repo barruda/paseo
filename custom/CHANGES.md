@@ -11913,7 +11913,8 @@ tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestr
 
 - **Added:** 2026-12-25
 - **Commit:** `custom: Assistant Manager, a voice assistant on the local model`; mouse and keyboard in
-  `custom: Assistant Manager uses other apps' windows`
+  `custom: Assistant Manager uses other apps' windows`; windows and the phone in
+  `custom: Assistant Manager arranges windows and works from the phone`
 - **Why:** The Project Manager only handles the board. Bruno wanted one key to ask for anything on
   the machine (apps, sound, files, the browser) without sending it to a cloud model.
 - **What:** Plugin `custom/plugins/assistant-manager`: one chat on the local Qwen through OpenCode,
@@ -11924,6 +11925,11 @@ tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestr
   Mouse and keyboard need the GNOME extension `gnome-custom/assistant-input` (a new version loads
   at the next login). The chat runs the local model without thinking, set in the `opencode.json`
   that `server/chat.ts` writes: thinking was most of each answer's time.
+  The Android app `~/projetos/poe-widget/assistente` calls the same `ask` RPC over the LAN with
+  `source: "phone"` and a JPEG of the phone's screen, which `am_look_at_phone` reads.
+  It also uses the phone's apps over adb (`am_phone_*`): `server/phone-policy.ts` has the limits.
+  Each version of the tools has its own chat folder, because OpenCode refuses a changed tool while
+  an old chat of the same folder holds it.
 - **Core files touched:** none.
 - **Re-apply:** `paseo plugin install custom/plugins/assistant-manager --home ~/.paseo` (absolute
   path), on Personal only. After an OpenCode or Paseo update, check that the agent still

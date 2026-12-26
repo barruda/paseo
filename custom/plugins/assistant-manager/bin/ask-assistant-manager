@@ -92,6 +92,29 @@ if [[ "$mode" == "stop" ]]; then
   exit 0
 fi
 
+# The voice key's way: a bundle run by plain node, 0.3 s faster than the CLI. It connects while it
+# waits for the message on stdin, so it can be started before the message exists.
+if [[ -z "${PASEO_CLI:-}" ]] && ! $open_chat; then
+  root="$(cd "$here/../../../.." && pwd)"
+  entry="$root/custom/bin/ask-assistant-manager.entry.ts"
+  bundle="$root/packages/cli/dist/ask-assistant-manager.mjs"
+  if ! command -v node >/dev/null; then
+    export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+    # shellcheck disable=SC1091
+    . "$NVM_DIR/nvm.sh"
+  fi
+  if [[ ! -f "$bundle" || "$entry" -nt "$bundle" || "$root/packages/client/dist" -nt "$bundle" ]]; then
+    (cd "$root" && node_modules/.bin/esbuild "$entry" --bundle --platform=node --format=esm \
+      --target=node22 --minify --log-level=warning --external:bufferutil --external:utf-8-validate \
+      --banner:js='import { createRequire as __bundleRequire } from "node:module"; const require = __bundleRequire(import.meta.url);' \
+      --outfile="$bundle.$$" && mv "$bundle.$$" "$bundle") >&2
+  fi
+  args=(--home "${PASEO_HOME:-$HOME/.paseo}" --source "$source_name" --timeout "$timeout_s")
+  [[ -z "$model" ]] || args+=(--model "$model")
+  if [[ $# -gt 0 ]]; then exec node "$bundle" "${args[@]}" <<<"$*"; fi
+  exec node "$bundle" "${args[@]}"
+fi
+
 text="${*:-}"
 [[ -n "$text" ]] || text="$(cat)"
 [[ -n "${text//[[:space:]]/}" ]] || { echo "ask-assistant-manager: no message" >&2; exit 1; }

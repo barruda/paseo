@@ -25,7 +25,7 @@ const DEFAULT_A11Y_SCRIPT =
 const EXT_DEST = "org.gnome.Shell";
 const EXT_OBJECT = "/dev/bruno/AssistantInput";
 const EXT_INTERFACE = "dev.bruno.AssistantInput";
-const EXT_TIMEOUT_MS = 10_000;
+export const EXT_TIMEOUT_MS = 10_000;
 /** 2000 characters, the most the extension takes. */
 const EXT_TYPE_TIMEOUT_MS = 30_000;
 const STOP_TIMEOUT_MS = 2_000;
@@ -217,7 +217,7 @@ async function extensionCall(
 }
 
 /** An action method answers (b ok, s reason); a false ok carries the reason to throw. */
-async function callAction(
+export async function callAction(
   exec: Exec,
   method: string,
   args: readonly string[],
