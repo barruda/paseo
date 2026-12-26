@@ -7,8 +7,8 @@ A voice assistant for this Linux desktop. It is a normal Paseo chat on the local
 
 ## Talk to it
 
-- Hold the deck's wide key for 1 s, speak, press again to send. Press while it works to stop it.
-- Tap the wide key, or use the **Assistant Manager** sidebar row, to open the conversation.
+- Press the deck's wide key, speak, press again to send. Press while it works to stop it.
+- Use the **Assistant Manager** sidebar row, or click the popup's reply, to open the conversation.
 - `echo "abaixa o volume" | bin/ask-assistant-manager`
 
 A message sent more than 30 minutes after the last one starts a new conversation.
@@ -55,6 +55,9 @@ Permitir on its own request, so that needs a consent it cannot reach first.
 - Strata answers one request at a time. While a coding agent uses the local model, the assistant
   waits in the same queue.
 - Strata reads pictures on the CPU on this GPU, so looking at the screen takes seconds.
+
+- Dictating through a Bluetooth speaker's own microphone puts it in call mode, with a volume of its
+  own, until about 2 s after the recording. `am_volume` waits for that to end, or the change is lost.
 
 ## Check
 

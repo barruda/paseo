@@ -2,6 +2,7 @@
 import { mkdtemp, readFile, realpath, rm, stat, statfs } from "node:fs/promises";
 import { cpus, homedir, loadavg, tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import type { AgentToolDefinition } from "@getpaseo/plugin/server";
 import { stdoutOf, type Exec, type ExecOptions } from "../exec";
@@ -19,6 +20,8 @@ export interface SystemOptions {
   modelUrl?: string;
   /** screen.py location; the bundled plugin may not keep the source tree around. */
   screenScript?: string;
+  /** How often to check that a Bluetooth speaker left call mode. */
+  callModePollMs?: number;
 }
 
 export const DEFAULT_MODEL_URL = "http://127.0.0.1:8091/v1/chat/completions";
@@ -190,7 +193,38 @@ function volumeText(state: VolumeState): string {
   return state.muted ? `Volume em ${state.percent}% (sem som).` : `Volume em ${state.percent}%.`;
 }
 
-function volumeTool(deps: ToolDeps): AgentToolDefinition {
+const BLUEZ_PROFILE = /api\.bluez5\.profile = "([^"]+)"/;
+const CALL_MODE_WAIT_MS = 5_000;
+const CALL_MODE_POLL_MS = 200;
+
+async function bluetoothProfile(exec: Exec, signal: AbortSignal): Promise<string> {
+  try {
+    const node = await exec(WPCTL, ["inspect", AUDIO_SINK], {
+      signal,
+      timeoutMs: WPCTL_TIMEOUT_MS,
+    });
+    return BLUEZ_PROFILE.exec(node)?.[1] ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Dictating through a Bluetooth speaker's own microphone puts it in call mode, which has its own
+ * volume, and it stays there about 2 s after the recording. A volume set meanwhile is lost when it
+ * goes back to music mode, so wait for that. In a real call it never comes back: go on after 5 s.
+ */
+async function leaveCallMode(exec: Exec, signal: AbortSignal, pollMs: number): Promise<void> {
+  if (!(await bluetoothProfile(exec, signal)).startsWith("headset")) return;
+  const deadline = Date.now() + CALL_MODE_WAIT_MS;
+  while (Date.now() < deadline) {
+    await sleep(pollMs, undefined, { signal });
+    // Between the two modes the default output is briefly another device, with no profile.
+    if ((await bluetoothProfile(exec, signal)).startsWith("a2dp")) return;
+  }
+}
+
+function volumeTool(deps: ToolDeps, callModePollMs: number): AgentToolDefinition {
   return tool(deps, {
     name: "am_volume",
     description:
@@ -211,14 +245,15 @@ function volumeTool(deps: ToolDeps): AgentToolDefinition {
     run: async (input, call) => {
       const wpctl = (args: string[]) =>
         deps.exec(WPCTL, args, { signal: call.signal, timeoutMs: WPCTL_TIMEOUT_MS });
+      if (input.action === "set" && input.percent === undefined)
+        throw new Error("Diga a porcentagem do volume.");
+      await leaveCallMode(deps.exec, call.signal, callModePollMs);
       switch (input.action) {
         case "get":
           return volumeText(parseVolume(await wpctl(["get-volume", AUDIO_SINK])));
-        case "set": {
-          if (input.percent === undefined) throw new Error("Diga a porcentagem do volume.");
+        case "set":
           await wpctl(["set-volume", "-l", "1.0", AUDIO_SINK, `${input.percent}%`]);
           break;
-        }
         case "up":
           await wpctl(["set-volume", "-l", "1.0", AUDIO_SINK, `${input.percent ?? 10}%+`]);
           break;
@@ -709,7 +744,7 @@ export function systemTools(deps: ToolDeps, options: SystemOptions = {}): AgentT
   };
   return [
     openAppTool(deps, settings.appDirs),
-    volumeTool(deps),
+    volumeTool(deps, options.callModePollMs ?? CALL_MODE_POLL_MS),
     mediaTool(deps),
     findFilesTool(deps, homeDir),
     openFileTool(deps, homeDir),

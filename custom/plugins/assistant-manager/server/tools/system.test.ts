@@ -198,13 +198,42 @@ describe("am_volume", () => {
     (call) =>
       call.args[0] === "get-volume" ? `Volume: ${level}` : "";
 
+  /** Without the look at the output's Bluetooth mode, which has its own test. */
+  const volumeCalls = (calls: Parameters<typeof callShape>[0]) =>
+    callShape(calls).filter((call) => call.args[0] !== "inspect");
+
+  it("waits for a Bluetooth speaker to leave call mode before changing it", async () => {
+    // What the LG speaker did after a dictation: call mode, a moment on HDMI, then music mode.
+    const modes = [
+      'api.bluez5.profile = "headset-head-unit"',
+      "",
+      'api.bluez5.profile = "a2dp-sink"',
+    ];
+    const seen: string[] = [];
+    const h = harness({
+      exec: (call) => {
+        if (call.args[0] === "inspect") {
+          seen.push("inspect");
+          return modes.length > 1 ? (modes.shift() ?? "") : modes[0];
+        }
+        seen.push(call.args[0]);
+        return call.args[0] === "get-volume" ? "Volume: 0.25" : "";
+      },
+    });
+    await runTool(systemTools(h.deps, { homeDir: home, callModePollMs: 1 }), "am_volume", {
+      action: "set",
+      percent: 25,
+    });
+    expect(seen).toEqual(["inspect", "inspect", "inspect", "set-volume", "get-volume"]);
+  });
+
   it("reads the volume", async () => {
     const h = harness({ exec: volumeBehavior("0.46") });
     const result = await runTool(systemTools(h.deps, { homeDir: home }), "am_volume", {
       action: "get",
     });
     expect(result.text).toBe("Volume em 46%.");
-    expect(callShape(h.calls)).toEqual([{ file: "wpctl", args: ["get-volume", SINK] }]);
+    expect(volumeCalls(h.calls)).toEqual([{ file: "wpctl", args: ["get-volume", SINK] }]);
   });
 
   it("reports the muted state", async () => {
@@ -222,7 +251,7 @@ describe("am_volume", () => {
       percent: 30,
     });
     expect(result.text).toBe("Volume em 30%.");
-    expect(callShape(h.calls)).toEqual([
+    expect(volumeCalls(h.calls)).toEqual([
       { file: "wpctl", args: ["set-volume", "-l", "1.0", SINK, "30%"] },
       { file: "wpctl", args: ["get-volume", SINK] },
     ]);
@@ -241,16 +270,16 @@ describe("am_volume", () => {
   it("raises by 10% by default and by the given percent otherwise", async () => {
     const h = harness({ exec: volumeBehavior("0.5") });
     await runTool(systemTools(h.deps, { homeDir: home }), "am_volume", { action: "up" });
-    expect(h.calls[0].args).toContain("10%+");
+    expect(volumeCalls(h.calls)[0].args).toContain("10%+");
     const h2 = harness({ exec: volumeBehavior("0.5") });
     await runTool(systemTools(h2.deps), "am_volume", { action: "up", percent: 5 });
-    expect(h2.calls[0].args).toContain("5%+");
+    expect(volumeCalls(h2.calls)[0].args).toContain("5%+");
   });
 
   it("lowers by 10% by default", async () => {
     const h = harness({ exec: volumeBehavior("0.5") });
     await runTool(systemTools(h.deps, { homeDir: home }), "am_volume", { action: "down" });
-    expect(h.calls[0].args).toContain("10%-");
+    expect(volumeCalls(h.calls)[0].args).toContain("10%-");
   });
 
   it("mutes and reads the volume back", async () => {
@@ -259,7 +288,7 @@ describe("am_volume", () => {
       action: "mute",
     });
     expect(result.text).toBe("Volume em 46% (sem som).");
-    expect(callShape(h.calls)).toEqual([
+    expect(volumeCalls(h.calls)).toEqual([
       { file: "wpctl", args: ["set-mute", SINK, "1"] },
       { file: "wpctl", args: ["get-volume", SINK] },
     ]);
