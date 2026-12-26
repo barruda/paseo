@@ -178,6 +178,16 @@ describe("AgentStatusSummaries", () => {
     });
   });
 
+  // CUSTOM(status-summary-opt-out)
+  it("never sends an agent labeled off to the model", async () => {
+    manager.agent = { ...manager.agent, labels: { "paseo.status-summary": "off" } } as ManagedAgent;
+    manager.emit("turn_started");
+    await vi.advanceTimersByTimeAsync(5_000);
+    manager.emit("turn_completed");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
   it("skips the model when nothing changed since the last summary", async () => {
     manager.emit("turn_completed");
     await vi.advanceTimersByTimeAsync(3_000);

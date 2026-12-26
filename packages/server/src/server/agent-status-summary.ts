@@ -26,6 +26,11 @@ const RUNNING_REFRESH_MS = 3 * 60_000;
 /** Each summary starts a `claude` process, so a burst of turn ends waits its turn. */
 const MAX_CONCURRENT = 2;
 const SUMMARY_MODEL = "haiku";
+/**
+ * CUSTOM(status-summary-opt-out): an agent labeled "off" never has its messages sent to the summary
+ * model. The local-model assistant uses it: it reads the user's screen and pages.
+ */
+export const STATUS_SUMMARY_LABEL = "paseo.status-summary";
 /** CUSTOM(session-auto-rename): a session's generated name is at most this many words. */
 const AUTO_RENAME_MAX_WORDS = 2;
 /**
@@ -321,7 +326,7 @@ export class AgentStatusSummaries {
   private async generate(agentId: string): Promise<void> {
     const { agentManager, logger } = this.options;
     const agent = agentManager.getAgent(agentId);
-    if (!agent || agent.internal) {
+    if (!agent || agent.internal || agent.labels?.[STATUS_SUMMARY_LABEL] === "off") {
       this.agents.delete(agentId);
       return;
     }
