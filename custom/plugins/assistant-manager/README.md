@@ -1,8 +1,7 @@
 # Assistant Manager
 
-A voice assistant for this Linux desktop. It is a normal Paseo chat on the local model
-(`opencode/local/qwen4-35b-a3b-ud-iq3_xxs`, served by Strata on port 8091) that can only use the
-`am_*` tools of this plugin. The voice key and its popup live in
+A voice assistant for this Linux desktop. It is a normal Paseo chat that can only use the `am_*`
+tools of this plugin. The voice key and its popup live in
 `~/projetos/gnome-custom/projects-assistant-voice` (`pa-voice --target assistant-manager`).
 
 ## Talk to it
@@ -12,6 +11,17 @@ A voice assistant for this Linux desktop. It is a normal Paseo chat on the local
 - `echo "abaixa o volume" | bin/ask-assistant-manager`
 
 A message sent more than 30 minutes after the last one starts a new conversation.
+
+## Models
+
+`server/models.ts` holds the order: the local Qwen while Strata is on and nobody else is using it,
+then DeepSeek Free, Opus 5.6 and Sol 6.2 (through OpenCode, `opencode auth login`). A model that
+fails, or stays silent for 30 s, rests for 5 minutes (30 after a usage limit) and the next one gets
+the message, unless a tool already ran. When all are out, the message waits for the local one.
+Each model has its own chat; a change of model carries only the last exchange. The popup names the
+model before you speak, from `models.json`, and the answer names it when it was another.
+
+With any model but Qwen, what you say and what the tools return leaves the machine.
 
 ## Tools
 
@@ -32,6 +42,9 @@ The limits are in code, so neither the model nor a page it reads can lift them.
 - **Only our tools.** `server/chat.ts` writes an OpenCode agent that denies `*` and allows
   `paseo_am_*`. That removes OpenCode's shell and file tools and also Paseo's own
   (`create_terminal`, `create_agent`), which would be a way around it.
+- **Opus runs in Claude Code**, which has no such file. It starts with no tools and no user settings,
+  only our tools are pre-approved, and the plugin denies every permission it asks for.
+- **One chat at work.** A chat that was given up on may still be running; its tools are refused.
 - **Consent.** `server/guard.ts` shows a desktop notification with Permitir and Negar. Closing it,
   60 s without an answer, or any failure means no (`server/consent.py`, which talks to GNOME
   directly because `notify-send` 0.8.6 shows no buttons here). Its text is built by the code from the parsed
@@ -52,8 +65,6 @@ Permitir on its own request, so that needs a consent it cannot reach first.
 
 ## Limits
 
-- Strata answers one request at a time. While a coding agent uses the local model, the assistant
-  waits in the same queue.
 - Strata reads pictures on the CPU on this GPU, so looking at the screen takes seconds.
 
 - Dictating through a Bluetooth speaker's own microphone puts it in call mode, with a volume of its

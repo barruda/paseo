@@ -2,9 +2,11 @@
 // `ask` starts the turn and `get` waits for its answer. Kept in memory: a reload starts it empty.
 import { randomUUID } from "node:crypto";
 import type { AskAnswer, AskStatus } from "../shared/contract";
+import type { Model } from "./models";
 
 const KEEP = 30;
 const MESSAGE_MAX = 300;
+const PATIENCE_MS = 30_000;
 
 export interface TurnResult {
   status: "idle" | "error" | "permission" | "timeout";
@@ -13,21 +15,33 @@ export interface TurnResult {
 }
 
 export interface InboxDeps {
-  openChat(): Promise<string>;
+  /** The models to try, best first; `first` was announced to the user or is already at work. */
+  candidates(first?: string): Promise<Model[]>;
+  /** Opens the model's chat, makes it the one allowed to act, and returns the text to send. */
+  prepare(model: Model, text: string): Promise<{ agentId: string; text: string }>;
   /** Sends the text and resolves when that turn ends. */
   run(agentId: string, text: string): Promise<TurnResult>;
+  /** How many tools the chat at work has used on this message. */
+  toolsUsed(): number;
+  answered(model: Model, text: string, reply: string): Promise<void>;
+  /** The model failed: rest it and close its chat. */
+  failed(model: Model, reason: string): Promise<void>;
   link(agentId: string): string | null;
+  /** A model silent for this long is given up on, unless it is the last one. */
+  patienceMs?: number;
 }
 
 interface Entry {
   answer: AskAnswer;
+  /** The key of the model at work. */
+  model?: string;
   settled: Promise<void>;
 }
 
 export class Inbox {
   private entries: Entry[] = [];
 
-  ask(deps: InboxDeps, text: string, waitMs: number): Promise<AskAnswer> {
+  ask(deps: InboxDeps, text: string, waitMs: number, announced?: string): Promise<AskAnswer> {
     const answer: AskAnswer = {
       id: `am-${randomUUID().slice(0, 8)}`,
       status: "pending",
@@ -35,11 +49,14 @@ export class Inbox {
       agentId: null,
       sentAt: new Date().toISOString(),
       link: null,
+      model: null,
     };
-    const previous = this.entries[0]?.answer;
-    if (previous?.status === "pending")
-      settle(previous, "error", "Substituída por outra mensagem.");
-    const entry: Entry = { answer, settled: this.work(deps, answer, text) };
+    const previous = this.entries[0];
+    // A correction goes to the model already at work, which the new message interrupts.
+    const working = previous?.answer.status === "pending" ? previous.model : undefined;
+    if (previous) settle(previous.answer, "error", "Substituída por outra mensagem.");
+    const entry: Entry = { answer, settled: Promise.resolve() };
+    entry.settled = this.work(deps, entry, text, working ?? announced, announced);
     this.entries = [entry, ...this.entries].slice(0, KEEP);
     return this.get(answer.id, waitMs);
   }
@@ -64,18 +81,72 @@ export class Inbox {
       if (answer.status === "pending") settle(answer, "ok", "Parado.");
   }
 
-  private async work(deps: InboxDeps, answer: AskAnswer, text: string): Promise<void> {
+  private async work(
+    deps: InboxDeps,
+    entry: Entry,
+    text: string,
+    first: string | undefined,
+    announced: string | undefined,
+  ): Promise<void> {
+    const { answer } = entry;
     try {
-      const agentId = await deps.openChat();
-      answer.agentId = agentId;
-      answer.link = deps.link(agentId);
-      const result = await deps.run(agentId, text);
-      const [status, message] = readTurn(result);
-      settle(answer, status, message);
+      const models = await deps.candidates(first);
+      for (const [index, model] of models.entries()) {
+        const last = index === models.length - 1;
+        entry.model = model.key;
+        const result = await this.attempt(deps, answer, model, text, last);
+        if (answer.status !== "pending") return; // Stopped or replaced meanwhile.
+        const [status, message] = readTurn(result);
+        if (status !== "error") {
+          await deps.answered(model, text, message);
+          const surprise = announced !== undefined && announced !== model.key;
+          return settle(answer, status, surprise ? `${model.label}: ${message}` : message);
+        }
+        await deps.failed(model, message);
+        // Another model would repeat what this one already did.
+        if (last || deps.toolsUsed() > 0) return settle(answer, "error", message);
+      }
     } catch (error) {
-      settle(answer, "error", error instanceof Error ? error.message : String(error));
+      settle(answer, "error", reasonOf(error));
     }
   }
+
+  private async attempt(
+    deps: InboxDeps,
+    answer: AskAnswer,
+    model: Model,
+    text: string,
+    last: boolean,
+  ): Promise<TurnResult> {
+    let timer: ReturnType<typeof setInterval> | undefined;
+    try {
+      const chat = await deps.prepare(model, text);
+      if (answer.status !== "pending") return failure("Parado.");
+      answer.agentId = chat.agentId;
+      answer.link = deps.link(chat.agentId);
+      answer.model = model.label;
+      const turn = deps.run(chat.agentId, chat.text);
+      if (last) return await turn;
+      const silent = new Promise<TurnResult>((resolve) => {
+        timer = setInterval(() => {
+          if (deps.toolsUsed() === 0) resolve(failure(`${model.label} não respondeu.`));
+        }, deps.patienceMs ?? PATIENCE_MS);
+      });
+      return await Promise.race([turn, silent]);
+    } catch (error) {
+      return failure(reasonOf(error));
+    } finally {
+      clearInterval(timer);
+    }
+  }
+}
+
+function failure(error: string): TurnResult {
+  return { status: "error", error, lastMessage: null };
+}
+
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /** The first outcome wins: a stopped or replaced message keeps its answer when its turn ends. */

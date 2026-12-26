@@ -1,73 +1,93 @@
 import { describe, expect, it } from "vitest";
 import { Inbox, readTurn, type InboxDeps, type TurnResult } from "./inbox";
+import { MODELS } from "./models";
 
 const done = (lastMessage: string): TurnResult => ({ status: "idle", error: null, lastMessage });
+const failed = (error: string): TurnResult => ({ status: "error", error, lastMessage: null });
+const never = new Promise<TurnResult>(() => {});
 
-function deps(run: InboxDeps["run"]): InboxDeps {
-  return { openChat: async () => "agent-1", run, link: (id) => `paseo://h/s/agent/${id}` };
+/** `turns` maps a model's key to what its turn does. */
+function setup(turns: Record<string, () => Promise<TurnResult>>, toolsUsed = 0) {
+  const log: string[] = [];
+  const deps: InboxDeps = {
+    candidates: async (first) =>
+      MODELS.slice(
+        Math.max(
+          0,
+          MODELS.findIndex(({ key }) => key === first),
+        ),
+      ).filter(({ key }) => key in turns),
+    prepare: async (model, text) => ({ agentId: model.key, text }),
+    run: (agentId) => turns[agentId](),
+    toolsUsed: () => toolsUsed,
+    answered: async (model) => void log.push(`answered ${model.key}`),
+    failed: async (model, reason) => void log.push(`failed ${model.key}: ${reason}`),
+    link: (id) => `paseo://h/s/agent/${id}`,
+    patienceMs: 20,
+  };
+  return { deps, log };
 }
 
 describe("Inbox", () => {
-  it("answers with the turn's last message", async () => {
-    const answer = await new Inbox().ask(
-      deps(async () => done("Volume em 30%.")),
-      "oi",
-      1000,
-    );
-    expect(answer).toMatchObject({
+  it("answers with the first model", async () => {
+    const { deps } = setup({ qwen: async () => done("Volume em 30%.") });
+    expect(await new Inbox().ask(deps, "oi", 1000, "qwen")).toMatchObject({
       status: "ok",
       message: "Volume em 30%.",
-      link: "paseo://h/s/agent/agent-1",
+      model: "Qwen4 35B",
+      link: "paseo://h/s/agent/qwen",
     });
   });
 
-  it("stays pending past the wait and settles later", async () => {
+  it("goes on to the next model after an error or a silence, and says which one answered", async () => {
+    const { deps, log } = setup({
+      deepseek: async () => failed("limit"),
+      opus: () => never,
+      sol: async () => done("Feito."),
+    });
+    const answer = await new Inbox().ask(deps, "oi", 1000, "deepseek");
+    expect(answer).toMatchObject({ status: "ok", message: "Sol 6.2: Feito." });
+    expect(log).toEqual([
+      "failed deepseek: limit",
+      "failed opus: Opus 5.6 não respondeu.",
+      "answered sol",
+    ]);
+  });
+
+  it("does not repeat the request on another model once a tool ran", async () => {
+    const { deps, log } = setup({ qwen: async () => failed("x"), opus: async () => done("y") }, 1);
+    expect(await new Inbox().ask(deps, "oi", 1000)).toMatchObject({ status: "error" });
+    expect(log).toEqual(["failed qwen: x"]);
+  });
+
+  it("does not try another model after a stop", async () => {
     let finish!: (result: TurnResult) => void;
-    const inbox = new Inbox();
     const turn = new Promise<TurnResult>((resolve) => {
       finish = resolve;
     });
-    const first = await inbox.ask(
-      deps(() => turn),
-      "oi",
-      5,
-    );
+    const { deps, log } = setup({ qwen: () => turn, opus: async () => done("y") }, 1);
+    const inbox = new Inbox();
+    const first = await inbox.ask(deps, "oi", 5);
     expect(first.status).toBe("pending");
-    finish(done("Qual deles?"));
-    expect(await inbox.get(first.id, 1000)).toMatchObject({ status: "needs-input" });
-  });
-
-  it("keeps the stopped answer when the turn ends afterwards", async () => {
-    let finish!: (result: TurnResult) => void;
-    const inbox = new Inbox();
-    const turn = new Promise<TurnResult>((resolve) => {
-      finish = resolve;
-    });
-    const first = await inbox.ask(
-      deps(() => turn),
-      "oi",
-      5,
-    );
     inbox.stop();
-    finish(done("feito"));
-    await turn;
+    finish(failed("canceled"));
+    await new Promise((resolve) => setTimeout(resolve, 5));
     expect(await inbox.get(first.id, 10)).toMatchObject({ status: "ok", message: "Parado." });
+    expect(log).toEqual([]);
   });
 
-  it("reports a failure to open the chat", async () => {
-    const failing = {
-      ...deps(async () => done("x")),
-      openChat: () => Promise.reject(new Error("fora")),
-    };
-    expect(await new Inbox().ask(failing, "oi", 1000)).toMatchObject({
-      status: "error",
-      message: "fora",
-    });
+  it("sends a correction to the model already at work", async () => {
+    const { deps } = setup({ qwen: async () => done("q"), opus: () => never }, 1);
+    const inbox = new Inbox();
+    const first = await inbox.ask(deps, "oi", 5, "opus");
+    const second = await inbox.ask(deps, "não, outro", 5, "qwen");
+    expect(second.model).toBe("Opus 5.6");
+    expect(await inbox.get(first.id, 0)).toMatchObject({ status: "error" });
   });
 });
 
 it("reads every turn status", () => {
-  expect(readTurn({ status: "error", error: "x", lastMessage: null })).toEqual(["error", "x"]);
-  expect(readTurn({ status: "permission", error: null, lastMessage: null })[0]).toBe("needs-input");
-  expect(readTurn({ status: "idle", error: null, lastMessage: " " })[0]).toBe("error");
+  expect(readTurn(failed("x"))).toEqual(["error", "x"]);
+  expect(readTurn(done("Qual?"))).toEqual(["needs-input", "Qual?"]);
+  expect(readTurn(done(" "))[0]).toBe("error");
 });

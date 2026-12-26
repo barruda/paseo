@@ -1,15 +1,15 @@
-// The assistant's chat: one local-model agent in its own folder. The folder holds the OpenCode
+// The assistant's chats: one agent per model, in one folder. The folder holds the OpenCode
 // agent that denies every tool except ours, so neither OpenCode's shell nor Paseo's terminal and
 // agent tools reach the model.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
+import { MODELS, type Model } from "./models";
 
 type PaseoApi = PluginHandlerContext["paseo"];
 
 export const CHAT_LABEL = "assistant-manager/chat";
 export const OPENCODE_AGENT = "assistant-manager";
-const PROVIDER = "opencode/local/qwen4-35b-a3b-ud-iq3_xxs";
 /** Paseo's bridge names a plugin tool `paseo_<name>`; ours all start with `am_`. */
 const TOOL_PATTERN = "paseo_am_*";
 /** After this long without a message the next one starts a new conversation. */
@@ -45,10 +45,33 @@ const PROJECT_CONFIG = {
   mcp: { unityMCP: { type: "local", command: ["true"], enabled: false } },
 };
 
-interface ChatState {
-  agentId: string | null;
-  lastMessageAt: number;
+/**
+ * Claude Code has no agent file that denies everything. It starts without tools of its own and
+ * without the user's settings (their allow rules and hooks), and only our tools are pre-approved.
+ * Anything else, such as Paseo's `create_terminal`, asks for a permission that index.server.ts
+ * always denies.
+ */
+function claudeOptions(tools: readonly string[]) {
+  return {
+    settingSources: [],
+    extraArgs: { tools: "" },
+    allowedTools: tools.map((name) => `mcp__paseo__${name}`),
+  };
 }
+
+interface Exchange {
+  model: string;
+  text: string;
+  reply: string;
+}
+interface ChatState {
+  chats: Record<string, string>;
+  /** The model whose chat was used last. */
+  last: string;
+  lastMessageAt: number;
+  exchange: Exchange | null;
+}
+const EMPTY: ChatState = { chats: {}, last: MODELS[0].key, lastMessageAt: 0, exchange: null };
 
 async function writeIfChanged(file: string, text: string): Promise<void> {
   const current = await readFile(file, "utf8").catch(() => null);
@@ -62,51 +85,105 @@ export class Chat {
 
   constructor(
     private readonly directory: string,
+    private readonly tools: readonly string[],
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** The chat that takes the next message; a new one when there is none, it is stale, or `fresh`. */
-  open(paseo: PaseoApi, options: { fresh?: boolean; message?: boolean } = {}): Promise<string> {
-    const next = this.queue.then(() => this.openNow(paseo, options));
+  /** The chat of the model used last, for the user to read. */
+  open(paseo: PaseoApi, fresh = false): Promise<string> {
+    return this.serial(async () => {
+      if (fresh) await this.reset(paseo);
+      const state = await this.read();
+      return this.ensure(paseo, modelOf(state.last));
+    });
+  }
+
+  /** The chat that takes a message, and the text with what another model needs to follow it. */
+  prepare(paseo: PaseoApi, model: Model, text: string): Promise<{ agentId: string; text: string }> {
+    return this.serial(async () => {
+      if (this.now() - (await this.read()).lastMessageAt > IDLE_RESET_MS) await this.reset(paseo);
+      const agentId = await this.ensure(paseo, model);
+      const state = await this.read();
+      await this.write({ ...state, last: model.key, lastMessageAt: this.now() });
+      const said = state.exchange;
+      return {
+        agentId,
+        text:
+          said && said.model !== model.key
+            ? `[Earlier, with another model] Bruno: ${said.text}\nYou: ${said.reply}\n\n[Now] ${text}`
+            : text,
+      };
+    });
+  }
+
+  answered(model: Model, text: string, reply: string): Promise<void> {
+    return this.serial(async () =>
+      this.write({ ...(await this.read()), exchange: { model: model.key, text, reply } }),
+    );
+  }
+
+  /** Archives a chat whose model failed, which also ends a turn that hangs. */
+  drop(paseo: PaseoApi, model: Model): Promise<void> {
+    return this.serial(async () => {
+      const state = await this.read();
+      const { [model.key]: agentId, ...chats } = state.chats;
+      await this.write({ ...state, chats });
+      if (agentId) await archive(paseo, agentId);
+    });
+  }
+
+  async current(): Promise<string | null> {
+    const state = await this.read();
+    return state.chats[state.last] ?? null;
+  }
+
+  async owns(agentId: string): Promise<boolean> {
+    return Object.values((await this.read()).chats).includes(agentId);
+  }
+
+  private serial<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(run);
     this.queue = next.catch(() => undefined);
     return next;
   }
 
-  async current(): Promise<string | null> {
-    return (await this.read()).agentId;
+  private async reset(paseo: PaseoApi): Promise<void> {
+    const state = await this.read();
+    await this.write({ ...EMPTY, last: state.last });
+    await Promise.all(Object.values(state.chats).map((agentId) => archive(paseo, agentId)));
   }
 
-  private async openNow(
-    paseo: PaseoApi,
-    { fresh = false, message = false }: { fresh?: boolean; message?: boolean },
-  ): Promise<string> {
+  private async ensure(paseo: PaseoApi, model: Model): Promise<string> {
     const state = await this.read();
-    const stale = message && this.now() - state.lastMessageAt > IDLE_RESET_MS;
-    const current = state.agentId;
-    let agentId = !fresh && !stale && current && (await alive(paseo, current)) ? current : null;
-    if (!agentId) {
-      agentId = await this.create(paseo);
-      if (current)
-        await paseo.agents
-          .ref(current)
-          .archive()
-          .catch(() => undefined);
-    }
-    await this.write({ agentId, lastMessageAt: message ? this.now() : state.lastMessageAt });
+    const current = state.chats[model.key];
+    if (current && (await alive(paseo, current))) return current;
+    const agentId = await this.create(paseo, model);
+    await this.write({ ...state, chats: { ...state.chats, [model.key]: agentId } });
     return agentId;
   }
 
-  private async create(paseo: PaseoApi): Promise<string> {
+  private async create(paseo: PaseoApi, model: Model): Promise<string> {
     const cwd = path.join(this.directory, "chat");
     await writeIfChanged(path.join(cwd, ".opencode", "agents", `${OPENCODE_AGENT}.md`), AGENT_FILE);
     await writeIfChanged(
       path.join(cwd, "opencode.json"),
       `${JSON.stringify(PROJECT_CONFIG, null, 2)}\n`,
     );
+    const claude = model.runtime === "claude";
     const agent = await paseo.agents.create({
       cwd,
-      title: "Assistant Manager",
-      config: { provider: PROVIDER, modeId: OPENCODE_AGENT },
+      title: `Assistant Manager (${model.label})`,
+      config: claude
+        ? {
+            provider: model.provider,
+            modeId: "default",
+            thinkingOptionId: "low",
+            systemPrompt: PROMPT,
+            options: claudeOptions(this.tools),
+          }
+        : { provider: model.provider, modeId: OPENCODE_AGENT },
+      // The delegation plugin would tell Opus to hand work to subagents it cannot create.
+      ...(claude ? { env: { PASEO_DELEGATION_OVERRIDE: '{"enabled":false}' } } : {}),
       labels: {
         [CHAT_LABEL]: "true",
         // CUSTOM(status-summary-opt-out): the daemon's summary of a chat runs on a cloud model.
@@ -123,12 +200,9 @@ export class Chat {
   private async read(): Promise<ChatState> {
     try {
       const data = JSON.parse(await readFile(this.stateFile, "utf8")) as Partial<ChatState>;
-      return {
-        agentId: typeof data.agentId === "string" ? data.agentId : null,
-        lastMessageAt: typeof data.lastMessageAt === "number" ? data.lastMessageAt : 0,
-      };
+      return data.chats ? { ...EMPTY, ...data } : EMPTY;
     } catch {
-      return { agentId: null, lastMessageAt: 0 };
+      return EMPTY;
     }
   }
 
@@ -147,4 +221,15 @@ async function alive(paseo: PaseoApi, agentId: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function archive(paseo: PaseoApi, agentId: string): Promise<void> {
+  await paseo.agents
+    .ref(agentId)
+    .archive()
+    .catch(() => undefined);
+}
+
+function modelOf(key: string): Model {
+  return MODELS.find((model) => model.key === key) ?? MODELS[0];
 }

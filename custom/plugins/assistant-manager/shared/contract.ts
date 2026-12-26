@@ -13,6 +13,8 @@ export const askAnswerSchema = z.object({
   sentAt: z.string(),
   /** `paseo://h/<serverId>/agent/<agentId>`: opens the conversation in the desktop app. */
   link: z.string().nullable(),
+  /** The label of the model that answered. */
+  model: z.string().nullable(),
 });
 export type AskAnswer = z.infer<typeof askAnswerSchema>;
 
@@ -25,6 +27,8 @@ export const askRpc = defineRpc({
   input: z.object({
     text: z.string().trim().min(1).max(20_000),
     source: z.string().max(40).default("cli"),
+    /** The key of the model already announced to the user (`models.json`). */
+    model: z.string().max(40).optional(),
     waitMs,
   }),
   output: askAnswerSchema,

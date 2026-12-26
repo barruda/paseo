@@ -30,6 +30,11 @@ export interface ToolDeps {
   exec: Exec;
   confirm: Confirm;
   stop: StopSwitch;
+  /**
+   * Called before each tool; throws when this chat is not the one at work. A chat given up on may
+   * still be running, and must not act after another model took the message over.
+   */
+  admit?(agentId: string): void;
   /** One JSON line per action, for the user to review. */
   log(entry: Record<string, unknown>): void;
 }
@@ -96,6 +101,7 @@ export function tool<Input extends z.ZodType>(
         });
       try {
         signal.throwIfAborted();
+        deps.admit?.(context.agent.id);
         const text = await definition.run(input, {
           signal,
           paseo: context.paseo,
