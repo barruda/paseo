@@ -25,6 +25,28 @@ function num(value: unknown): number | null {
 }
 
 /**
+ * Delta of a cumulative counter. A null base means the counter was first seen
+ * mid-session, so the value spans everything since the session began. A value
+ * below the base means the counter reset (a fresh session under the same
+ * agent); the fresh cumulative is then the best available total.
+ */
+export function deltaField(value: number | null, base: number | null): number | null {
+  if (value === null) return null;
+  if (base === null) return value;
+  return value >= base ? value - base : value;
+}
+
+export function deltaObservation(value: Observation, base: Observation | null): Observation {
+  return {
+    input: deltaField(value.input, base?.input ?? null),
+    cached: deltaField(value.cached, base?.cached ?? null),
+    ...(value.cacheWrite != null ? { cacheWrite: deltaField(value.cacheWrite, base?.cacheWrite ?? null) } : {}),
+    output: deltaField(value.output, base?.output ?? null),
+    cost: value.cost,
+  };
+}
+
+/**
  * Extracts a token observation from a usage event. Returns null when the event
  * carries no token counts (e.g. Claude's mid-turn context-window-only updates),
  * so those never count as model-call observations.
@@ -74,6 +96,10 @@ export type FinalizeInput = {
   finalUsage: UsageLike | null;
   /** Raw sessionCostUsd of the previous finalized turn for this agent, if any. */
   prevSessionCostUsd: number | null;
+  /** Cumulative session token totals of the previous finalized turn, for 'session' providers. */
+  prevTokens?: Observation | null;
+  /** Merged tool-execution time inside the turn, when observed. */
+  toolMs?: number | null;
 };
 
 /** Finalize only according to verified harness semantics; preserve raw facts. */
@@ -100,6 +126,15 @@ export function finalizeTurn(args: FinalizeInput): TurnRecord {
     };
     source = "summed_observations";
     quality = "partial";
+  } else if (semantics.tokens === "session" && (final || observations.length > 0)) {
+    // OpenCode-style harness: the counters accumulate for the whole provider
+    // session, so the turn's tokens are the delta against the previous turn's
+    // totals. A null baseline means the counters were first seen mid-session,
+    // so the delta spans everything since the session began.
+    const last = final ?? observations.at(-1)!;
+    tokens = deltaObservation(last, args.prevTokens ?? null);
+    source = final ? "session_delta" : "session_delta_last";
+    quality = args.prevTokens === null || !final ? "partial" : "exact";
   } else if (final) {
     tokens = final;
     source = "turn_usage";
@@ -123,6 +158,9 @@ export function finalizeTurn(args: FinalizeInput): TurnRecord {
   const durationMs =
     args.startedAt !== null ? Math.max(0, Date.parse(args.endedAt) - Date.parse(args.startedAt)) : null;
 
+  const toolMs =
+    args.toolMs != null && Number.isFinite(args.toolMs) && args.toolMs > 0 ? Math.round(args.toolMs) : undefined;
+
   return {
     v: 1,
     // endedAt is part of the id because Paseo turnIds ("foreground-turn-N")
@@ -136,6 +174,7 @@ export function finalizeTurn(args: FinalizeInput): TurnRecord {
     startedAt: args.startedAt,
     endedAt: args.endedAt,
     durationMs,
+    ...(toolMs !== undefined ? { toolMs } : {}),
     status: args.status,
     input: tokens.input,
     cached: tokens.cached,

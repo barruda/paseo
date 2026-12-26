@@ -12,7 +12,7 @@ import type { Ctx, InFlight, TurnRow } from "../shared/ledger.ts";
 import { preferences } from "../shared/preferences.ts";
 import { ledgerTrace } from "../shared/trace.ts";
 import { cacheRatio } from "../shared/pricing.ts";
-import { formatTokensPerSecond } from "../shared/rate.ts";
+import { formatTokensPerSecond, generationDurationMs } from "../shared/rate.ts";
 import {
   fmtCost,
   fmtCostSmall,
@@ -64,7 +64,8 @@ function CtxBar({ ctx, theme }: { ctx: Ctx; theme: PluginTheme }) {
 function InFlightCard({ inFlight, seq, theme }: { inFlight: InFlight; seq: number; theme: PluginTheme }) {
   const elapsedMs = useElapsedMs(inFlight.startedAt);
   const elapsed = elapsedMs === null ? "" : fmtDuration(elapsedMs);
-  const rate = formatTokensPerSecond(inFlight.output, elapsedMs);
+  // tok/s divides by model time: elapsed turn time minus tool execution.
+  const rate = formatTokensPerSecond(inFlight.output, generationDurationMs(elapsedMs, inFlight.toolMs));
   const tokens = tokensLine(inFlight.input, inFlight.cached, inFlight.output, inFlight.cacheWrite);
   const pct = fmtPct(cacheRatio(inFlight.input, inFlight.cached, inFlight.cacheWrite));
   const ctx = inFlight.ctxUsed !== null && inFlight.ctxMax !== null ? { used: inFlight.ctxUsed, max: inFlight.ctxMax } : null;
@@ -199,7 +200,7 @@ function RecordRow({ record, theme, dense, onOpenTurn, traceLink }: {
   const hasUsage = record.input !== null || record.cached !== null || record.output !== null || record.cacheWrite != null;
   const split = record.costBreakdown;
   const pct = fmtPct(cacheRatio(record.input, record.cached, record.cacheWrite));
-  const rate = formatTokensPerSecond(record.output, record.durationMs);
+  const rate = formatTokensPerSecond(record.output, generationDurationMs(record.durationMs, record.toolMs));
   const cacheCost = split ? fmtCostSmall(split.cacheUsd) : "–";
   const costDetail =
     record.costSource === "override"

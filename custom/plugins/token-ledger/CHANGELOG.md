@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix per-turn tokens for OpenCode agents. OpenCode reports usage as counters that accumulate for the whole provider session, and the ledger stored those totals as if they were per-turn, so a turn's tok/s was inflated by the session's accumulated output. Turns are now recorded as the delta against the previous turn's totals, and records written before this fix are reinterpreted at read time (the JSONL stays untouched).
+- tok/s now divides by model time — the turn duration minus tool execution — and the turn footer also shows that model time (`10s · 7s generating`). Tool time comes from the timeline's tool_call rows; parallel tools count once, and a tool still running when the turn ends counts until it ends.
+
 ## v0.7.0 (2026-10-09) — Paseo 0.11 screens and sidebar
 
 Requires Paseo **0.11.0 or newer**. Paseo 0.9.1–0.10.x users should stay on `v0.6.3`. Existing ledger records and custom prices remain compatible.

@@ -15,6 +15,8 @@ export const TurnRecordSchema = z.object({
   startedAt: z.string().nullable(),
   endedAt: z.string(),
   durationMs: z.number().nullable(),
+  /** Merged tool-execution time inside the turn; absent when no tools ran. Generation time is durationMs minus this. */
+  toolMs: z.number().nonnegative().optional(),
   status: z.enum(["completed", "failed", "canceled", "unknown"]),
   /** A subscription gap may have hidden requests or the terminal outcome. */
   usageGap: z.boolean().optional(),
@@ -44,7 +46,7 @@ export const TurnRecordSchema = z.object({
   /** Number of distinct token-bearing usage observations during the turn. */
   modelCalls: z.number(),
   quality: z.enum(["exact", "partial", "unavailable"]),
-  /** How the token totals were derived: turn_usage | summed_observations | last_observation | none */
+  /** How the token totals were derived: turn_usage | summed_observations | session_delta | session_delta_last | last_observation | none */
   source: z.string(),
 });
 export type TurnRecord = z.infer<typeof TurnRecordSchema>;
@@ -78,6 +80,8 @@ export const InFlightSchema = z.object({
   cached: z.number().nullable(),
   cacheWrite: z.number().nullable().optional(),
   output: z.number().nullable(),
+  /** Merged tool-execution time so far in the turn; absent when no tools have run. */
+  toolMs: z.number().nonnegative().optional(),
   /** Current turn estimate from the same server-side pricing path as settled rows. */
   effectiveCostUsd: z.number().nullable(),
   costSource: CostSourceSchema.nullable(),

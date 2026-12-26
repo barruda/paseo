@@ -19,3 +19,17 @@ export function formatTokensPerSecond(
   const rate = tokensPerSecond(output, durationMs);
   return rate === null ? null : `${rate} tok/s`;
 }
+
+/**
+ * The turn's model time: total duration minus merged tool execution. This is
+ * generation plus prefill and inter-step thinking — the closest available
+ * proxy for LLM generation speed, since providers do not expose per-step
+ * timing.
+ */
+export function generationDurationMs(
+  durationMs: number | null,
+  toolMs: number | null | undefined,
+): number | null {
+  if (durationMs === null || !Number.isFinite(durationMs)) return null;
+  return Math.max(0, durationMs - (toolMs ?? 0));
+}

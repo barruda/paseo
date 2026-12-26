@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { freshInput, usageSemantics } from "./semantics.ts";
+import { freshInput, providerSemantics, usageSemantics } from "./semantics.ts";
 
 test("semantics lookup matches provider first, then model, else null", () => {
   assert.deepEqual(usageSemantics("claude-tokenrouter", null), { inputIncludesCached: false });
@@ -32,4 +32,13 @@ test('cache writes are separate from fresh input only for inclusive providers', 
   assert.equal(freshInput(usageSemantics('codex', null), 100, 60, 30), 10);
   assert.equal(freshInput(usageSemantics('claude', null), 10, 60, 30), 10);
   assert.equal(freshInput(null, 100, 60, 30), 100);
+});
+
+test('OpenCode reports whole-session cumulative token counters', () => {
+  // Verified against real ee68615e records: output grew 81 -> 308 -> ... -> 6593
+  // within one session, so a turn's tokens are a delta against the previous turn.
+  assert.deepEqual(providerSemantics('opencode'), { tokens: 'session', cost: 'unknown' });
+  // input stayed below cached (78991 < 762485): cache reads are a separate counter.
+  assert.deepEqual(usageSemantics('opencode', null), { inputIncludesCached: false });
+  assert.equal(freshInput(usageSemantics('opencode', null), 78_991, 762_485), 78_991);
 });

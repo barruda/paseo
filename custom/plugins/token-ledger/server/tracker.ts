@@ -1,4 +1,4 @@
-import { closeTurn, createState, markUsageGap, reconcileUsage, noteUsage, startLifecycleTurn, streamTurn, type AgentState, type AgentSnapshotLike } from "./turns.ts";
+import { closeTurn, createState, markUsageGap, reconcileUsage, noteUsage, startLifecycleTurn, streamTurn, toolMsFromSpans, type AgentState, type AgentSnapshotLike } from "./turns.ts";
 import { loadJournal, saveJournal } from "./journal.ts";
 import type { PluginLifecycleEvents } from "@getpaseo/plugin/server";
 import { subscribeAgents } from "../shared/agents.ts";
@@ -6,6 +6,7 @@ import type { CatalogSubscription } from '../shared/catalog-subscription.ts';
 import type { PaseoAgent, PaseoAgentTimelineEvent, PaseoApi } from "./paseo-types.ts";
 import type { AgentUsageRow, InFlight, OverviewResult, Summary, SyncResult, TurnRecord } from "../shared/ledger.ts";
 import { freshInput, usageSemantics, providerSemantics } from "../shared/semantics.ts";
+import { deltaObservation } from "../shared/aggregate.ts";
 import { ensurePricing, estimateUsageCost } from "./pricing.ts";
 import {
   allRecords,
@@ -251,13 +252,18 @@ function inFlightFor(agentId: string): InFlight | null {
   const open = state?.open;
   if (!open) return null;
   const semantics = usageSemantics(open.provider, open.model);
+  const provider = providerSemantics(open.provider);
+  // Session-counter providers report whole-session totals; the in-flight turn
+  // shows the delta against the previous turn's totals, not the raw snapshot.
+  const baseline = provider.tokens === "session" ? state?.prevTokens ?? null : null;
   let input: number | null = null;
   let rawInput: number | null = null;
   let cached: number | null = null;
   let cacheWrite: number | null = null;
   let output: number | null = null;
-  const observations = providerSemantics(open.provider).tokens === "request" ? open.observations : open.observations.slice(-1);
-  for (const observation of observations) {
+  const observations = provider.tokens === "request" ? open.observations : open.observations.slice(-1);
+  for (const observed of observations) {
+    const observation = baseline ? deltaObservation(observed, baseline) : observed;
     const fresh = freshInput(semantics, observation.input, observation.cached, observation.cacheWrite);
     if (observation.input !== null) rawInput = (rawInput ?? 0) + observation.input;
     if (fresh !== null) input = (input ?? 0) + fresh;
@@ -273,10 +279,11 @@ function inFlightFor(agentId: string): InFlight | null {
     cached,
     cacheWrite,
     output,
-    ...(providerSemantics(open.provider).tokens === "request"
+    ...(provider.tokens === "request"
       ? { requests: open.observations.map(({ cost, ...tokens }) => tokens) }
       : {}),
   });
+  const toolMs = toolMsFromSpans(open.toolSpans, new Date().toISOString());
   return {
     ...(open.usageGap ? { usageGap: true } : {}),
     turnId: open.turnId,
@@ -286,6 +293,7 @@ function inFlightFor(agentId: string): InFlight | null {
     cached,
     cacheWrite,
     output,
+    ...(toolMs !== null ? { toolMs } : {}),
     effectiveCostUsd: estimated.effectiveCostUsd,
     costSource: estimated.costSource,
     ctxUsed: typeof usage?.contextWindowUsedTokens === "number" ? usage.contextWindowUsedTokens : null,

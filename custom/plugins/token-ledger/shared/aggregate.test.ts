@@ -165,3 +165,62 @@ test('Codex includes an unseen terminal request and retains raw per-request coun
   assert.equal(record.input, 220); assert.equal(record.requests?.length, 2);
   assert.equal(record.quality, 'partial');
 });
+
+test('OpenCode-style: cumulative session usage produces a per-turn delta', () => {
+  // Real ee68615e turn: previous totals 78991/762485/3831, terminal 81541/987841/4753.
+  const record = finalizeTurn({ ...base, provider: 'opencode',
+    observations: [
+      { input: 71_057, cached: 327_992, output: 2_096, cost: null },
+      { input: 78_991, cached: 762_485, output: 3_831, cost: null },
+    ],
+    finalUsage: { inputTokens: 81_541, cachedInputTokens: 987_841, outputTokens: 4_753 },
+    prevTokens: { input: 78_991, cached: 762_485, output: 3_831, cost: null },
+  });
+  assert.equal(record.input, 2_550);
+  assert.equal(record.cached, 225_356);
+  assert.equal(record.output, 922);
+  assert.equal(record.quality, 'exact');
+  assert.equal(record.source, 'session_delta');
+  // Cumulative snapshots are not per-request rows.
+  assert.equal(record.requests, undefined);
+});
+
+test('OpenCode-style: counters first seen mid-session stay partial', () => {
+  const record = finalizeTurn({ ...base, provider: 'opencode',
+    finalUsage: { inputTokens: 100, cachedInputTokens: 40, outputTokens: 10 },
+    prevTokens: null,
+  });
+  assert.equal(record.output, 10);
+  assert.equal(record.quality, 'partial');
+  assert.equal(record.source, 'session_delta');
+});
+
+test('OpenCode-style: a reset counter trusts the fresh cumulative', () => {
+  const record = finalizeTurn({ ...base, provider: 'opencode',
+    finalUsage: { inputTokens: 10, outputTokens: 5 },
+    prevTokens: { input: 500, cached: 0, output: 300, cost: null },
+  });
+  assert.equal(record.input, 10);
+  assert.equal(record.output, 5);
+});
+
+test('OpenCode-style: without terminal usage the last snapshot still deltas', () => {
+  const record = finalizeTurn({ ...base, provider: 'opencode', status: 'canceled',
+    observations: [
+      { input: 10, cached: 0, output: 3, cost: null },
+      { input: 30, cached: 0, output: 8, cost: null },
+    ],
+    prevTokens: { input: 10, cached: 0, output: 3, cost: null },
+  });
+  assert.equal(record.input, 20);
+  assert.equal(record.output, 5);
+  assert.equal(record.source, 'session_delta_last');
+  assert.equal(record.quality, 'partial');
+});
+
+test('toolMs is retained when tools ran and omitted otherwise', () => {
+  const withTools = finalizeTurn({ ...base, toolMs: 7_234.6 });
+  assert.equal(withTools.toolMs, 7_235);
+  assert.equal(finalizeTurn({ ...base, toolMs: 0 }).toolMs, undefined);
+  assert.equal(finalizeTurn({ ...base }).toolMs, undefined);
+});

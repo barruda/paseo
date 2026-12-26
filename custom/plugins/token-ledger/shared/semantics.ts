@@ -23,18 +23,30 @@ export type UsageSemantics = {
   inputIncludesCached: boolean;
 };
 
-/** Aggregation is a harness contract. A model name cannot establish it. */
+/**
+ * Aggregation is a harness contract. A model name cannot establish it.
+ *
+ * `tokens: 'session'` means the harness reports whole-session cumulative
+ * counters (OpenCode's `session.tokens.*`), so a turn's tokens are the delta
+ * against the previous turn's totals. OpenCode's cost is cumulative too, but
+ * its observed values are all zero for local models, so the cost contract is
+ * left unverified rather than guessed.
+ */
 export function providerSemantics(provider: string | null): {
-  tokens: 'turn' | 'request' | 'unknown'; cost: 'session' | 'unknown';
+  tokens: 'turn' | 'request' | 'session' | 'unknown'; cost: 'session' | 'unknown';
 } {
   if (/claude|anthropic/i.test(provider ?? '')) return { tokens: 'turn', cost: 'session' };
   if (/codex/i.test(provider ?? '')) return { tokens: 'request', cost: 'unknown' };
+  if (/opencode/i.test(provider ?? '')) return { tokens: 'session', cost: 'unknown' };
   return { tokens: 'unknown', cost: 'unknown' };
 }
 
 const SEMANTICS_TABLE: Array<[RegExp, UsageSemantics]> = [
   [/claude|anthropic/i, { inputIncludesCached: false }],
   [/codex|openai|gpt/i, { inputIncludesCached: true }],
+  // Verified against a real session: input (78991) stayed below cached (762485),
+  // and OpenCode tracks cache reads in their own counter.
+  [/opencode/i, { inputIncludesCached: false }],
 ];
 
 /** Looks up verified usage semantics by provider, falling back to model. */

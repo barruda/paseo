@@ -1,20 +1,25 @@
 ﻿import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { PaseoAgentTimelineEvent } from "./paseo-types.ts";
-import { finalizeTurn, mergeObservation, sameTokens, tokenObservation, type UsageLike } from "../shared/aggregate.ts";
+import { finalizeTurn, mergeObservation, sameTokens, tokenObservation, type Observation, type UsageLike } from "../shared/aggregate.ts";
+import { providerSemantics } from "../shared/semantics.ts";
 import type { TurnRecord } from "../shared/ledger.ts";
 
 const nullableCount = z.number().finite().nonnegative().nullable();
 const observationSchema = z.object({ input: nullableCount, cached: nullableCount, cacheWrite: nullableCount.optional(), output: nullableCount, cost: nullableCount });
 const contextSchema = z.object({ contextWindowUsedTokens: z.number().optional(), contextWindowMaxTokens: z.number().optional() });
+const toolSpanSchema = z.object({ start: z.string(), end: z.string().nullable() });
 export const AgentStateSchema = z.object({
   provider: z.string().nullable(), model: z.string().nullable(), effort: z.string().nullable().optional(), sessionId: z.string().nullable(),
   open: z.object({ key: z.string(), turnId: z.string().nullable(), startedAt: z.string(),
     usageGap: z.boolean().optional(),
     provider: z.string().nullable(), model: z.string().nullable(), effort: z.string().nullable().optional(), sessionId: z.string().nullable(),
     observations: z.array(observationSchema), lastUsage: contextSchema.nullable(),
+    toolSpans: z.record(z.string(), toolSpanSchema).optional(),
   }).nullable(),
   prevSessionCostUsd: nullableCount, lastObservation: observationSchema.nullable(),
+  /** Cumulative session token totals of the previous finalized turn, for 'session' providers. */
+  prevTokens: observationSchema.nullable().optional(),
   costBaselineUncertain: z.boolean().optional(),
   usageGapPending: z.boolean().optional(),
   lastCtx: z.object({ used: z.number(), max: z.number() }).nullable(),
@@ -27,17 +32,63 @@ export type AgentSnapshotLike = {
   activeTurn?: { turnId: string; startedAt: string | null } | null;
   lastUsage?: UsageLike;
 };
+/**
+ * A record finalized before OpenCode's cumulative-session semantics were
+ * known stores whole-session totals; those totals are the baseline for the
+ * next turn's delta. New-format records store per-turn deltas and cannot
+ * seed the baseline.
+ */
+function legacySessionTotals(previous: TurnRecord | null): Observation | null {
+  if (!previous || !/opencode/i.test(previous.provider ?? '')) return null;
+  if (previous.source !== "turn_usage" && previous.source !== "last_observation") return null;
+  return {
+    input: previous.input, cached: previous.cached, output: previous.output,
+    ...(previous.cacheWrite != null ? { cacheWrite: previous.cacheWrite } : {}),
+    cost: null,
+  };
+}
 export function createState(previous: TurnRecord | null = null): AgentState {
   return { provider: previous?.provider ?? null, model: previous?.model ?? null, effort: previous?.effort ?? null, sessionId: previous?.sessionId ?? null,
-    open: null, prevSessionCostUsd: previous?.sessionCostUsd ?? null, lastObservation: null, lastCtx: null,
+    open: null, prevSessionCostUsd: previous?.sessionCostUsd ?? null, lastObservation: null,
+    prevTokens: legacySessionTotals(previous), lastCtx: null,
     lastClosedTurnId: previous?.turnId ?? null, lastClosedAt: previous?.endedAt ?? null };
 }
 function openTurn(state: AgentState, turnId: string | null, startedAt: string) {
   state.open = { key: randomUUID(), turnId, startedAt, provider: state.provider, model: state.model, effort: state.effort ?? null,
-    sessionId: state.sessionId, observations: [], lastUsage: null,
+    sessionId: state.sessionId, observations: [], lastUsage: null, toolSpans: {},
     ...(state.usageGapPending ? { usageGap: true } : {}) };
   state.usageGapPending = false;
   return state.open;
+}
+export type ToolSpan = { start: string; end: string | null };
+/**
+ * Merged tool-execution time inside a turn: spans that overlap (parallel
+ * tools) count once. A span still open at the turn end counts until `endedAt`.
+ * Null when no tool ran, so the record omits toolMs.
+ */
+export function toolMsFromSpans(spans: Record<string, ToolSpan> | undefined, endedAt: string): number | null {
+  const entries = Object.values(spans ?? {});
+  if (entries.length === 0) return null;
+  const turnEnd = Date.parse(endedAt);
+  const intervals: Array<[number, number]> = [];
+  for (const { start, end } of entries) {
+    const from = Date.parse(start);
+    const to = end === null ? turnEnd : Date.parse(end);
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) continue;
+    intervals.push([from, to]);
+  }
+  if (intervals.length === 0) return null;
+  intervals.sort((a, b) => a[0] - b[0]);
+  let [from, to] = intervals[0]!;
+  let total = 0;
+  for (const [nextFrom, nextTo] of intervals.slice(1)) {
+    if (nextFrom > to) {
+      total += to - from;
+      from = nextFrom;
+      to = nextTo;
+    } else to = Math.max(to, nextTo);
+  }
+  return total + to - from;
 }
 export function closeTurn(agentId: string, state: AgentState, status: TurnRecord["status"], finalUsage: UsageLike | null, endedAt: string): TurnRecord | null {
   const open = state.open;
@@ -51,7 +102,8 @@ export function closeTurn(agentId: string, state: AgentState, status: TurnRecord
     ? mergeObservation(state.lastObservation, final) : final;
   const record = finalizeTurn({ agentId, turnId: open.turnId, provider: open.provider ?? state.provider,
     model: open.model ?? state.model, effort: open.effort ?? state.effort ?? null, startedAt: open.startedAt, endedAt, status,
-    observations: open.observations, finalUsage, prevSessionCostUsd: state.prevSessionCostUsd });
+    observations: open.observations, finalUsage, prevSessionCostUsd: state.prevSessionCostUsd,
+    prevTokens: state.prevTokens ?? null, toolMs: toolMsFromSpans(open.toolSpans, endedAt) });
   // Stable across replay/reload, even if settlement is retried at another time.
   record.id = open.key;
   record.sessionId = open.sessionId ?? state.sessionId;
@@ -64,6 +116,12 @@ export function closeTurn(agentId: string, state: AgentState, status: TurnRecord
   state.prevSessionCostUsd = record.sessionCostUsd ?? state.prevSessionCostUsd;
   if (typeof finalUsage?.totalCostUsd === 'number' && Number.isFinite(finalUsage.totalCostUsd)
       && finalUsage.totalCostUsd >= 0) state.costBaselineUncertain = false;
+  // Session-counter providers: the terminal totals (or the last snapshot when
+  // the terminal event carried none) become the next turn's delta baseline.
+  if (providerSemantics(open.provider ?? state.provider).tokens === 'session') {
+    const cumulative = final ?? open.observations.at(-1) ?? null;
+    if (cumulative) state.prevTokens = cumulative;
+  }
   return record;
 }
 function sessionChanged(agentId: string, state: AgentState, sessionId: string | null | undefined): TurnRecord | null {
@@ -72,6 +130,7 @@ function sessionChanged(agentId: string, state: AgentState, sessionId: string | 
   if (state.sessionId !== null) {
     interrupted = closeTurn(agentId, state, "canceled", null, new Date().toISOString());
     state.prevSessionCostUsd = null;
+    state.prevTokens = null;
     state.costBaselineUncertain = false;
     state.usageGapPending = false;
     state.lastObservation = null;
@@ -190,6 +249,20 @@ export function streamTurn(state: AgentState, payload: PaseoAgentTimelineEvent):
       return closeTurn(payload.agentId, state,
         event.type === "turn_completed" ? "completed" : event.type === "turn_failed" ? "failed" : "canceled",
         event.type === "turn_completed" ? event.usage ?? null : null, at);
+    case "timeline": {
+      // Tool-call rows carry the tool's own start/end times, so the turn can
+      // separate model time from tool execution. agentMessage rows are
+      // delivered messages, not provider tool calls.
+      const item = event.item;
+      if (item.type !== "tool_call" || item.agentMessage || !state.open) return null;
+      const spans = state.open.toolSpans ?? (state.open.toolSpans = {});
+      if (item.status === "running") spans[item.callId] ??= { start: at, end: null };
+      else {
+        const span = spans[item.callId];
+        if (span && span.end === null) span.end = at;
+      }
+      return null;
+    }
     default: return null;
   }
 }
