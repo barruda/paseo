@@ -35,6 +35,8 @@ export interface ToolDeps {
    * still be running, and must not act after another model took the message over.
    */
   admit?(agentId: string): void;
+  /** Whether this is the first tool of the message, so nothing but the user's words led to it. */
+  firstTool?(): boolean;
   /** One JSON line per action, for the user to review. */
   log(entry: Record<string, unknown>): void;
 }

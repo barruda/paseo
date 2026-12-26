@@ -49,6 +49,7 @@ export default function contribute(server: PluginServerContext) {
         throw new Error("Outro modelo assumiu este pedido. Encerre o turno.");
       toolsUsed += 1;
     },
+    firstTool: () => toolsUsed === 1,
     log: actionLog(path.join(directory, "actions.jsonl")),
   };
   const browser = createMcpClient(() => braveMcpCommand());

@@ -8,6 +8,7 @@ import { browserTools } from "./browser";
 import { guiTools } from "./gui";
 import { phoneTools } from "./phone";
 import { phoneControlTools } from "./phone-control";
+import { projectManagerTools } from "./project-manager";
 import { systemTools } from "./system";
 import { windowTools } from "./windows";
 
@@ -20,6 +21,7 @@ export function assistantTools(
 ): AgentToolDefinition[] {
   return [
     ...systemTools(deps),
+    ...projectManagerTools(deps),
     ...browserTools(deps, browser),
     ...guiTools(deps, gate),
     ...windowTools(deps, gate),

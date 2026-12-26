@@ -11928,6 +11928,7 @@ tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestr
   The Android app `~/projetos/poe-widget/assistente` calls the same `ask` RPC over the LAN with
   `source: "phone"` and a JPEG of the phone's screen, which `am_look_at_phone` reads.
   It also uses the phone's apps over adb (`am_phone_*`): `server/phone-policy.ts` has the limits.
+  `am_ask_project_manager` waits for the Project Manager's reply, not only its receipt.
   Each version of the tools has its own chat folder, because OpenCode refuses a changed tool while
   an old chat of the same folder holds it.
 - **Core files touched:** none.

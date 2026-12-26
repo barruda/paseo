@@ -48,8 +48,6 @@ const OPEN_TIMEOUT_MS = 10_000;
 const SCREEN_TIMEOUT_MS = 40_000;
 const SCREENSHOT_TIMEOUT_MS = 15_000;
 const GPU_TIMEOUT_MS = 10_000;
-const ASK_PM_TIMEOUT_MS = 75_000;
-const ASK_PM_BIN = "/home/bruno/projetos/paseo/custom/plugins/power-workboard/bin/ask-assistant";
 
 const FIND_MAX_DEPTH = 7;
 const FIND_RESULTS_MAX = 20;
@@ -684,53 +682,6 @@ function lookAtScreenTool(
   });
 }
 
-// --------------------------------------------------------- am_ask_project_manager
-
-interface AskPmAnswer {
-  status?: unknown;
-  message?: unknown;
-}
-
-function askProjectManagerTool(deps: ToolDeps): AgentToolDefinition {
-  return tool(deps, {
-    name: "am_ask_project_manager",
-    description:
-      "Sends a coding or project request to the Project Manager agent and returns its answer. Always asks the user first.",
-    input: z.object({
-      message: z.string().trim().min(1).describe("The request to hand to the Project Manager."),
-    }),
-    logged: (input) => ({ message: input.message }),
-    run: async (input, call) => {
-      await call.consent(`Enviar ao Project Manager: ${input.message}`);
-      let stdout: string;
-      try {
-        stdout = await deps.exec(
-          ASK_PM_BIN,
-          ["--source", "assistant-manager", "--timeout", "40", "--", input.message],
-          { signal: call.signal, timeoutMs: ASK_PM_TIMEOUT_MS },
-        );
-      } catch (error) {
-        if (call.signal.aborted) throw error;
-        // Exit 1 (error) and 2 (needs-input) still print the JSON on stdout.
-        const partial = stdoutOf(error);
-        if (!partial) throw new Error("O Project Manager não respondeu.", { cause: error });
-        stdout = partial;
-      }
-      let answer: AskPmAnswer;
-      try {
-        answer = JSON.parse(stdout) as AskPmAnswer;
-      } catch {
-        throw new Error("O Project Manager respondeu algo que não entendi.");
-      }
-      if (typeof answer !== "object" || answer === null)
-        throw new Error("O Project Manager respondeu algo que não entendi.");
-      const status = typeof answer.status === "string" ? answer.status : "error";
-      const message = typeof answer.message === "string" ? answer.message : "";
-      return `${status}\n${message}`.trim();
-    },
-  });
-}
-
 // -------------------------------------------------------------------- wiring
 
 export function systemTools(deps: ToolDeps, options: SystemOptions = {}): AgentToolDefinition[] {
@@ -754,6 +705,5 @@ export function systemTools(deps: ToolDeps, options: SystemOptions = {}): AgentT
       fetch: settings.fetch,
       modelUrl: settings.modelUrl,
     }),
-    askProjectManagerTool(deps),
   ];
 }
