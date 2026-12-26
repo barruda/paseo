@@ -9,7 +9,7 @@ import { browserTools } from "./browser";
 import { clockTools } from "./clock";
 import { guiTools } from "./gui";
 import { phoneTools } from "./phone";
-import { phoneControlTools } from "./phone-control";
+import { phoneControl } from "./phone-control";
 import { projectManagerTools } from "./project-manager";
 import { systemTools } from "./system";
 import { windowTools } from "./windows";
@@ -22,15 +22,16 @@ export function assistantTools(
   link: PhoneLink,
   notion: Pick<McpClient, "call">,
 ): AgentToolDefinition[] {
+  const { tools: controlTools, clockApp } = phoneControl(deps, gate, link);
   return [
     ...systemTools(deps),
     ...projectManagerTools(deps, phone),
-    ...clockTools(deps, link),
-    ...brainTools(deps, notion, link),
+    ...clockTools(deps, link, clockApp),
+    ...brainTools(deps, notion),
     ...browserTools(deps, browser),
     ...guiTools(deps, gate),
     ...windowTools(deps, gate),
     ...phoneTools(deps, phone),
-    ...phoneControlTools(deps, gate, link),
+    ...controlTools,
   ];
 }

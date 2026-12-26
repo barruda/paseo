@@ -6,7 +6,7 @@ import { packageRefusal, pageRefusal, tapNeedsConsent, typingRefused } from "../
 import { StopSwitch, type ToolDeps } from "../tooling";
 import type { PhonePage } from "./phone-page";
 import { findNamed } from "../find-named";
-import { addressOf, parseScreen, phoneControlTools } from "./phone-control";
+import { addressOf, parseClockAlarm, parseScreen, phoneControl } from "./phone-control";
 
 interface FakeNode {
   text?: string;
@@ -151,10 +151,9 @@ function setup(options: {
       });
     }
   })();
+  const { tools, clockApp } = phoneControl(deps, gate, link, 0, async () => options.page ?? null);
   const run = async (name: string, input: unknown) => {
-    const tool = phoneControlTools(deps, gate, link, 0, async () => options.page ?? null).find(
-      (entry) => entry.name === name,
-    );
+    const tool = tools.find((entry) => entry.name === name);
     if (!tool) throw new Error(name);
     const result = await tool.execute(tool.input.parse(input), {
       agent: {
@@ -173,7 +172,7 @@ function setup(options: {
     ended.abort();
     return result;
   };
-  return { run, commands, questions, demands };
+  return { run, commands, questions, demands, clockApp };
 }
 const act = (phone: ReturnType<typeof setup>, ...steps: unknown[]) =>
   phone.run("am_phone_do", { steps });
@@ -342,36 +341,243 @@ describe("am_phone_do", () => {
   });
 });
 
-describe("am_alarm_off", () => {
-  const clock = (y: number, name: string, on: boolean): FakeNode[] => [
-    { text: name, tap: true, at: [30, y, 1050, y + 400] },
-    { type: "Switch", desc: `${name}, 23:50`, tap: true, on, at: [860, y + 100, 980, y + 200] },
-  ];
-  const list = (...rows: FakeNode[][]) => xml("com.sec.android.app.clockpackage", rows.flat());
-  const off = (...screens: string[]) => {
-    const phone = setup({ screens });
-    return { phone, result: phone.run("am_alarm_off", { label: "teste" }) };
-  };
-  const taps = (commands: string[]) => commands.filter((command) => command.includes("tap"));
-
-  it("scrolls to the alarm, taps its switch and checks that it went off", async () => {
-    const { phone, result } = off(
-      list(clock(400, "Lixo", true)),
-      list(clock(300, "Lixo", true), clock(800, "Teste", true)),
-      list(clock(300, "Lixo", true), clock(800, "Teste", false)),
+describe("parseClockAlarm", () => {
+  it("reads the raw names of the Clock's switches", () => {
+    expect(
+      parseClockAlarm("gabi, 10:26 , Todas as segundas, Todas as quartas, Todas as sextas", true),
+    ).toEqual({
+      raw: "gabi, 10:26 , Todas as segundas, Todas as quartas, Todas as sextas",
+      title: "gabi",
+      hour: 10,
+      minute: 26,
+      days: [1, 3, 5],
+      date: null,
+      on: true,
+    });
+    expect(parseClockAlarm("Jogar o lixo fora, 15 , sábado, 26 de dezembro", false)).toEqual({
+      raw: "Jogar o lixo fora, 15 , sábado, 26 de dezembro",
+      title: "Jogar o lixo fora",
+      hour: 15,
+      minute: 0,
+      days: [],
+      date: { day: 26, month: 12 },
+      on: false,
+    });
+    expect(
+      parseClockAlarm(
+        "13:19 , Todas as segundas, Todas as terças, Todas as quartas, Todas as quintas, Todas as sextas",
+        true,
+      ),
+    ).toEqual({
+      raw: "13:19 , Todas as segundas, Todas as terças, Todas as quartas, Todas as quintas, Todas as sextas",
+      title: "",
+      hour: 13,
+      minute: 19,
+      days: [1, 2, 3, 4, 5],
+      date: null,
+      on: true,
+    });
+    expect(parseClockAlarm("Birl!!!! , 16:10 , Todos os domingos, Todos os sábados", true)).toEqual(
+      {
+        raw: "Birl!!!! , 16:10 , Todos os domingos, Todos os sábados",
+        title: "Birl!!!!",
+        hour: 16,
+        minute: 10,
+        days: [0, 6],
+        date: null,
+        on: true,
+      },
     );
-    expect(await result).toEqual({ text: 'Desliguei o alarme "Teste, 23:50".' });
-    expect(taps(phone.commands)).toEqual(["input tap 920 950"]);
+    expect(parseClockAlarm("contas, luz e água, 9 , Todas as segundas", true)).toEqual({
+      raw: "contas, luz e água, 9 , Todas as segundas",
+      title: "contas, luz e água",
+      hour: 9,
+      minute: 0,
+      days: [1],
+      date: null,
+      on: true,
+    });
   });
 
-  it("says when it did not go off, was off already, or is not there", async () => {
-    const stuck = off(list(clock(400, "Teste", true)));
-    expect((await stuck.result).text).toContain("não desligou");
-    const already = off(list(clock(400, "Teste", false)));
-    expect((await already.result).text).toContain("já estava desligado");
-    expect(taps(already.phone.commands)).toEqual([]);
-    const none = off(list(clock(400, "Lixo", true)));
-    expect((await none.result).text).toContain("Não achei um alarme");
-    expect(taps(none.phone.commands)).toEqual([]);
+  it("takes the last number as the time, not one in the text", () => {
+    expect(parseClockAlarm("Casa, 12, bloco 3, 9 , Todas as segundas", true)).toMatchObject({
+      title: "Casa, 12, bloco 3",
+      hour: 9,
+    });
+  });
+
+  it("is null without a time, and has no days or date when it says neither", () => {
+    expect(parseClockAlarm("Alarme sem hora", true)).toBeNull();
+    expect(parseClockAlarm("Farmácia, 8:00", true)).toEqual({
+      raw: "Farmácia, 8:00",
+      title: "Farmácia",
+      hour: 8,
+      minute: 0,
+      days: [],
+      date: null,
+      on: true,
+    });
+  });
+});
+
+describe("clockApp", () => {
+  const CLOCK = "com.sec.android.app.clockpackage";
+  /** The first screen is read twice: to see that the Clock opened, and as the first page. */
+  const clockPhone = (options: Parameters<typeof setup>[0]) =>
+    setup({ ...options, screens: [options.screens[0], ...options.screens] });
+  const row = (y: number, raw: string, on: boolean): FakeNode[] => [
+    { text: raw.split(",")[0].trim(), tap: true, at: [30, y, 1050, y + 400] },
+    { type: "Switch", desc: raw, tap: true, on, at: [860, y + 100, 980, y + 200] },
+  ];
+  const page = (...rows: FakeNode[][]) => xml(CLOCK, rows.flat());
+  const call = {
+    signal: new AbortController().signal,
+    consent: async () => undefined,
+    paseo: {} as never,
+  };
+  /** The selection screen after a long press: the alarm checked, "Selecionar tudo" too, and Excluir. */
+  const selection = (checked: string): FakeNode[] => [
+    { text: "1 selecionada", at: [30, 60, 1050, 120] },
+    { type: "CheckBox", desc: checked, on: true, at: [40, 300, 120, 380] },
+    { type: "CheckBox", desc: "Selecionar tudo", on: true, at: [40, 380, 120, 460] },
+    { type: "Button", desc: "Excluir", tap: true, at: [800, 2200, 1000, 2300] },
+  ];
+
+  it("lists the alarms once each over overlapping pages, and ends with the back key", async () => {
+    const gabi = "gabi, 10:26 , Todas as segundas";
+    const lixo = "Lixo, 15 , sábado, 26 de dezembro";
+    const birl = "Birl!!!!, 16:10 , Todos os domingos, Todos os sábados";
+    const phone = clockPhone({
+      screens: [
+        page(row(300, gabi, true)),
+        page(row(300, gabi, true), row(700, lixo, false)),
+        page(row(300, lixo, false), row(700, birl, true)),
+      ],
+    });
+    const alarms = await phone.clockApp.use(call, (clock) => clock.list());
+    expect(alarms).toEqual([
+      { raw: gabi, title: "gabi", hour: 10, minute: 26, days: [1], date: null, on: true },
+      {
+        raw: lixo,
+        title: "Lixo",
+        hour: 15,
+        minute: 0,
+        days: [],
+        date: { day: 26, month: 12 },
+        on: false,
+      },
+      {
+        raw: birl,
+        title: "Birl!!!!",
+        hour: 16,
+        minute: 10,
+        days: [0, 6],
+        date: null,
+        on: true,
+      },
+    ]);
+    expect(phone.commands.filter((command) => command.includes("tap"))).toEqual([]);
+    expect(phone.commands.at(-1)).toBe("input keyevent 4");
+  });
+
+  it("leaves a switch under the bottom bar for the next page", async () => {
+    const lixo = "Lixo, 15 , sábado, 26 de dezembro";
+    const phone = clockPhone({
+      screens: [
+        page(row(300, "Um, 9 , Todas as segundas", true), row(2100, lixo, true)),
+        page(row(900, lixo, true)),
+        page(row(900, lixo, false)),
+      ],
+    });
+    await phone.clockApp.use(call, (clock) => clock.turn(lixo, false));
+    expect(phone.commands.filter((command) => command.includes("tap"))).toEqual([
+      "input tap 920 1050",
+    ]);
+  });
+
+  it("lists from the top, and looks for an alarm upwards from there", async () => {
+    const phone = clockPhone({ screens: [page(row(300, "Lixo, 15", true))] });
+    await phone.clockApp.use(call, async (clock) => {
+      await clock.list();
+      await expect(clock.turn("Remédio, 8", false)).rejects.toThrow("sumiu");
+    });
+    expect(phone.commands[0]).toContain("input swipe 300 700 300 1900 120");
+    expect(phone.commands.slice(1)).toEqual([
+      "input swipe 300 1800 300 500 700",
+      "input swipe 300 600 300 1900 700",
+      "input keyevent 4",
+    ]);
+  });
+
+  it("errors when the Clock did not open, and still goes back", async () => {
+    const phone = clockPhone({ screens: [xml(CHAT, chat)] });
+    await expect(phone.clockApp.use(call, (clock) => clock.list())).rejects.toThrow(
+      "O Relógio do celular não abriu.",
+    );
+    expect(phone.commands.at(-1)).toBe("input keyevent 4");
+  });
+
+  it("turns the switch of the alarm it names, and checks that it changed", async () => {
+    const phone = clockPhone({
+      screens: [page(row(300, "Lixo, 15", true)), page(row(300, "Lixo, 15", false))],
+    });
+    await phone.clockApp.use(call, (clock) => clock.turn("Lixo, 15", false));
+    expect(phone.commands).toContain("input tap 920 450");
+    expect(phone.commands.at(-1)).toBe("input keyevent 4");
+  });
+
+  it("turns nothing when it is already in the wanted state", async () => {
+    const phone = clockPhone({ screens: [page(row(300, "Lixo, 15", false))] });
+    await phone.clockApp.use(call, (clock) => clock.turn("Lixo, 15", false));
+    expect(phone.commands.filter((command) => command.includes("tap"))).toEqual([]);
+    expect(phone.commands.at(-1)).toBe("input keyevent 4");
+  });
+
+  it("says when the tap did not change it, or the alarm is not in the list", async () => {
+    const stuck = clockPhone({ screens: [page(row(300, "Lixo, 15", true))] });
+    await expect(
+      stuck.clockApp.use(call, (clock) => clock.turn("Lixo, 15", false)),
+    ).rejects.toThrow("Toquei na chave, mas o alarme não mudou.");
+    const missing = clockPhone({ screens: [page(row(300, "Lixo, 15", true))] });
+    await expect(
+      missing.clockApp.use(call, (clock) => clock.turn("Remédio, 8", false)),
+    ).rejects.toThrow("O alarme sumiu da lista do Relógio.");
+    expect(missing.commands.filter((command) => command.includes("tap"))).toEqual([]);
+    expect(missing.commands.at(-1)).toBe("input keyevent 4");
+  });
+
+  it("deletes the alarm it names: long press, the one selection, Excluir", async () => {
+    const phone = clockPhone({
+      screens: [page(row(300, "Lixo, 15", true)), page(selection("Lixo, 15")), page()],
+    });
+    await phone.clockApp.use(call, (clock) => clock.remove("Lixo, 15"));
+    expect(phone.commands).toContain("input swipe 300 450 300 450 900");
+    expect(phone.commands).toContain("input tap 900 2250");
+    expect(phone.commands.at(-1)).toBe("input keyevent 4");
+  });
+
+  it("deletes nothing when the selection is not exactly that alarm", async () => {
+    const phone = clockPhone({
+      screens: [page(row(300, "Lixo, 15", true)), page(selection("Remédio, 8"))],
+    });
+    await expect(phone.clockApp.use(call, (clock) => clock.remove("Lixo, 15"))).rejects.toThrow(
+      "Não consegui selecionar só esse alarme; não apaguei nada.",
+    );
+    expect(phone.commands.filter((command) => command.includes("tap"))).toEqual([]);
+    expect(phone.commands.at(-1)).toBe("input keyevent 4");
+  });
+
+  it("says when the Clock did not delete it", async () => {
+    const phone = clockPhone({
+      screens: [
+        page(row(300, "Lixo, 15", true)),
+        page(selection("Lixo, 15")),
+        page(row(300, "Lixo, 15", true)),
+      ],
+    });
+    await expect(phone.clockApp.use(call, (clock) => clock.remove("Lixo, 15"))).rejects.toThrow(
+      "O Relógio não apagou o alarme.",
+    );
+    expect(phone.commands.at(-1)).toBe("input keyevent 4");
   });
 });
