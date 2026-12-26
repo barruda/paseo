@@ -16,11 +16,12 @@ interface FakeNode {
   tap?: boolean;
   secret?: boolean;
   at?: [number, number, number, number];
+  on?: boolean;
   inside?: FakeNode[];
 }
 function node(app: string, fake: FakeNode): string {
   const [left, top, right, bottom] = fake.at ?? [0, 0, 100, 100];
-  const start = `<node text="${fake.text ?? ""}" resource-id="${fake.id ? `${app}:id/${fake.id}` : ""}" class="android.widget.${fake.type ?? "TextView"}" package="${app}" content-desc="${fake.desc ?? ""}" clickable="${fake.tap ?? false}" password="${fake.secret ?? false}" bounds="[${left},${top}][${right},${bottom}]"`;
+  const start = `<node text="${fake.text ?? ""}" resource-id="${fake.id ? `${app}:id/${fake.id}` : ""}" class="android.widget.${fake.type ?? "TextView"}" package="${app}" content-desc="${fake.desc ?? ""}" clickable="${fake.tap ?? false}" password="${fake.secret ?? false}"${fake.on === undefined ? "" : ` checked="${fake.on}"`} bounds="[${left},${top}][${right},${bottom}]"`;
   return fake.inside
     ? `${start}>${fake.inside.map((child) => node(app, child)).join("")}</node>`
     : `${start} />`;
@@ -338,5 +339,39 @@ describe("am_phone_do", () => {
     expect(locked.text).toContain("bloqueado");
     const desktop = await act(setup({ screens: [""], active: false }), { do: "key", key: "back" });
     expect(desktop.text).toContain("Só mexo no celular");
+  });
+});
+
+describe("am_alarm_off", () => {
+  const clock = (y: number, name: string, on: boolean): FakeNode[] => [
+    { text: name, tap: true, at: [30, y, 1050, y + 400] },
+    { type: "Switch", desc: `${name}, 23:50`, tap: true, on, at: [860, y + 100, 980, y + 200] },
+  ];
+  const list = (...rows: FakeNode[][]) => xml("com.sec.android.app.clockpackage", rows.flat());
+  const off = (...screens: string[]) => {
+    const phone = setup({ screens });
+    return { phone, result: phone.run("am_alarm_off", { label: "teste" }) };
+  };
+  const taps = (commands: string[]) => commands.filter((command) => command.includes("tap"));
+
+  it("scrolls to the alarm, taps its switch and checks that it went off", async () => {
+    const { phone, result } = off(
+      list(clock(400, "Lixo", true)),
+      list(clock(300, "Lixo", true), clock(800, "Teste", true)),
+      list(clock(300, "Lixo", true), clock(800, "Teste", false)),
+    );
+    expect(await result).toEqual({ text: 'Desliguei o alarme "Teste, 23:50".' });
+    expect(taps(phone.commands)).toEqual(["input tap 920 950"]);
+  });
+
+  it("says when it did not go off, was off already, or is not there", async () => {
+    const stuck = off(list(clock(400, "Teste", true)));
+    expect((await stuck.result).text).toContain("não desligou");
+    const already = off(list(clock(400, "Teste", false)));
+    expect((await already.result).text).toContain("já estava desligado");
+    expect(taps(already.phone.commands)).toEqual([]);
+    const none = off(list(clock(400, "Lixo", true)));
+    expect((await none.result).text).toContain("Não achei um alarme");
+    expect(taps(none.phone.commands)).toEqual([]);
   });
 });

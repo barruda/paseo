@@ -6,6 +6,7 @@ import type { ToolDeps } from "../tooling";
 import type { GuiGate } from "../gui-policy";
 import { brainTools } from "./brain";
 import { browserTools } from "./browser";
+import { clockTools } from "./clock";
 import { guiTools } from "./gui";
 import { phoneTools } from "./phone";
 import { phoneControlTools } from "./phone-control";
@@ -24,6 +25,7 @@ export function assistantTools(
   return [
     ...systemTools(deps),
     ...projectManagerTools(deps, phone),
+    ...clockTools(deps, link),
     ...brainTools(deps, notion, link),
     ...browserTools(deps, browser),
     ...guiTools(deps, gate),

@@ -166,6 +166,26 @@ function settle(answer: AskAnswer, status: AskStatus, message: string, max = MES
   answer.message = max > MESSAGE_MAX ? paragraphs(message, max) : oneLine(message);
 }
 
+/** The local model sometimes writes a tool call in its answer instead of making it. */
+export const wroteToolCall = (reply: string | null) =>
+  /<\/?tool_call>|<function=\w+/.test(reply ?? "");
+const REDO =
+  "Nothing was done: you wrote the tool call as text. Make that call now with the tool itself, by its exact name, then answer Bruno.";
+const REDOS_MAX = 2;
+
+/** Runs a turn, and has a tool call written as text made for real. */
+export async function runTurn(
+  turn: (text: string) => Promise<TurnResult>,
+  text: string,
+): Promise<TurnResult> {
+  let result = await turn(text);
+  for (let redos = 0; wroteToolCall(result.lastMessage); redos++) {
+    if (redos === REDOS_MAX) return failure("O modelo não conseguiu usar a ferramenta.");
+    result = await turn(REDO);
+  }
+  return result;
+}
+
 export function readTurn(result: TurnResult): [AskStatus, string] {
   if (result.status === "permission")
     return ["needs-input", "Preciso de uma permissão; abra a conversa."];

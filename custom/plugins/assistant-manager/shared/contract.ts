@@ -10,20 +10,37 @@ export const phoneDemandSchema = z.object({
   id: z.string(),
   /**
    * Ask the user, take the panel off the screen, copy the text, list the apps, or set the alarms in
-   * `text` (an `AlarmChange` as JSON).
+   * `text` (an `AlarmChange` as JSON), or do what `text` says in the Clock app (a `ClockRequest`).
    */
-  kind: z.enum(["confirm", "hide", "copy", "apps", "alarms"]),
+  kind: z.enum(["confirm", "hide", "copy", "apps", "alarms", "clock"]),
   text: z.string(),
 });
 export type PhoneDemand = z.infer<typeof phoneDemandSchema>;
 
-/** Alarms that ring on the phone, even with this computer off. */
+/** What the phone's own Clock app does for us. `show` opens its list of alarms. */
+export type ClockRequest = { do: "timer"; seconds: number; label: string } | { do: "show" };
+
+/** Starts the `id` of an alarm he asked for; any other is the Notion page of a task with an hour. */
+export const OWN_ALARM = "alarm-";
+const phoneAlarmSchema = z.object({
+  id: z.string().max(100),
+  title: z.string().max(500),
+  /** Its next ring, in milliseconds since 1970. In the past only when it is off. */
+  at: z.number(),
+  /** Weekdays it repeats on, from 0, Sunday, at the hour of `at`. Empty rings once. */
+  days: z.array(z.number().int().min(0).max(6)).max(7).default([]),
+  off: z.boolean().default(false),
+});
+export type PhoneAlarm = z.output<typeof phoneAlarmSchema>;
+
+/** Alarms our app rings on the phone, even with this computer off. The reply brings all it has. */
 export interface AlarmChange {
-  /** `set` is the whole list: any other alarm goes. */
+  /** `set` has every task that rings: the alarm of any other task goes. His own alarms stay. */
   replace: boolean;
-  /** `at` in milliseconds since 1970; `id` is the task's page in Notion. */
-  set: { id: string; title: string; at: number }[];
+  set: z.input<typeof phoneAlarmSchema>[];
   remove: string[];
+  /** Opens the app's list of alarms. */
+  show?: boolean;
 }
 
 export const askAnswerSchema = z.object({
@@ -89,6 +106,8 @@ export const phoneReplyRpc = defineRpc({
       .array(z.object({ label: z.string().max(200), component: z.string().max(500) }))
       .max(1_000)
       .optional(),
+    /** After an `alarms` demand. One that rang and does not repeat is gone from it. */
+    alarms: z.array(phoneAlarmSchema).max(1_000).optional(),
   }),
   output: z.object({}),
 });

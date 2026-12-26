@@ -66,6 +66,8 @@ export interface PhoneElement {
   /** The developer's id for it, which tells what an icon does. */
   id: string;
   secret: boolean;
+  /** For a switch: whether it is on. */
+  on?: boolean;
   /** It is part of a web page, not of an app. */
   page?: boolean;
   x: number;

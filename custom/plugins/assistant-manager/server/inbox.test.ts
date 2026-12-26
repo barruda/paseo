@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { Inbox, PHONE_MESSAGE_MAX, readTurn, type InboxDeps, type TurnResult } from "./inbox";
+import {
+  Inbox,
+  PHONE_MESSAGE_MAX,
+  readTurn,
+  runTurn,
+  type InboxDeps,
+  type TurnResult,
+} from "./inbox";
 import { MODELS } from "./models";
 
 const done = (lastMessage: string): TurnResult => ({ status: "idle", error: null, lastMessage });
@@ -27,6 +34,32 @@ function setup(turns: Record<string, () => Promise<TurnResult>>, toolsUsed = 0) 
   };
   return { deps, log };
 }
+
+describe("runTurn", () => {
+  const written = "<tool_call> <function=pase_am_alarm> <parameter=do> alarm </parameter>";
+
+  it("has a tool call written as text made for real", async () => {
+    const sent: string[] = [];
+    const replies = [written, "Alarme criado."];
+    const result = await runTurn(async (text) => {
+      sent.push(text);
+      return done(replies.shift() ?? "");
+    }, "põe um alarme");
+    expect(result.lastMessage).toBe("Alarme criado.");
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toContain("Nothing was done");
+  });
+
+  it("gives up as an error, so the next model gets the message", async () => {
+    let turns = 0;
+    const result = await runTurn(async () => {
+      turns += 1;
+      return done(written);
+    }, "põe um alarme");
+    expect(result.status).toBe("error");
+    expect(turns).toBe(3);
+  });
+});
 
 describe("Inbox", () => {
   it("answers with the first model", async () => {

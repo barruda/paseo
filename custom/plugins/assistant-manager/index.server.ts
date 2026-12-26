@@ -5,7 +5,7 @@ import { Chat, CHAT_LABEL, toolsVersion } from "./server/chat";
 import { exec } from "./server/exec";
 import { GuiGate } from "./server/gui-policy";
 import { notificationConfirm } from "./server/guard";
-import { Inbox, PHONE_MESSAGE_MAX, type InboxDeps } from "./server/inbox";
+import { Inbox, PHONE_MESSAGE_MAX, runTurn, type InboxDeps } from "./server/inbox";
 import { dataDirectory, paseoHome } from "./server/paths";
 import { createNotion } from "./server/notion";
 import { PhoneLink } from "./server/phone-link";
@@ -87,11 +87,13 @@ export default function contribute(server: PluginServerContext) {
     async run(agentId, text) {
       try {
         const agent = paseo.agents.ref(agentId);
-        let result = await agent.run(text, { timeoutMs: TURN_TIMEOUT_MS });
-        // The permission is denied below and the turn goes on; a few, then give up.
-        for (let denied = 0; result.status === "permission" && denied < 5; denied++)
-          result = await agent.waitForFinish(TURN_TIMEOUT_MS);
-        return result;
+        return await runTurn(async (message) => {
+          let result = await agent.run(message, { timeoutMs: TURN_TIMEOUT_MS });
+          // The permission is denied below and the turn goes on; a few, then give up.
+          for (let denied = 0; result.status === "permission" && denied < 5; denied++)
+            result = await agent.waitForFinish(TURN_TIMEOUT_MS);
+          return result;
+        }, text);
       } finally {
         models.turnEnded();
       }

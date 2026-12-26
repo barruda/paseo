@@ -8,6 +8,8 @@ const KNOWN_MAX = 1_500;
 
 export const sameName = (a: string, b: string) => plain(a) === plain(b);
 
+export const startsLike = (text: string, start: string) => plain(text).startsWith(plain(start));
+
 /** The one thing called `wanted`: the same name first, then a single one that contains it. */
 export function findNamed<T>(
   items: readonly T[],
