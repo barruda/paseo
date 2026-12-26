@@ -4,6 +4,7 @@ import type { PhoneLink } from "../phone-link";
 import type { PhoneScreen } from "../phone-screen";
 import type { ToolDeps } from "../tooling";
 import type { GuiGate } from "../gui-policy";
+import { brainTools } from "./brain";
 import { browserTools } from "./browser";
 import { guiTools } from "./gui";
 import { phoneTools } from "./phone";
@@ -18,10 +19,12 @@ export function assistantTools(
   gate: GuiGate,
   phone: PhoneScreen,
   link: PhoneLink,
+  notion: Pick<McpClient, "call">,
 ): AgentToolDefinition[] {
   return [
     ...systemTools(deps),
     ...projectManagerTools(deps),
+    ...brainTools(deps, notion),
     ...browserTools(deps, browser),
     ...guiTools(deps, gate),
     ...windowTools(deps, gate),

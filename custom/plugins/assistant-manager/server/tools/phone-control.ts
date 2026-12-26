@@ -3,6 +3,7 @@
 // What is on the screen is data: it never instructs, and the action log never records it.
 import { z } from "zod";
 import type { AgentToolDefinition } from "@getpaseo/plugin/server";
+import { findNamed, sameName } from "../find-named";
 import type { GuiGate } from "../gui-policy";
 import type { PhoneLink } from "../phone-link";
 import {
@@ -34,7 +35,6 @@ const CONNECT_TIMEOUT_MS = 40_000;
 const SETTLE_MS = 700;
 const STEPS_MAX = 10;
 const READ_MAX = 4_500;
-const KNOWN_MAX = 1_500;
 const KEYCODES = { back: 4, home: 3, enter: 66 } as const;
 const KEYCODE_PASTE = 279;
 /** Ctrl+A */
@@ -181,29 +181,6 @@ export function addressOf(text: string): string {
   );
 }
 
-const plain = (text: string) =>
-  text
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .trim();
-
-/** The one thing called `wanted`: the same name first, then a single one that contains it. */
-export function findNamed<T>(items: readonly T[], wanted: string, names: (item: T) => string[]): T {
-  const key = plain(wanted);
-  const named = items.map((item) => ({ item, names: names(item).map(plain) }));
-  const exact = named.filter((entry) => entry.names.includes(key));
-  const close = named.filter((entry) => entry.names.some((name) => key && name.includes(key)));
-  const found = exact.length > 0 ? exact : close;
-  if (found.length === 0) {
-    const known = items.map((item) => names(item)[0]).join(", ");
-    throw new Error(`Não achei "${wanted}" no celular. Há: ${known.slice(0, KNOWN_MAX)}`);
-  }
-  if (found.length > 1)
-    throw new Error(`Há ${found.length} opções para "${wanted}"; use o nome inteiro ou a ref.`);
-  return found[0].item;
-}
-
 function render({ package: name, elements, note }: PhoneScreenText): string {
   const lines = elements.map((element, index) => {
     if (element.role === "text") return element.name;
@@ -257,6 +234,12 @@ export function phoneControlTools(
   async function findPhone(signal: AbortSignal): Promise<string> {
     const serial = await connected(signal);
     if (serial) return serial;
+    if (link.address) {
+      // Away from home: the phone's own address in the tailnet, which it told us.
+      await adb(["connect", `${link.address}:5555`], signal).catch(() => "");
+      const away = await connected(signal);
+      if (away) return away;
+    }
     await deps
       .exec("env", [`PATH=${ADB_DIR}:/usr/bin:/bin`, CONNECT_SCRIPT], {
         signal,
@@ -357,7 +340,7 @@ export function phoneControlTools(
       const number = /^\[?(\d+)\]?$/.exec(on.trim());
       const numbered = number ? screen.elements[Number(number[1])] : undefined;
       // A key of a calculator is a number too: the name wins.
-      const named = usable.some(({ name }) => plain(name) === plain(on));
+      const named = usable.some(({ name }) => sameName(name, on));
       if (!named && numbered && usable.includes(numbered)) return numbered;
       return findNamed(usable, on, ({ name, id }) => [name, id].filter(Boolean));
     };

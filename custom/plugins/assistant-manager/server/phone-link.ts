@@ -23,6 +23,8 @@ export class PhoneLink {
   private waiters = new Set<() => void>();
   private connected = false;
   private uses = 0;
+  /** The phone's address in the tailnet, when it is on it. */
+  address: string | null = null;
 
   /** Whether the message at work came from an app that answers demands. */
   get active(): boolean {

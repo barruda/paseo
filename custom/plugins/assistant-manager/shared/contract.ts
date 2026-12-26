@@ -46,6 +46,11 @@ export const askRpc = defineRpc({
       .optional(),
     /** The app open on the phone, as Android names it. */
     app: z.object({ package: z.string().max(255), label: z.string().max(100) }).optional(),
+    /** The phone's Tailscale address, to reach its adb away from home. */
+    address: z
+      .string()
+      .regex(/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/)
+      .optional(),
     /** The phone app answers demands (`phoneReplyRpc`), so its screen can be used. */
     control: z.boolean().default(false),
     waitMs,

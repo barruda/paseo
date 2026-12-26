@@ -7,12 +7,14 @@ import { GuiGate } from "./server/gui-policy";
 import { notificationConfirm } from "./server/guard";
 import { Inbox, PHONE_MESSAGE_MAX, type InboxDeps } from "./server/inbox";
 import { dataDirectory, paseoHome } from "./server/paths";
+import { createNotion } from "./server/notion";
 import { PhoneLink } from "./server/phone-link";
 import { appLabel, PhoneScreen, phoneText } from "./server/phone-screen";
 import { actionLog, StopSwitch, type ToolDeps } from "./server/tooling";
 import { createMcpClient } from "./server/mcp-client";
 import { assistantTools } from "./server/tools";
 import { braveMcpCommand } from "./server/tools/browser";
+import { nowLine } from "./server/when";
 import { Models } from "./server/models";
 import {
   askGetRpc,
@@ -53,8 +55,9 @@ export default function contribute(server: PluginServerContext) {
     log: actionLog(path.join(directory, "actions.jsonl")),
   };
   const browser = createMcpClient(() => braveMcpCommand());
+  const notion = createNotion(exec);
   const phone = new PhoneScreen();
-  const tools = assistantTools(deps, browser, gate, phone, link);
+  const tools = assistantTools(deps, browser, gate, phone, link, notion);
   const chat = new Chat(
     directory,
     tools.map(({ name }) => name),
@@ -143,11 +146,12 @@ export default function contribute(server: PluginServerContext) {
     const control = fromPhone && request.control;
     stop.arm();
     link.open(control);
+    link.address = request.address ?? null;
     // Every ask replaces the picture: a message from anywhere else clears the old one.
     phone.set(screen ? { ...screen, app: app && appLabel(app.label) } : null);
     const { id } = await inbox.ask(
       inboxDeps(context),
-      fromPhone ? phoneText(text, { screen: screen !== undefined, app, control }) : text,
+      `${nowLine(new Date())}\n${fromPhone ? phoneText(text, { screen: screen !== undefined, app, control }) : text}`,
       0,
       model,
       fromPhone ? PHONE_MESSAGE_MAX : undefined,

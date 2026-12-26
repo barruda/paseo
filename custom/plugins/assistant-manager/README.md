@@ -42,6 +42,7 @@ With any model but Qwen, what you say and what the tools return leaves the machi
 | `am_look_at_phone`                                                                                | Answer a question about the phone's screen, sent with the message by the Android app; on the local model | no                                                                                       |
 | `am_phone_read`, `am_phone_do`                                                                    | Read the app open on the phone; open apps, tap, type, scroll                                             | first use of each app but Brave (opening is free), risky buttons, Enter outside a search |
 | `am_ask_project_manager`, `am_project_manager_reply`                                              | Ask the Project Manager or hand it work, and bring its answer back                                       | work always; a question only after another tool ran in the same message                  |
+| `am_tasks`, `am_task_add`, `am_task_change`, `am_note_save`, `am_notes`                           | Bruno's to-do list and notes, in the "Agent Brain" page of his Notion                                    | no                                                                                       |
 | `am_windows`                                                                                      | List the open windows                                                                                    | no                                                                                       |
 | `am_app_read`, `am_app_look`                                                                      | Read a window's buttons and fields, or find a point in its picture                                       | first use of each app                                                                    |
 | `am_app_do` (several steps at once), `am_app_click`, `am_app_type`, `am_app_key`, `am_app_scroll` | Act on that window                                                                                       | risky buttons, points found by sight, keys that send, save or close                      |
@@ -87,6 +88,11 @@ The limits are in code, so neither the model nor a page it reads can lift them.
   (`server/tools/phone-page.ts`), only the tab on screen. The screen is read before each
   tap, and again after a question. The app is a client, so what it must do (ask, hide its panel, copy the text to paste,
   list the apps) rides on the answer it is polling: `server/phone-link.ts`.
+
+- **Notion.** It goes through the connection Claude Code already has here (`server/notion.ts`): a small
+  Claude model repeats a call the code wrote, and the code checks it was sent as written. So the
+  text of notes and tasks passes through Claude, and each call takes 4 to 7 s. Only the two lists of
+  "Agent Brain" can be written, and nothing can be deleted.
 
 ## Limits
 

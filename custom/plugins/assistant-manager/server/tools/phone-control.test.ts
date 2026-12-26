@@ -5,7 +5,8 @@ import { PhoneLink } from "../phone-link";
 import { packageRefusal, pageRefusal, tapNeedsConsent, typingRefused } from "../phone-policy";
 import { StopSwitch, type ToolDeps } from "../tooling";
 import type { PhonePage } from "./phone-page";
-import { addressOf, findNamed, parseScreen, phoneControlTools } from "./phone-control";
+import { findNamed } from "../find-named";
+import { addressOf, parseScreen, phoneControlTools } from "./phone-control";
 
 interface FakeNode {
   text?: string;
