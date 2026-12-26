@@ -1,8 +1,13 @@
 // Talking to the Project Manager, the agent that runs Bruno's board. Its script returns only the
 // receipt it gives at once; what Bruno wants is the reply that ends its turn, so this waits for it.
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { z } from "zod";
 import type { AgentToolDefinition } from "@getpaseo/plugin/server";
 import { stdoutOf } from "../exec";
+import { paseoHome } from "../paths";
+import type { PhoneScreen } from "../phone-screen";
 import { tool, type ToolCall, type ToolDeps } from "../tooling";
 
 const ASK_BIN = "/home/bruno/projetos/paseo/custom/plugins/power-workboard/bin/ask-assistant";
@@ -23,6 +28,24 @@ const receiptSchema = z.object({
   agentId: z.string().nullable().default(null),
 });
 
+/** Where the Workboard keeps the pictures of its tasks; it shows those a description points to. */
+const imageDirectory = () => path.join(paseoHome(), "plugin-data", "power-workboard", "images");
+
+async function savePhotos(phone: PhoneScreen, directory: string): Promise<string> {
+  const photos = phone.photos();
+  if (photos.length === 0)
+    throw new Error("Não há foto para mandar. Bruno tira pelo botão da câmera.");
+  await mkdir(directory, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[-:]|\..*$/g, "");
+  const lines: string[] = [];
+  for (const { data } of photos) {
+    const file = path.join(directory, `${stamp}-${randomUUID().slice(0, 8)}.jpg`);
+    await writeFile(file, Buffer.from(data, "base64"), { flag: "wx", mode: 0o600 });
+    lines.push(`![image](${file})`);
+  }
+  return `\n\nFotos da tela do celular dele. Olhe os arquivos e, se criar uma tarefa, copie estas linhas como estão para o fim da descrição, que o quadro mostra as imagens:\n${lines.join("\n")}`;
+}
+
 /** Its reply ends with blocks for the board, which say nothing to a person. */
 export function readableReply(text: string): string {
   return text
@@ -33,6 +56,8 @@ export function readableReply(text: string): string {
 
 export function projectManagerTools(
   deps: ToolDeps,
+  phone: PhoneScreen,
+  directory = imageDirectory(),
   replyTimeoutMs = REPLY_TIMEOUT_MS,
 ): AgentToolDefinition[] {
   let chat: string | null = null;
@@ -91,14 +116,21 @@ export function projectManagerTools(
         kind: z
           .enum(["question", "work"])
           .describe("question: he only wants to know something. work: something has to be done."),
+        photos: z
+          .boolean()
+          .default(false)
+          .describe("Send along the pictures of the phone's screen he took."),
       }),
       logged: (input) => ({ kind: input.kind, message: input.message }),
-      run: async ({ message, kind }, call) => {
+      run: async ({ message, kind, photos }, call) => {
         // A page or a screen read before this could have written the message.
         if (kind === "work" || !deps.firstTool?.())
-          await call.consent(`Enviar ao Project Manager: ${message}`);
+          await call.consent(
+            `Enviar ao Project Manager${photos ? ", com as fotos" : ""}: ${message}`,
+          );
+        const pictures = photos ? await savePhotos(phone, directory) : "";
         const receipt = await send(
-          `${message}\n\n${kind === "question" ? QUESTION : REQUEST}`,
+          `${message}${pictures}\n\n${kind === "question" ? QUESTION : REQUEST}`,
           call.signal,
         );
         chat = receipt.agentId ?? chat;

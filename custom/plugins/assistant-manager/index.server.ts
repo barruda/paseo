@@ -141,17 +141,17 @@ export default function contribute(server: PluginServerContext) {
     return answer;
   };
   server.handle(askRpc, async (request, context) => {
-    const { text, waitMs, model, source, screen, app } = request;
+    const { text, waitMs, model, source, screen, app, photos } = request;
     const fromPhone = source === "phone";
     const control = fromPhone && request.control;
     stop.arm();
     link.open(control);
     link.address = request.address ?? null;
     // Every ask replaces the picture: a message from anywhere else clears the old one.
-    phone.set(screen ? { ...screen, app: app && appLabel(app.label) } : null);
+    phone.set(screen ? { ...screen, app: app && appLabel(app.label) } : null, photos);
     const { id } = await inbox.ask(
       inboxDeps(context),
-      `${nowLine(new Date())}\n${fromPhone ? phoneText(text, { screen: screen !== undefined, app, control }) : text}`,
+      `${nowLine(new Date())}\n${fromPhone ? phoneText(text, { screen: screen !== undefined, app, control, photos: photos.length }) : text}`,
       0,
       model,
       fromPhone ? PHONE_MESSAGE_MAX : undefined,

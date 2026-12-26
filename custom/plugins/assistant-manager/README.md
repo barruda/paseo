@@ -89,6 +89,10 @@ The limits are in code, so neither the model nor a page it reads can lift them.
   tap, and again after a question. The app is a client, so what it must do (ask, hide its panel, copy the text to paste,
   list the apps) rides on the answer it is polling: `server/phone-link.ts`.
 
+- **Pictures.** Those he takes with the app's camera button stay in memory for 30 minutes. Sent to the
+  Project Manager, they are written to the Workboard's image folder, so its tasks show them.
+- **Alarms.** A task with an hour rings on the phone (`Alarms.java` in poe-widget) when it was added
+  or listed from the phone; from the computer it waits for the next listing there.
 - **Notion.** It goes through the connection Claude Code already has here (`server/notion.ts`): a small
   Claude model repeats a call the code wrote, and the code checks it was sent as written. So the
   text of notes and tasks passes through Claude, and each call takes 4 to 7 s. Only the two lists of

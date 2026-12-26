@@ -8,11 +8,23 @@ export type AskStatus = z.infer<typeof askStatusSchema>;
 /** Something the phone app has to do before the answer can go on. */
 export const phoneDemandSchema = z.object({
   id: z.string(),
-  /** Ask the user, take the panel off the screen, copy the text, or list the apps. */
-  kind: z.enum(["confirm", "hide", "copy", "apps"]),
+  /**
+   * Ask the user, take the panel off the screen, copy the text, list the apps, or set the alarms in
+   * `text` (an `AlarmChange` as JSON).
+   */
+  kind: z.enum(["confirm", "hide", "copy", "apps", "alarms"]),
   text: z.string(),
 });
 export type PhoneDemand = z.infer<typeof phoneDemandSchema>;
+
+/** Alarms that ring on the phone, even with this computer off. */
+export interface AlarmChange {
+  /** `set` is the whole list: any other alarm goes. */
+  replace: boolean;
+  /** `at` in milliseconds since 1970; `id` is the task's page in Notion. */
+  set: { id: string; title: string; at: number }[];
+  remove: string[];
+}
 
 export const askAnswerSchema = z.object({
   id: z.string(),
@@ -33,17 +45,23 @@ export type AskAnswer = z.infer<typeof askAnswerSchema>;
 export const WAIT_MAX_MS = 25_000;
 const waitMs = z.number().int().min(0).max(WAIT_MAX_MS).default(0);
 
+const jpegSchema = z.object({
+  mimeType: z.literal("image/jpeg"),
+  data: z.string().min(1).max(8_000_000),
+});
+export type Jpeg = z.infer<typeof jpegSchema>;
+
 export const askRpc = defineRpc({
   name: "assistant-manager.ask",
   input: z.object({
-    text: z.string().trim().min(1).max(20_000),
+    text: z.string().trim().min(1).max(500_000),
     source: z.string().max(40).default("cli"),
     /** The key of the model already announced to the user (`models.json`). */
     model: z.string().max(40).optional(),
     /** A JPEG of the phone's screen, `data` in base64. Only the Android app sends it. */
-    screen: z
-      .object({ mimeType: z.literal("image/jpeg"), data: z.string().min(1).max(4_000_000) })
-      .optional(),
+    screen: jpegSchema.optional(),
+    /** Pictures of the phone's screen he took on purpose, to go with this message. */
+    photos: z.array(jpegSchema).max(10).default([]),
     /** The app open on the phone, as Android names it. */
     app: z.object({ package: z.string().max(255), label: z.string().max(100) }).optional(),
     /** The phone's Tailscale address, to reach its adb away from home. */

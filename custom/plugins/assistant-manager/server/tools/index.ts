@@ -23,8 +23,8 @@ export function assistantTools(
 ): AgentToolDefinition[] {
   return [
     ...systemTools(deps),
-    ...projectManagerTools(deps),
-    ...brainTools(deps, notion),
+    ...projectManagerTools(deps, phone),
+    ...brainTools(deps, notion, link),
     ...browserTools(deps, browser),
     ...guiTools(deps, gate),
     ...windowTools(deps, gate),

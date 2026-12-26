@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import type { PaseoApi } from "@getpaseo/client";
+import { PhoneLink } from "../phone-link";
 import { StopSwitch, type ToolDeps } from "../tooling";
 import { brainTools } from "./brain";
 
@@ -10,7 +11,18 @@ const TASKS = [
   { url: "u/3", Tarefa: "Ideia do boss", Feito: "__NO__" },
 ];
 
-function setup() {
+function setup(phone = false) {
+  const link = new PhoneLink();
+  link.open(phone);
+  const alarms: unknown[] = [];
+  void link.arrived(1_000).then(() => {
+    const demand = link.current();
+    if (demand) {
+      alarms.push(JSON.parse(demand.text));
+      link.reply({ id: demand.id });
+    }
+    return undefined;
+  });
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const log: Record<string, unknown>[] = [];
   const deps: ToolDeps = {
@@ -22,10 +34,14 @@ function setup() {
   const notion = {
     async call(name: string, args: Record<string, unknown>) {
       calls.push({ name, args });
-      return JSON.stringify({ results: TASKS, has_more: false });
+      return JSON.stringify({
+        results: TASKS,
+        has_more: false,
+        pages: [{ url: "https://n/p/new?pvs=1" }],
+      });
     },
   };
-  const tools = brainTools(deps, notion, now);
+  const tools = brainTools(deps, notion, link, now);
   const run = async (name: string, input: unknown) => {
     const tool = tools.find((entry) => entry.name === name);
     if (!tool) throw new Error(name);
@@ -44,7 +60,7 @@ function setup() {
       signal: new AbortController().signal,
     });
   };
-  return { run, calls, log };
+  return { run, calls, log, alarms };
 }
 
 it("lists what is due today or late", async () => {
@@ -68,6 +84,19 @@ it("adds tasks with the day worked out, and logs no text", async () => {
     },
   ]);
   expect(JSON.stringify(brain.log)).not.toContain("Pagar luz");
+});
+
+it("makes the phone ring for a task with an hour, and forgets a finished one", async () => {
+  const add = setup(true);
+  const input = { tasks: [{ title: "Pagar luz", when: "amanhã 18:00" }] };
+  expect((await add.run("am_task_add", input)).text).toContain("vai tocar");
+  const at = new Date(2026, 11, 27, 18, 0).getTime();
+  expect(add.alarms).toEqual([
+    { replace: false, set: [{ id: "new", title: "Pagar luz", at }], remove: [] },
+  ]);
+  const done = setup(true);
+  await done.run("am_task_change", { task: "jose", done: true });
+  expect(done.alarms).toEqual([{ replace: false, set: [], remove: ["1"] }]);
 });
 
 it("changes only a task it found in the list", async () => {

@@ -7,7 +7,7 @@ import type { Model } from "./models";
 const KEEP = 30;
 const MESSAGE_MAX = 300;
 /** The phone shows the answer in a panel that scrolls, not in a small popup. */
-export const PHONE_MESSAGE_MAX = 2_000;
+export const PHONE_MESSAGE_MAX = 50_000;
 const PATIENCE_MS = 30_000;
 
 export interface TurnResult {

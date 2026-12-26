@@ -1,6 +1,10 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { PaseoApi } from "@getpaseo/client";
 import { StopSwitch, type ToolDeps } from "../tooling";
+import { PhoneScreen } from "../phone-screen";
 import { projectManagerTools, readableReply } from "./project-manager";
 
 const RECEIPT = '{"status":"ok","message":"Vou ver.","agentId":"pm"}';
@@ -10,7 +14,14 @@ interface Turn {
   error: string | null;
 }
 
-function setup(options: { first?: boolean; allow?: boolean; receipt?: () => string; turn?: Turn }) {
+function setup(options: {
+  first?: boolean;
+  allow?: boolean;
+  receipt?: () => string;
+  turn?: Turn;
+  directory?: string;
+}) {
+  const phone = new PhoneScreen();
   const sent: string[] = [];
   const questions: string[] = [];
   const waited: string[] = [];
@@ -37,7 +48,7 @@ function setup(options: { first?: boolean; allow?: boolean; receipt?: () => stri
       }),
     },
   } as unknown as PaseoApi;
-  const tools = projectManagerTools(deps);
+  const tools = projectManagerTools(deps, phone, options.directory);
   const run = async (name: string, input: unknown) => {
     const tool = tools.find((entry) => entry.name === name);
     if (!tool) throw new Error(name);
@@ -58,7 +69,7 @@ function setup(options: { first?: boolean; allow?: boolean; receipt?: () => stri
   };
   const ask = (kind: string) =>
     run("am_ask_project_manager", { message: "o que está em andamento?", kind });
-  return { run, ask, sent, questions, waited };
+  return { run, ask, phone, sent, questions, waited };
 }
 
 describe("am_ask_project_manager", () => {
@@ -110,6 +121,24 @@ describe("am_ask_project_manager", () => {
     });
     expect((await silent.ask("work")).text).toContain("não respondeu");
   });
+});
+
+it("saves his pictures where the board shows them, and points the ticket to them", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "am-photos-"));
+  try {
+    const pm = setup({ directory });
+    const send = () =>
+      pm.run("am_ask_project_manager", { message: "abre um ticket", kind: "work", photos: true });
+    expect((await send()).text).toContain("Não há foto");
+    pm.phone.set(null, [{ mimeType: "image/jpeg", data: Buffer.from("jpeg").toString("base64") }]);
+    await send();
+    const file = /!\[image\]\((.+)\)/.exec(pm.sent[0])?.[1] ?? "";
+    expect(path.dirname(file)).toBe(directory);
+    expect(await readFile(file, "utf8")).toBe("jpeg");
+    expect(pm.questions.at(-1)).toContain("com as fotos");
+  } finally {
+    await rm(directory, { recursive: true });
+  }
 });
 
 it("readableReply drops the blocks written for the board", () => {
