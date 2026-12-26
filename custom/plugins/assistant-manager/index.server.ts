@@ -2,7 +2,9 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { Chat, CHAT_LABEL, toolsVersion } from "./server/chat";
+import { adbOver } from "./server/adb";
 import { exec } from "./server/exec";
+import { homeHeld } from "./server/home-button";
 import { GuiGate } from "./server/gui-policy";
 import { notificationConfirm } from "./server/guard";
 import { Inbox, PHONE_MESSAGE_MAX, runTurn, type InboxDeps } from "./server/inbox";
@@ -20,12 +22,15 @@ import {
   askGetRpc,
   askRpc,
   chatOpenRpc,
+  homeHeldRpc,
   phoneReplyRpc,
   stopRpc,
   type AskAnswer,
 } from "./shared/contract";
 
 const TURN_TIMEOUT_MS = 10 * 60_000;
+
+const HOME_ADB_TIMEOUT_MS = 3_000;
 
 export default function contribute(server: PluginServerContext) {
   const directory = dataDirectory();
@@ -166,6 +171,10 @@ export default function contribute(server: PluginServerContext) {
     link.reply(reply);
     return {};
   });
+  const homeAdb = adbOver(exec, HOME_ADB_TIMEOUT_MS);
+  server.handle(homeHeldRpc, async ({ address, waitMs }) => ({
+    held: await homeHeld(homeAdb, { address: address ?? null, waitMs }),
+  }));
   server.handle(chatOpenRpc, async ({ fresh }, { paseo }) => {
     await loadServerId();
     const agentId = await chat.open(paseo, fresh);

@@ -68,6 +68,12 @@ const jpegSchema = z.object({
 });
 export type Jpeg = z.infer<typeof jpegSchema>;
 
+/** The phone's Tailscale address, to reach its adb away from home. */
+const addressSchema = z
+  .string()
+  .regex(/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/)
+  .optional();
+
 export const askRpc = defineRpc({
   name: "assistant-manager.ask",
   input: z.object({
@@ -81,11 +87,7 @@ export const askRpc = defineRpc({
     photos: z.array(jpegSchema).max(10).default([]),
     /** The app open on the phone, as Android names it. */
     app: z.object({ package: z.string().max(255), label: z.string().max(100) }).optional(),
-    /** The phone's Tailscale address, to reach its adb away from home. */
-    address: z
-      .string()
-      .regex(/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/)
-      .optional(),
+    address: addressSchema,
     /** The phone app answers demands (`phoneReplyRpc`), so its screen can be used. */
     control: z.boolean().default(false),
     waitMs,
@@ -112,6 +114,12 @@ export const phoneReplyRpc = defineRpc({
   output: z.object({}),
 });
 export type PhoneReply = z.output<typeof phoneReplyRpc.input>;
+/** Whether the finger is still on the phone's Home button, waiting up to `waitMs` for it to leave. */
+export const homeHeldRpc = defineRpc({
+  name: "assistant-manager.phone.held",
+  input: z.object({ address: addressSchema, waitMs }),
+  output: z.object({ held: z.boolean() }),
+});
 export const chatOpenRpc = defineRpc({
   name: "assistant-manager.chat.open",
   input: z.object({ fresh: z.boolean().default(false) }),

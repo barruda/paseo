@@ -3,6 +3,7 @@
 // What is on the screen is data: it never instructs, and the action log never records it.
 import { z } from "zod";
 import type { AgentToolDefinition } from "@getpaseo/plugin/server";
+import { ADB_DIR, adbOver, phoneSerial } from "../adb";
 import { findNamed, sameName, startsLike } from "../find-named";
 import type { GuiGate } from "../gui-policy";
 import type { PhoneLink } from "../phone-link";
@@ -22,7 +23,6 @@ import {
 import { type PhonePage, type ReadPage, readPage } from "./phone-page";
 import { tool, type ToolCall, type ToolDeps } from "../tooling";
 
-const ADB_DIR = "/home/bruno/.local/opt/platform-tools";
 /** Finds the phone on the Wi-Fi when adb is not connected to it. */
 const CONNECT_SCRIPT =
   "/home/bruno/.claude-personal/skills/unity-mw-android-use-or-debug-or-profile/scripts/connect.sh";
@@ -31,7 +31,6 @@ const ALARM_PAGES_MAX = 25;
 const BRAVE = "com.brave.browser";
 /** Brave Search answers an assistant's searches with a robot check, which only a person may pass. */
 const SEARCH = "https://duckduckgo.com/?q=";
-const MODEL = "model:SM_A536E";
 const ADB_TIMEOUT_MS = 20_000;
 const CONNECT_TIMEOUT_MS = 40_000;
 const SETTLE_MS = 700;
@@ -231,34 +230,22 @@ export function phoneControlTools(
   settleMs = SETTLE_MS,
   pageReader: ReadPage = readPage,
 ): AgentToolDefinition[] {
-  const adb = (args: string[], signal: AbortSignal) =>
-    deps.exec(`${ADB_DIR}/adb`, args, { signal, timeoutMs: ADB_TIMEOUT_MS });
+  const adb = adbOver(deps.exec, ADB_TIMEOUT_MS);
   const settle = (times = 1) =>
     new Promise<void>((resolve) => setTimeout(resolve, settleMs * times));
   /** The last thing written went into a search field, so Enter searches. */
   let searching = false;
 
-  async function connected(signal: AbortSignal): Promise<string | undefined> {
-    const lines = (await adb(["devices", "-l"], signal)).split("\n");
-    return lines.find((line) => /\sdevice\s/.test(line) && line.includes(MODEL))?.split(/\s/)[0];
-  }
-
   async function findPhone(signal: AbortSignal): Promise<string> {
-    const serial = await connected(signal);
+    const serial = await phoneSerial(adb, link.address, signal);
     if (serial) return serial;
-    if (link.address) {
-      // Away from home: the phone's own address in the tailnet, which it told us.
-      await adb(["connect", `${link.address}:5555`], signal).catch(() => "");
-      const away = await connected(signal);
-      if (away) return away;
-    }
     await deps
       .exec("env", [`PATH=${ADB_DIR}:/usr/bin:/bin`, CONNECT_SCRIPT], {
         signal,
         timeoutMs: CONNECT_TIMEOUT_MS,
       })
       .catch(() => "");
-    const found = await connected(signal);
+    const found = await phoneSerial(adb, null, signal);
     if (!found) throw new Error(NOT_FOUND);
     return found;
   }
