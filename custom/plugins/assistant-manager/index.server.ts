@@ -3,6 +3,7 @@ import path from "node:path";
 import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
 import { Chat, CHAT_LABEL } from "./server/chat";
 import { exec } from "./server/exec";
+import { GuiGate } from "./server/gui-policy";
 import { notificationConfirm } from "./server/guard";
 import { Inbox, type InboxDeps } from "./server/inbox";
 import { dataDirectory, paseoHome } from "./server/paths";
@@ -23,9 +24,11 @@ export default function contribute(server: PluginServerContext) {
   /** The chat allowed to use tools, and how many it used on the current message. */
   let working: string | null = null;
   let toolsUsed = 0;
+  /** Every question and every mouse or keyboard step goes through it, one at a time. */
+  const gate = new GuiGate();
   const deps: ToolDeps = {
     exec,
-    confirm: notificationConfirm(exec),
+    confirm: gate.confirm(notificationConfirm(exec)),
     stop,
     admit(agentId) {
       if (agentId !== working)
@@ -35,10 +38,11 @@ export default function contribute(server: PluginServerContext) {
     log: actionLog(path.join(directory, "actions.jsonl")),
   };
   const browser = createMcpClient(() => braveMcpCommand());
-  const tools = assistantTools(deps, browser);
+  const tools = assistantTools(deps, browser, gate);
   const chat = new Chat(
     directory,
     tools.map(({ name }) => name),
+    () => gate.forget(),
   );
   const inbox = new Inbox();
 
@@ -116,6 +120,7 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(stopRpc, async () => {
     stop.stop();
+    gate.forget();
     inbox.stop();
     return { agentId: await chat.current() };
   });

@@ -5070,7 +5070,8 @@ notification"` (all in the update script), plus `packages/client/src/index.test.
 ## token-ledger: per-turn tokens per second
 
 - **Added:** 2026-11-19
-- **Commit:** `custom: token-ledger shows output tokens per second`
+- **Commit:** `custom: token-ledger shows output tokens per second`, then
+  `custom: token-ledger counts OpenCode turns right and divides by model time`
 - **Why:** Paseo shows a turn's duration and the plugin its token counts, but neither shows how
   fast the reply came out. Speed is how you compare models and routes at a glance.
 - **What:** The timeline summary and each turn row append `N tok/s`, and the in-progress card
@@ -11911,7 +11912,8 @@ tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestr
 ## assistant-manager: a voice assistant for the Linux desktop on the local model
 
 - **Added:** 2026-12-25
-- **Commit:** `custom: Assistant Manager, a voice assistant on the local model`
+- **Commit:** `custom: Assistant Manager, a voice assistant on the local model`; mouse and keyboard in
+  `custom: Assistant Manager uses other apps' windows`
 - **Why:** The Project Manager only handles the board. Bruno wanted one key to ask for anything on
   the machine (apps, sound, files, the browser) without sending it to a cloud model.
 - **What:** Plugin `custom/plugins/assistant-manager`: one chat on the local Qwen through OpenCode,
@@ -11919,6 +11921,9 @@ tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestr
   README covers use, tools and the safety rules. The key and popup are in the `gnome-custom`
   repository (`pa-voice --target assistant-manager`). It is left out of `custom/plugins.json` on
   purpose: that list installs on every daemon home, and this one drives the personal Brave.
+  Mouse and keyboard need the GNOME extension `gnome-custom/assistant-input` (a new version loads
+  at the next login). The chat runs the local model without thinking, set in the `opencode.json`
+  that `server/chat.ts` writes: thinking was most of each answer's time.
 - **Core files touched:** none.
 - **Re-apply:** `paseo plugin install custom/plugins/assistant-manager --home ~/.paseo` (absolute
   path), on Personal only. After an OpenCode or Paseo update, check that the agent still

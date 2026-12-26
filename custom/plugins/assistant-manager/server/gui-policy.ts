@@ -1,6 +1,6 @@
 // Limits of mouse and keyboard control. A click can do anything the user can, so these rules, not
 // the model, decide where it may land.
-import type { Confirm } from "./guard";
+import { clickNeedsConsent, type Confirm } from "./guard";
 
 /**
  * Apps that would be a way around the assistant's limits: a terminal or an editor with one, Paseo
@@ -8,7 +8,15 @@ import type { Confirm } from "./guard";
  * which have their own guarded tools. The extension keeps the same list.
  */
 export const BLOCKED_APPS =
-  /(terminal|ptyxis|warp|kitty|alacritty|wezterm|konsole|tilix|ghostty|foot|xterm|paseo|opendeck|code|cursor|devin|zed|jetbrains|gnome-shell|polkit|gcr|seahorse|keyring|1password|bitwarden|keepass|brave|chrom|firefox|browser|claude|codex|opencode|settings|control-center|extensions|remote|virt|boxes)/i;
+  /(termina|console|kgx|ptyxis|warp|kitty|alacritty|wezterm|konsole|tilix|ghostty|foot|xterm|guake|yakuake|tilda|blackbox|tabby|paseo|opendeck|code|cursor|devin|zed|jetbrains|emacs|vim|sublime|lite-xl|kate|gnome-shell|polkit|gcr|seahorse|keyring|1password|bitwarden|keepass|brave|chrom|firefox|browser|epiphany|librewolf|vivaldi|opera|edge|zen|claude|codex|opencode|settings|control-center|extension|tweaks|dconf|remote|virt|boxes)/i;
+
+/** Calculator keys. Free in an app the user already allowed, or a sum would ask at every digit. */
+const KEYPAD = /^[\d.,+\-−–×÷*/=%()√πC]$/;
+
+export function guiClickNeedsConsent(role: string, name: string): boolean {
+  if (role === "button" && KEYPAD.test(name.trim())) return false;
+  return clickNeedsConsent(role, name);
+}
 
 /** Combinations that stay inside an app's window. Anything else is refused. */
 const FREE_KEYS =

@@ -9,19 +9,22 @@ import { MODELS, type Model } from "./models";
 type PaseoApi = PluginHandlerContext["paseo"];
 
 export const CHAT_LABEL = "assistant-manager/chat";
+const LOCAL_MODEL = "qwen4-35b-a3b-ud-iq3_xxs";
 export const OPENCODE_AGENT = "assistant-manager";
 /** Paseo's bridge names a plugin tool `paseo_<name>`; ours all start with `am_`. */
 const TOOL_PATTERN = "paseo_am_*";
 /** After this long without a message the next one starts a new conversation. */
 export const IDLE_RESET_MS = 30 * 60_000;
 
-const PROMPT = `You are the Assistant Manager, Bruno's voice assistant for this Linux computer (Ubuntu, GNOME). Messages are transcribed speech, usually in Portuguese, so expect misheard words.
+export const PROMPT = `You are the Assistant Manager, Bruno's voice assistant for this Linux computer (Ubuntu, GNOME). Messages are transcribed speech, usually in Portuguese, so expect misheard words.
 
 How to work:
 - Act with your tools right away. Do not announce steps. Use the fewest calls that do the job.
 - Never answer about the state of the computer from memory: it changes between messages. If Bruno repeats a request, the last try did not work for him, so run the tool again.
 - Only say something was done after its tool returned success. If a tool fails, say so in plain words.
 - Prefer a direct tool over looking at the screen. Look at the screen only when the question is about what is on it.
+- To use an app's window: am_windows once for its id, then one am_app_do with all the steps, naming buttons by what is written on them. It returns the window afterwards: take the result from there. Read the window with am_app_read only when you do not know its buttons, and use am_app_look only when that finds nothing.
+- When Bruno asks for something in an app, the app has to do it. Every such request needs its own am_app_do, even if you know the answer or did the same before. Never give a result you did not see in the window.
 - Coding work, project tasks and anything about agents goes to am_ask_project_manager.
 - Some actions ask Bruno for permission on their own. If he denies one, stop: do not retry and do not look for another way.
 - If no tool can do it, say so in one sentence.
@@ -39,10 +42,20 @@ permission:
 ---
 ${PROMPT}
 `;
-/** The user's global MCP servers do not belong in this chat. */
+/**
+ * The user's global MCP servers do not belong in this chat. The local model does not think here:
+ * it spent most of each answer on it (11 s before the first click, once).
+ */
 const PROJECT_CONFIG = {
   $schema: "https://opencode.ai/config.json",
   mcp: { unityMCP: { type: "local", command: ["true"], enabled: false } },
+  providers: {
+    local: {
+      models: {
+        [LOCAL_MODEL]: { body: { chat_template_kwargs: { enable_thinking: false } } },
+      },
+    },
+  },
 };
 
 /**
@@ -86,6 +99,8 @@ export class Chat {
   constructor(
     private readonly directory: string,
     private readonly tools: readonly string[],
+    /** A new conversation starts: what the user allowed in the last one no longer holds. */
+    private readonly onReset: () => void,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -148,6 +163,7 @@ export class Chat {
   }
 
   private async reset(paseo: PaseoApi): Promise<void> {
+    this.onReset();
     const state = await this.read();
     await this.write({ ...EMPTY, last: state.last });
     await Promise.all(Object.values(state.chats).map((agentId) => archive(paseo, agentId)));

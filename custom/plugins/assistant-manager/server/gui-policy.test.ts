@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { GuiGate, keyRule, windowRefusal } from "./gui-policy";
+import { GuiGate, guiClickNeedsConsent, keyRule, windowRefusal } from "./gui-policy";
 
 const window = (appId: string, wmClass = appId) => ({ id: 1, appId, wmClass, title: "x" });
 
@@ -8,6 +8,8 @@ it.each([
   "dev.warp.Warp",
   "paseo-personal",
   "code",
+  "org.gnome.Console",
+  "terminator",
   "brave-personal",
   "",
 ])("refuses %s", (app) => expect(windowRefusal(window(app))).toBeTruthy());
@@ -15,6 +17,11 @@ it.each(["org.gnome.Nautilus", "gimp", "blender", "discord", "org.gnome.Calculat
   "accepts %s",
   (app) => expect(windowRefusal(window(app))).toBeNull(),
 );
+it("leaves calculator keys free and nothing else new", () => {
+  for (const name of ["7", "+", "=", "÷"]) expect(guiClickNeedsConsent("button", name)).toBe(false);
+  for (const name of ["Undo", "77", "", "Enviar"])
+    expect(guiClickNeedsConsent("button", name)).toBe(true);
+});
 it("sorts key combinations", () => {
   expect(["Tab", "ctrl+z", "Escape"].map(keyRule)).toEqual(["free", "free", "free"]);
   expect(["Enter", "ctrl+s", "delete"].map(keyRule)).toEqual(["ask", "ask", "ask"]);

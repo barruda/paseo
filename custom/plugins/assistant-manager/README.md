@@ -25,15 +25,18 @@ With any model but Qwen, what you say and what the tools return leaves the machi
 
 ## Tools
 
-| Tool                                   | Does                                                                      | Asks first                             |
-| -------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------- |
-| `am_open_app`, `am_volume`, `am_media` | Open or focus an app, sound, player                                       | no                                     |
-| `am_find_files`                        | Find files by name under home                                             | no                                     |
-| `am_open_file`                         | Open a file with its app                                                  | programs, scripts, pages, hidden files |
-| `am_system_status`                     | Memory, load, disk, GPU                                                   | no                                     |
-| `am_look_at_screen`                    | Answer a question about the screen, on the local model                    | no                                     |
-| `am_ask_project_manager`               | Hand work to the Project Manager                                          | always                                 |
-| `am_browser_*`                         | Open, search, read, click and type in Brave Personal, in a tab of its own | risky clicks, sending text             |
+| Tool                                                                                              | Does                                                                      | Asks first                                                          |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `am_open_app`, `am_volume`, `am_media`                                                            | Open or focus an app, sound, player                                       | no                                                                  |
+| `am_find_files`                                                                                   | Find files by name under home                                             | no                                                                  |
+| `am_open_file`                                                                                    | Open a file with its app                                                  | programs, scripts, pages, hidden files                              |
+| `am_system_status`                                                                                | Memory, load, disk, GPU                                                   | no                                                                  |
+| `am_look_at_screen`                                                                               | Answer a question about the screen, on the local model                    | no                                                                  |
+| `am_ask_project_manager`                                                                          | Hand work to the Project Manager                                          | always                                                              |
+| `am_windows`                                                                                      | List the open windows                                                     | no                                                                  |
+| `am_app_read`, `am_app_look`                                                                      | Read a window's buttons and fields, or find a point in its picture        | first use of each app                                               |
+| `am_app_do` (several steps at once), `am_app_click`, `am_app_type`, `am_app_key`, `am_app_scroll` | Act on that window                                                        | risky buttons, points found by sight, keys that send, save or close |
+| `am_browser_*`                                                                                    | Open, search, read, click and type in Brave Personal, in a tab of its own | risky clicks, sending text                                          |
 
 ## Safety
 
@@ -60,11 +63,17 @@ The limits are in code, so neither the model nor a page it reads can lift them.
 - **Stays local.** The chat carries the label `paseo.status-summary: off`, so the daemon does not
   send it to the cloud model that writes status lines. Dictation follows Paseo's own setting.
 
-There is no mouse or keyboard control outside Brave. A tool that clicks on the desktop could press
-Permitir on its own request, so that needs a consent it cannot reach first.
+- **Mouse and keyboard.** `server/gui-policy.ts` and the GNOME extension
+  `~/projetos/gnome-custom/assistant-input` both hold the limits; its README lists the extension's.
+  Terminals, editors, browsers, Paseo, settings and password apps are refused; keep both
+  `BLOCKED_APPS` lists equal. Every question and every input step goes through one queue
+  (`GuiGate`), so no click can land on Permitir while a question is on screen. A new conversation or
+  a stop forgets which apps were allowed.
 
 ## Limits
 
+- Apps that expose no accessibility tree (Discord and other Electron apps) only work by sight, which
+  is slower and asks at every click.
 - Strata reads pictures on the CPU on this GPU, so looking at the screen takes seconds.
 
 - Dictating through a Bluetooth speaker's own microphone puts it in call mode, with a volume of its
