@@ -858,10 +858,21 @@ function TaskListDivider({
 
 // CUSTOM(sidebar-agent-tabs): the three tabs replace the "Tasks & crews" title. The arrow keeps
 // the CUSTOM(task-filters-toggle) behavior: it folds the controls away so the list gets the room.
-const SIDEBAR_TABS: readonly { value: SidebarAgentTab; label: string; testID: string }[] = [
-  { value: "user", label: "User Agents", testID: "task-tab-user" },
-  { value: "orchestrators", label: "Orchestrators", testID: "task-tab-orchestrators" },
-  { value: "workers", label: "Workers", testID: "task-tab-workers" },
+// CUSTOM(phone-tasks-parity): the phone shows `shortLabel`, since the full names do not fit.
+const SIDEBAR_TABS: readonly {
+  value: SidebarAgentTab;
+  label: string;
+  shortLabel: string;
+  testID: string;
+}[] = [
+  { value: "user", label: "User Agents", shortLabel: "User", testID: "task-tab-user" },
+  {
+    value: "orchestrators",
+    label: "Orchestrators",
+    shortLabel: "Orch.",
+    testID: "task-tab-orchestrators",
+  },
+  { value: "workers", label: "Workers", shortLabel: "Workers", testID: "task-tab-workers" },
 ];
 
 function TaskTabsHeader({
@@ -915,6 +926,7 @@ function SidebarTab({
   selected: boolean;
   onSelect(tab: SidebarAgentTab): void;
 }) {
+  const compact = useIsCompactFormFactor();
   const press = useCallback(() => onSelect(entry.value), [entry.value, onSelect]);
   const accessibilityState = useMemo(() => ({ selected }), [selected]);
   const buttonStyle = useCallback(
@@ -935,7 +947,7 @@ function SidebarTab({
       testID={entry.testID}
     >
       <Text numberOfLines={1} style={[styles.tabLabel, selected && styles.tabLabelSelected]}>
-        {entry.label}
+        {compact ? entry.shortLabel : entry.label}
       </Text>
     </PressHighlight>
   );
@@ -1366,7 +1378,7 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "stretch",
     borderRadius: theme.borderRadius.md,
-    marginBottom: theme.spacing[1],
+    marginBottom: { xs: 0, md: theme.spacing[1] }, // CUSTOM(phone-tasks-parity)
   },
   selected: { backgroundColor: theme.colors.surface3 },
   expand: { width: 20, alignItems: "center", paddingTop: theme.spacing[2] },
@@ -1406,7 +1418,13 @@ const styles = StyleSheet.create((theme) => ({
   subagentTitle: { color: theme.colors.foreground, fontSize: theme.fontSize.sm },
   subagentMeta: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   taskTop: { flexDirection: "row", alignItems: "flex-start", gap: theme.spacing[2] },
-  taskTitle: { flex: 1, color: theme.colors.foreground, fontSize: theme.fontSize.sm },
+  // CUSTOM(phone-tasks-parity): no Android font padding, so the title lines up with its icon.
+  taskTitle: {
+    flex: 1,
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.sm,
+    includeFontPadding: false,
+  },
   contextTitle: { color: theme.colors.foregroundMuted },
   shortcutBadge: {
     color: theme.colors.foreground,
@@ -1415,7 +1433,11 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.borderRadius.sm,
     fontSize: theme.fontSize.sm,
   },
-  age: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
+  age: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    includeFontPadding: false,
+  },
   metadata: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,

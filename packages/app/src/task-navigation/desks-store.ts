@@ -38,6 +38,7 @@ import {
   type WorkspaceTabPlacement,
 } from "@/stores/workspace-layout-actions";
 import { defaultWorkspaceLayoutIds } from "@/stores/workspace-layout-ids";
+import { isNative } from "@/constants/platform";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
 import {
   toggleBottomPanelInLayout,
@@ -511,6 +512,15 @@ function updateDeskTab(desk: Desk, id: string, patch: DeskTabPatch): Desk {
   return next;
 }
 
+/**
+ * CUSTOM(phone-tasks-parity): the phone app lists tasks by last activity, without the attention
+ * groups. "Attention first" was the only default before version 3, so a phone that saved it moves
+ * over once; choosing it again afterwards sticks.
+ */
+export function migrateTaskSort(sort: TaskSort, version: number, native: boolean): TaskSort {
+  return native && version < 3 && sort === "attention" ? "activity" : sort;
+}
+
 export const useDesksStore = create<DesksState>()(
   persist(
     (set, get) => {
@@ -530,7 +540,7 @@ export const useDesksStore = create<DesksState>()(
         activeDeskId: "primary",
         initialized: false,
         projectKeys: null,
-        sort: "attention",
+        sort: isNative ? "activity" : "attention", // CUSTOM(phone-tasks-parity)
         openedAt: {},
         initialize: (tab) => {
           if (get().initialized) return;
@@ -798,9 +808,12 @@ export const useDesksStore = create<DesksState>()(
     },
     {
       name: "custom-desks",
-      version: 2,
+      version: 3,
       storage: createValidatedPersistStorage(AsyncStorage, schema),
-      migrate: (persisted) => persisted as PersistedDesks,
+      migrate: (persisted, version) => {
+        const state = persisted as PersistedDesks;
+        return { ...state, sort: migrateTaskSort(state.sort, version, isNative) };
+      },
       merge: (persisted, current) => {
         const state = persisted as Partial<PersistedDesks> | undefined;
         if (!state?.desks) return current;

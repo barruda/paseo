@@ -5,6 +5,9 @@ import { deriveIdentityColorName, identityColor } from "@/styles/identity-colors
 import { useProjectIconTextStore } from "@/projects/icon-text-store";
 
 const WHITE_TEXT = { color: "#ffffff" } as const;
+// CUSTOM(phone-tasks-parity): the box has a fixed size, so its text ignores the system font scale and
+// Android's extra font padding. Otherwise a large system font cuts the letter.
+const FIXED_TEXT = { includeFontPadding: false } as const;
 const FALLBACK_LAYOUT = { alignItems: "center", justifyContent: "center" } as const;
 
 /**
@@ -75,14 +78,14 @@ export function ProjectIconView({
     [box, size, projectViewKey],
   );
   const textStyles = useMemo(
-    () => [textStyle, WHITE_TEXT, labelFontSize ? { fontSize: labelFontSize } : null],
+    () => [textStyle, WHITE_TEXT, FIXED_TEXT, labelFontSize ? { fontSize: labelFontSize } : null],
     [textStyle, labelFontSize],
   );
 
   const fallback = useMemo(
     () => (
       <View style={fallbackStyles}>
-        <Text numberOfLines={1} style={textStyles}>
+        <Text allowFontScaling={false} numberOfLines={1} style={textStyles}>
           {label}
         </Text>
       </View>

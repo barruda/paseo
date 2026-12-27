@@ -87,6 +87,7 @@ import {
   deskContextTab,
   deskTabs,
   initialDesks,
+  migrateTaskSort,
   useDesksStore,
   type Desk,
   type DeskTabInput,
@@ -575,4 +576,12 @@ it("opens an agent of a workspace the session no longer lists, never another tab
     useTaskNavigationStore.getState().setEnabled(false);
     session.clearSession("archive-host");
   }
+});
+
+// CUSTOM(phone-tasks-parity)
+it("moves only a phone's old default sort to last activity", () => {
+  expect(migrateTaskSort("attention", 2, true)).toBe("activity");
+  expect(migrateTaskSort("title", 2, true)).toBe("title");
+  expect(migrateTaskSort("attention", 3, true)).toBe("attention");
+  expect(migrateTaskSort("attention", 2, false)).toBe("attention");
 });

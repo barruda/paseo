@@ -4248,6 +4248,25 @@ waiting` tests in `agent-manager.test.ts`.
   (390×844), both already in the update script. On the phone itself this needs an app build from
   this branch; the store app is upstream and has none of these customizations.
 
+## phone-tasks-parity: the phone's Tasks list reads like the desktop's
+
+- **Added:** 2026-12-27 (upstream 0.17.0)
+- **Commit:** `custom: phone Tasks list matches the desktop's flat list`
+- **Why:** The phone opened on "Attention first", with group headings, while the desktop was set to
+  "Last activity". On a phone with a large system font the tab names and project letters were cut.
+- **What:** The native app sorts by last activity by default, and a phone that saved the old default
+  moves over once (`custom-desks` version 3). Compact layouts show the tabs as User, Orch. and
+  Workers, with no gap between task rows. A project icon's letter ignores the system font scale,
+  because its box does not grow with it. Desktop is unchanged.
+- **Files:** `packages/app/src/task-navigation/desks-store.ts` (`migrateTaskSort`),
+  `task-navigation/sidebar.tsx` (`shortLabel`, row styles).
+- **Core files touched:** `packages/app/src/components/project-icon-view.tsx`.
+- **Re-apply:** Default `sort` to `activity` when `isNative` and migrate a saved `attention` from
+  versions below 3. Render `shortLabel` when compact. In `ProjectIconView`, set
+  `allowFontScaling={false}` and `includeFontPadding: false` on the fallback text.
+- **Verify:** `store.test.ts`. On a phone with font scale 1.3, the sidebar lists tasks without
+  headings, the three tabs are readable and the letters are whole. Needs a new APK.
+
 ## task-filters-toggle: the arrow beside the tabs hides the filters
 
 - **Added:** 2026-10-30 (upstream 0.14.0)
