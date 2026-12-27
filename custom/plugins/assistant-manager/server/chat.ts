@@ -1,8 +1,8 @@
-// The assistant's chats: one agent per model, in one folder. The folder holds the OpenCode
-// agent that denies every tool except ours, so neither OpenCode's shell nor Paseo's terminal and
-// agent tools reach the model.
+// The assistant's chats: one agent per model, in one folder and one Paseo project. The folder holds
+// the OpenCode agent that denies every tool except ours, so neither OpenCode's shell nor Paseo's
+// terminal and agent tools reach the model.
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import type { AgentToolDefinition, PluginHandlerContext } from "@getpaseo/plugin/server";
@@ -99,6 +99,7 @@ const EMPTY: ChatState = { chats: {}, last: MODELS[0].key, lastMessageAt: 0, exc
 /**
  * Changes when a tool does. OpenCode registers tools per folder and refuses one that differs from
  * what any chat of that folder still holds, so each version of the tools has a folder of its own.
+ * `reset` deletes the folders of the other versions.
  */
 export function toolsVersion(tools: readonly AgentToolDefinition[]): string {
   const described = tools.map(({ name, description, input }) => [
@@ -193,6 +194,42 @@ export class Chat {
     const state = await this.read();
     await this.write({ ...EMPTY, last: state.last, tools: this.version });
     await Promise.all(Object.values(state.chats).map((agentId) => archive(paseo, agentId)));
+    await this.removeOldFolders();
+  }
+
+  private get folder(): string {
+    return `chat-${this.version}`;
+  }
+
+  private async removeOldFolders(): Promise<void> {
+    const names = await readdir(this.directory).catch(() => []);
+    await Promise.all(
+      names
+        .filter((name) => /^chat-[0-9a-f]{8}$/.test(name) && name !== this.folder)
+        .map((name) =>
+          rm(path.join(this.directory, name), { recursive: true, force: true }).catch(
+            () => undefined,
+          ),
+        ),
+    );
+  }
+
+  /**
+   * One project for every version's folder. Without it each folder becomes a project of its own,
+   * and plugins have no call that removes a project.
+   */
+  private async projectId(paseo: PaseoApi): Promise<string> {
+    const root = path.join(this.directory, "chat");
+    await mkdir(root, { recursive: true });
+    const { projects } = await paseo.projects.list();
+    const known = projects.find((project) => project.projectRootPath === root);
+    if (known) return known.projectId;
+    // Only a workspace registers a project.
+    const seed = await paseo.workspaces.create({ source: { kind: "directory", path: root } });
+    const { projectId } = seed;
+    await seed.archive();
+    if (!projectId) throw new Error("O Paseo não registrou o projeto do Assistant Manager.");
+    return projectId;
   }
 
   private async ensure(paseo: PaseoApi, model: Model): Promise<string> {
@@ -205,15 +242,17 @@ export class Chat {
   }
 
   private async create(paseo: PaseoApi, model: Model): Promise<string> {
-    const cwd = path.join(this.directory, `chat-${this.version}`);
+    const cwd = path.join(this.directory, this.folder);
     await writeIfChanged(path.join(cwd, ".opencode", "agents", `${OPENCODE_AGENT}.md`), AGENT_FILE);
     await writeIfChanged(
       path.join(cwd, "opencode.json"),
       `${JSON.stringify(PROJECT_CONFIG, null, 2)}\n`,
     );
     const claude = model.runtime === "claude";
-    const agent = await paseo.agents.create({
-      cwd,
+    const workspace = await paseo.workspaces.create({
+      source: { kind: "directory", path: cwd, projectId: await this.projectId(paseo) },
+    });
+    const creation = workspace.agents.create({
       title: `Assistant Manager (${model.label})`,
       config: claude
         ? {
@@ -232,7 +271,12 @@ export class Chat {
         "paseo.status-summary": "off",
       },
     });
-    return agent.id;
+    try {
+      return (await creation).id;
+    } catch (error) {
+      await workspace.archive().catch(() => undefined);
+      throw error;
+    }
   }
 
   private get stateFile(): string {
@@ -265,11 +309,15 @@ async function alive(paseo: PaseoApi, agentId: string): Promise<boolean> {
   }
 }
 
+/** Archives the chat and the workspace made for it; one would pile up per conversation. */
 async function archive(paseo: PaseoApi, agentId: string): Promise<void> {
-  await paseo.agents
-    .ref(agentId)
-    .archive()
-    .catch(() => undefined);
+  const agent = paseo.agents.ref(agentId);
+  const workspaceId = await agent.refresh().then(
+    (result) => result?.agent.workspaceId,
+    () => undefined,
+  );
+  await agent.archive().catch(() => undefined);
+  if (workspaceId) await paseo.workspaces.archive(workspaceId).catch(() => undefined);
 }
 
 function modelOf(key: string): Model {

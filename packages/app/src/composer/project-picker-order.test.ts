@@ -88,6 +88,20 @@ describe("draftTabProjectChoices", () => {
     ]);
   });
 
+  it("leaves out the folders plugins keep their own agents in, unless current", () => {
+    const own = project("chat", "/home/me/.paseo-telus/plugin-data/assistant-manager/chat");
+    const app = project("app", "/src/plugin-data/app");
+    const names = (current: HostProjectListItem) =>
+      draftTabProjectChoices({
+        projects: [own, app],
+        serverId: "srv",
+        allowAllProjects: true,
+        current,
+      }).map((entry) => entry.projectName);
+    expect(names(app)).toEqual(["app"]);
+    expect(names(own)).toEqual(["app", "chat"]);
+  });
+
   it("keeps the current project even when the host cannot create a workspace for it", () => {
     const current = project("zeta", "/z");
     current.hosts = [{ ...current.hosts[0]!, worktreeSupport: "unsupported" }];

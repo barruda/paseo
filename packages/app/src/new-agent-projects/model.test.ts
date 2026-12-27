@@ -44,6 +44,23 @@ describe("listNewAgentProjects", () => {
     ]);
   });
 
+  it("leaves out the folders plugins keep their own agents in", () => {
+    const projectRootPath = "/home/me/.paseo/plugin-data/assistant-manager/chat";
+    expect(
+      listNewAgentProjects(
+        [{ ...workspace("w1", "chat"), projectRootPath }, workspace("w2", "app")],
+        [
+          {
+            projectId: "empty",
+            projectDisplayName: "chat-1a2b3c4d",
+            projectCustomName: null,
+            projectRootPath: `${projectRootPath}-1a2b3c4d`,
+          },
+        ],
+      ).map((project) => project.projectId),
+    ).toEqual(["app"]);
+  });
+
   it("prefers the main checkout over a worktree seen first", () => {
     const projects = listNewAgentProjects([
       workspace("wt", "app", { workspaceDirectory: "/wt/app-1" }),

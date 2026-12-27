@@ -1,4 +1,5 @@
 // CUSTOM(new-agent-projects): the projects the + menu's Agent flyout offers, one row per project.
+import { isPluginDataPath } from "@/projects/host-project-model";
 import type { ProjectDescriptor, WorkspaceDescriptor } from "@/stores/session-store";
 
 export interface NewAgentProject {
@@ -68,6 +69,7 @@ export function listNewAgentProjects(
   }
   return [...byProject.values()]
     .map((entry) => entry.project)
+    .filter((project) => !isPluginDataPath(project.rootPath)) // CUSTOM(plugin-data-projects)
     .sort((a, b) => a.label.localeCompare(b.label));
 }
 

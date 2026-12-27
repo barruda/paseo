@@ -132,17 +132,26 @@ export function canCreateWorkspaceForHostProject(input: {
   return input.allowAllProjects || host.worktreeSupport !== "unsupported";
 }
 
+/**
+ * CUSTOM(plugin-data-projects): a folder a plugin keeps its own agents in, under
+ * `<PASEO_HOME>/plugin-data`. The daemon registers it as a project because an agent runs there.
+ */
+export function isPluginDataPath(directory: string): boolean {
+  return /[\\/]\.?paseo[^\\/]*[\\/]plugin-data[\\/]/.test(directory);
+}
+
 export function filterWorkspaceProjectsForHost(input: {
   projects: readonly HostProjectListItem[];
   serverId: string;
   allowAllProjects: boolean;
 }): HostProjectListItem[] {
-  return input.projects.filter((project) =>
-    canCreateWorkspaceForHostProject({
-      project,
-      serverId: input.serverId,
-      allowAllProjects: input.allowAllProjects,
-    }),
+  return input.projects.filter(
+    (project) =>
+      canCreateWorkspaceForHostProject({
+        project,
+        serverId: input.serverId,
+        allowAllProjects: input.allowAllProjects,
+      }) && !isPluginDataPath(getHostProjectSourceDirectory(project, input.serverId) ?? ""),
   );
 }
 

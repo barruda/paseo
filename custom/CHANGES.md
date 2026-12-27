@@ -11932,6 +11932,9 @@ tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestr
   Tasks and notes live in Notion ("Agent Brain"), through Claude Code's own connector.
   Each version of the tools has its own chat folder, because OpenCode refuses a changed tool while
   an old chat of the same folder holds it.
+  All those folders share one Paseo project (`plugin-data/assistant-manager/chat`). Ending a chat
+  archives its workspace, and a new version deletes the old folders, so the transcript of a chat
+  from an older version may no longer load.
 - **Core files touched:** none.
 - **Re-apply:** `paseo plugin install custom/plugins/assistant-manager --home ~/.paseo` (absolute
   path), on Personal only. After an OpenCode or Paseo update, check that the agent still
@@ -11939,6 +11942,22 @@ tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestr
 - **Verify:** `npx vitest run custom/plugins/assistant-manager --bail=1`. Then
   `echo "quanta memória livre eu tenho?" | custom/plugins/assistant-manager/bin/ask-assistant-manager`,
   and ask it to create a terminal: it must say it has no such tool.
+
+## plugin-data-projects: plugins' own folders stay out of the project pickers
+
+- **Added:** 2026-12-27
+- **Commit:** `custom: Assistant Manager cleans up its chats, and pickers hide plugin folders`
+- **Why:** The daemon registers a project for any folder an agent runs in, so the chats of the
+  Assistant Manager and the Workboard filled the picker with `chat-*` and `assistant-chat`.
+- **What:** The New Workspace screen, the composer's project menu and the + menu's Agent flyout leave
+  out projects under `<PASEO_HOME>/plugin-data`. A draft already in one still shows it. The sidebar
+  and Settings > Projects list them as before.
+- **Core files touched:** `packages/app/src/projects/host-project-model.ts`, marked
+  `CUSTOM(plugin-data-projects)`. The flyout's `new-agent-projects/model.ts` is already custom.
+- **Re-apply:** In `filterWorkspaceProjectsForHost`, also drop projects whose source directory
+  matches `isPluginDataPath`.
+- **Verify:** `(cd packages/app && npx vitest run src/composer/project-picker-order.test.ts
+src/new-agent-projects/model.test.ts --bail=1)`. Client only.
 
 ## status-summary-opt-out: keep an agent's messages away from the summary model
 
