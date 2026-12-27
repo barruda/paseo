@@ -339,9 +339,13 @@ An empty active list cannot cancel an explicit History selection. Agent-detail l
 not own selection or release the explicit open.
 
 Persisted resume, native restore, and both live and stored-only archive enter the same per-agent
-lifecycle queue. Resume chooses its history or interactive purpose from the durable record after
-entering that queue. Shutdown must finish before the manager releases runtime ownership; a failed
-close retains the runtime for cleanup and blocks replacement through that close operation.
+lifecycle queue. Resume settles its purpose after entering that queue: an archived record always
+loads as `history`, and any other record loads as the caller asked. Reads (an agent's timeline, its
+provider subagents) ask for `history`, because clients read every idle agent on connect and each
+interactive load would keep a provider process running. A prompt, a setting change or the open
+chat's command list upgrades the session to interactive. Shutdown must finish before the manager
+releases runtime ownership; a failed close retains the runtime for cleanup and blocks replacement
+through that close operation.
 
 Authoritative timeline catch-up can use a runtime-only `history` resume purpose. The retained
 history session contains only the read results and must release its provider process once replay

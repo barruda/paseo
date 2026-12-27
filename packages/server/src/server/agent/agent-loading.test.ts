@@ -318,7 +318,7 @@ test("timeline requests read unarchived stored history with a deleted cwd", asyn
   }
 }, 30000);
 
-test("timeline reads keep runnable unarchived agents interactive for the next prompt", async () => {
+test("reading a runnable unarchived agent starts no process until the next prompt", async () => {
   const clients = createTestAgentClients();
   const base = clients.codex!;
   const purposes: Array<AgentResumeSessionOptions | undefined> = [];
@@ -338,10 +338,13 @@ test("timeline reads keep runnable unarchived agents interactive for the next pr
   try {
     const agent = await ctx.client.createAgent({ provider: "codex", cwd });
     await ctx.daemon.daemon.agentManager.closeAgent(agent.id);
+    // CUSTOM(reads-start-no-process): reading leaves no provider process, a prompt starts it.
+    await ctx.client.listProviderSubagents(agent.id);
     await ctx.client.fetchAgentTimeline(agent.id);
-    expect(purposes).toEqual([{ purpose: "interactive" }]);
+    expect(purposes).toEqual([{ purpose: "history" }]);
     await ctx.client.sendMessage(agent.id, "continue after opening history");
     expect((await ctx.client.waitForFinish(agent.id, 15000)).status).toBe("idle");
+    expect(purposes).toEqual([{ purpose: "history" }, undefined]);
     const timeline = await ctx.client.fetchAgentTimeline(agent.id);
     expect(timeline.entries.length).toBeGreaterThan(0);
     await ctx.daemon.daemon.agentManager.closeAgent(agent.id);
@@ -354,10 +357,52 @@ test("timeline reads keep runnable unarchived agents interactive for the next pr
       manager.tryRunOutOfBand(agent.id, "second prompt"),
     ]);
     expect(purposes).toEqual([
-      { purpose: "interactive" },
       { purpose: "history" },
       undefined, // Reload uses the provider's interactive default.
+      { purpose: "history" },
+      undefined,
     ]);
+  } finally {
+    await ctx.cleanup();
+    await rm(cwd, { recursive: true, force: true });
+  }
+}, 30000);
+
+// CUSTOM(reads-start-no-process)
+test("opening a chat upgrades an agent that was only read, unless its directory is gone", async () => {
+  const clients = createTestAgentClients();
+  const base = clients.codex!;
+  const purposes: Array<AgentResumeSessionOptions | undefined> = [];
+  const client: AgentClient = {
+    provider: base.provider,
+    capabilities: base.capabilities,
+    createSession: (config, context) => base.createSession(config, context),
+    resumeSession: (handle, overrides, context, options) => {
+      purposes.push(options);
+      return base.resumeSession(handle, overrides, context, options);
+    },
+    fetchCatalog: (options) => base.fetchCatalog(options),
+    isAvailable: () => base.isAvailable(),
+  };
+  const ctx = await createDaemonTestContext({ agentClients: { codex: client } });
+  const cwd = await mkdtemp(path.join(tmpdir(), "chat-open-upgrade-"));
+  const manager = ctx.daemon.daemon.agentManager;
+  try {
+    const agent = await ctx.client.createAgent({ provider: "codex", cwd });
+    await manager.closeAgent(agent.id);
+    await ctx.client.listProviderSubagents(agent.id);
+    expect(purposes).toEqual([{ purpose: "history" }]);
+    await ctx.client.listCommands({ agentId: agent.id });
+    await ctx.client.listCommands({ agentId: agent.id });
+    expect(purposes).toEqual([{ purpose: "history" }, undefined]);
+
+    await manager.closeAgent(agent.id);
+    await rm(cwd, { recursive: true, force: true });
+    purposes.length = 0;
+    await ctx.client.fetchAgentTimeline(agent.id);
+    await ctx.client.listCommands({ agentId: agent.id });
+    expect(purposes).toEqual([{ purpose: "history" }]);
+    expect((await ctx.client.fetchAgentTimeline(agent.id)).error).toBeNull();
   } finally {
     await ctx.cleanup();
     await rm(cwd, { recursive: true, force: true });

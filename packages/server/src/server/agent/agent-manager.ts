@@ -220,21 +220,15 @@ interface StopAgentBackgroundWorkOptions {
   canManageAutomation?: boolean;
 }
 
-async function resolveResumePurpose(
+// CUSTOM(reads-start-no-process): a read stays a history load even when the working directory
+// exists. Clients read every idle agent on connect, and an interactive load leaves one provider
+// process (plus its MCP servers) running for each. `prepareForInteraction` upgrades an open chat.
+function resolveResumePurpose(
   record: StoredAgentRecord | null,
   requested: AgentResumePurpose | undefined,
-  cwd: string,
-): Promise<AgentResumePurpose> {
-  if (!record) return requested ?? "interactive";
-  if (record.archivedAt) return "history";
-  if (requested !== "history") return "interactive";
-  try {
-    await stat(cwd);
-    return "interactive";
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "history";
-    throw error;
-  }
+): AgentResumePurpose {
+  if (record?.archivedAt) return "history";
+  return requested ?? "interactive";
 }
 
 interface PreparedSessionConfig {
@@ -1800,7 +1794,7 @@ export class AgentManager {
     // settled before the config is prepared, because a history load reads an archived
     // agent whose working directory may be gone.
     const record = this.registry ? await this.registry.get(resolvedAgentId) : null;
-    const purpose = await resolveResumePurpose(record, resumeOptions?.purpose, mergedConfig.cwd);
+    const purpose = resolveResumePurpose(record, resumeOptions?.purpose);
     const currentResumeOptions = { purpose } satisfies AgentResumeSessionOptions;
 
     const launchEnv = record?.launchEnv;
@@ -3442,6 +3436,18 @@ export class AgentManager {
         this.runs.settleForegroundRun(agentId, pendingRun.token);
       }
       throw error;
+    }
+  }
+
+  /**
+   * CUSTOM(reads-start-no-process): makes a loaded agent ready to drive because its chat is open.
+   * An agent that can only be read (archived, or its working directory is gone) stays readable.
+   */
+  async prepareForInteraction(agentId: string): Promise<void> {
+    try {
+      await this.ensureInteractiveSession(agentId);
+    } catch (error) {
+      this.logger.warn({ err: error, agentId }, "Agent stays loaded for reading only");
     }
   }
 

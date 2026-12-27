@@ -5863,14 +5863,18 @@ export class Session {
     try {
       const existing = this.agentManager.getAgent(agentId);
       const stored = existing ? null : await this.agentStorage.get(agentId);
-      const agent =
-        existing || (stored && !stored.archivedAt)
-          ? await ensureAgentLoaded(agentId, {
-              agentManager: this.agentManager,
-              agentStorage: this.agentStorage,
-              logger: this.sessionLogger,
-            })
-          : null;
+      let agent: ManagedAgent | null = null;
+      if (existing || (stored && !stored.archivedAt)) {
+        const deps = {
+          agentManager: this.agentManager,
+          agentStorage: this.agentStorage,
+          logger: this.sessionLogger,
+        };
+        await ensureAgentLoaded(agentId, deps);
+        // CUSTOM(reads-start-no-process): only the chat the user has open lists commands.
+        await this.agentManager.prepareForInteraction(agentId);
+        agent = await ensureAgentLoaded(agentId, deps);
+      }
 
       if (agent?.session?.listCommands) {
         const commands = dedupeSlashCommands(await agent.session.listCommands());
@@ -9244,6 +9248,8 @@ export class Session {
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
         logger: this.sessionLogger,
+        // CUSTOM(reads-start-no-process)
+        purpose: "history",
       });
       this.emit({
         type: "agent.provider_subagents.list.response",
@@ -9353,6 +9359,8 @@ export class Session {
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
         logger: this.sessionLogger,
+        // CUSTOM(reads-start-no-process)
+        purpose: "history",
       });
       const descriptor = this.agentManager.getProviderSubagent(msg.parentAgentId, msg.subagentId);
       if (!descriptor) {

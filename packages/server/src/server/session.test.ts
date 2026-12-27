@@ -6698,6 +6698,7 @@ test("deduplicates repeated command names in list_commands_response for live age
     messages: liveMessages,
     agentManager: {
       waitForAgentClose: async () => undefined,
+      prepareForInteraction: async () => undefined,
       getAgent: () =>
         ({
           id: "agent-1",

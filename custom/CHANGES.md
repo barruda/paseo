@@ -6734,8 +6734,8 @@ src/task-navigation/idle-open-tab-labels.test.ts`. In the app it needs a daemon 
   Grep `CUSTOM(resume-not-activity)`.
 - **Verify:** `cd packages/server && npx vitest run src/server/agent/agent-manager.test.ts -t
 "do not bump updatedAt"`. Needs a daemon restart: after `kill-paseos-and-daemons.sh`, idle Codex
-  agents keep their old time in the Tasks sidebar. The resume itself still happens at connect, so
-  the daemon log still shows "Agent resumed from persistence" for them.
+  agents keep their old time in the Tasks sidebar. The daemon log still shows "Agent resumed from
+  persistence" for them at connect, as [history loads](#reads-start-no-process-reading-an-idle-agent-leaves-no-provider-process-running).
 
 ## search-expand-archived: "Expand search into archived" in the Search palette
 
@@ -11954,3 +11954,28 @@ tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestr
 - **Re-apply:** In `generate`, return early for that label next to the `agent.internal` check.
 - **Verify:** `(cd packages/server && npx vitest run src/server/agent-status-summary.test.ts --bail=1)`.
   Needs a daemon restart.
+
+## reads-start-no-process: reading an idle agent leaves no provider process running
+
+- **Added:** 2026-12-27
+- **Commit:** `custom: reading an idle agent leaves no provider process running`
+- **Why:** After each daemon start the Power Workboard lists the subagents and reads the timeline
+  of every unarchived agent, and the app lists those of its visible rows. Each read loaded the
+  agent as interactive, so 75 idle Codex agents each kept a `codex app-server` and its MCP servers
+  running: 450 processes and 18 GB.
+- **What:** Listing provider subagents, reading a provider subagent's timeline and reading an
+  agent's timeline request a history load, and a history load stays one even when the working
+  directory exists (upstream turned it back into an interactive one). Codex opens a temporary
+  app-server, reads the thread with its subagents and closes it. The agent becomes interactive on
+  the first prompt or setting change, as upstream does, and also when a client lists its commands,
+  which the app does only for the active chat panel.
+- **Core files touched:** `packages/server/src/server/agent/agent-manager.ts`
+  (`resolveResumePurpose`, `prepareForInteraction`), `packages/server/src/server/session.ts`
+  (`handleListCommandsRequest` and both provider subagent handlers). Tests in
+  `agent-loading.test.ts` (one upstream test changed its expected purposes) and `session.test.ts`.
+- **Re-apply:** Make `resolveResumePurpose` return the requested purpose for an unarchived record,
+  without the working directory check. Pass `purpose: "history"` in the provider subagent handlers.
+  Call `prepareForInteraction` in `handleListCommandsRequest` before listing. Grep
+  `CUSTOM(reads-start-no-process)`.
+- **Verify:** `(cd packages/server && npx vitest run src/server/agent/agent-loading.test.ts --bail=1)`.
+  Needs a daemon restart: a few minutes after it, `pgrep -xc codex` counts only the chats you opened.
