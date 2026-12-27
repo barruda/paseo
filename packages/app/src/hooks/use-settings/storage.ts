@@ -131,6 +131,8 @@ export interface AppSettings {
   showCriticToggle: boolean;
   /** CUSTOM(bruno-customizations): the Jev router's composer icon. On by default. */
   showJevRouterToggle: boolean;
+  /** CUSTOM(background-chat): keep the open chat updating while the phone app is in the background. On by default. */
+  backgroundChatUpdates: boolean;
   vimKeybindings: boolean;
   sendShortcut: SendShortcut;
   filePanelAssociations: Record<string, string>;
@@ -200,6 +202,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   explorerLockWorkspaces: false, // CUSTOM(explorer-lock)
   showCriticToggle: true, // CUSTOM(bruno-customizations)
   showJevRouterToggle: true, // CUSTOM(bruno-customizations)
+  backgroundChatUpdates: true, // CUSTOM(background-chat): on by default
   vimKeybindings: false,
   sendShortcut: "enter",
   filePanelAssociations: {},
@@ -325,6 +328,7 @@ const StoredAppSettingsSchema = z
     explorerLockWorkspaces: z.boolean().catch(false), // CUSTOM(explorer-lock)
     showCriticToggle: z.boolean().catch(true), // CUSTOM(bruno-customizations)
     showJevRouterToggle: z.boolean().catch(true), // CUSTOM(bruno-customizations)
+    backgroundChatUpdates: z.boolean().catch(true), // CUSTOM(background-chat): on by default
     vimKeybindings: z.boolean().catch(false),
     sendShortcut: z.enum(["enter", "mod-enter"]).catch("enter"),
     filePanelAssociations: z.record(z.string(), z.string()).catch({}),

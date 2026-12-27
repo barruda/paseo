@@ -268,6 +268,22 @@ describe("loadAppSettingsFromStorage", () => {
     expect(off.chatLinksEnabled).toBe(false);
   });
 
+  // CUSTOM(background-chat): defaults on and stores an explicit off.
+  it("keeps the open chat updating in the background unless it was turned off", async () => {
+    const fresh = await loadAppSettingsFromStorage(makeDeps({}));
+    const off = await loadAppSettingsFromStorage(
+      makeDeps({
+        storage: createInMemoryKeyValueStorage({
+          [APP_SETTINGS_KEY]: JSON.stringify({ backgroundChatUpdates: false }),
+        }),
+      }),
+    );
+
+    expect(fresh.backgroundChatUpdates).toBe(true);
+    expect(DEFAULT_CLIENT_SETTINGS.backgroundChatUpdates).toBe(true);
+    expect(off.backgroundChatUpdates).toBe(false);
+  });
+
   // CUSTOM(compact-sidebar)
   it("defaults to regular sidebar rows and restores the compact preference", async () => {
     const defaults = await loadAppSettingsFromStorage(makeDeps({}));

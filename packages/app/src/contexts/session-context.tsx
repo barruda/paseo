@@ -2,6 +2,7 @@ import { useRef, ReactNode, useCallback, useEffect } from "react";
 import { Buffer } from "buffer";
 import { AppState } from "react-native";
 import { isBoardAgentInSession } from "@/board-agents/visibility"; // CUSTOM(hidden-board-agents)
+import { useBackgroundChatHeld } from "@/background-chat/store"; // CUSTOM(background-chat): read the keep-alive hold
 import { observeOpenWorkspaceAgentIds } from "@/stores/workspace-layout-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -237,6 +238,9 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   const audioOutputBuffersRef = useRef<Map<string, BufferedAudioChunk[]>>(new Map());
   const activeAudioGroupsRef = useRef<Set<string>>(new Set());
   const isAppVisible = useAppVisible();
+  // CUSTOM(background-chat): the keep-alive hold keeps the open chat's timeline observed while hidden.
+  const backgroundChatHeld = useBackgroundChatHeld();
+  const backgroundChatHeldRef = useRef(backgroundChatHeld);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (nextState) => {
@@ -248,9 +252,11 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     };
   }, []);
 
+  // CUSTOM(background-chat): observe the open chat while the app is visible or the hold is active.
   useEffect(() => {
-    viewedTimelineSyncRef.current?.setActive(isAppVisible);
-  }, [isAppVisible]);
+    backgroundChatHeldRef.current = backgroundChatHeld;
+    viewedTimelineSyncRef.current?.setActive(isAppVisible || backgroundChatHeld);
+  }, [isAppVisible, backgroundChatHeld]);
 
   // Client activity tracking (heartbeat, push token registration)
   useClientActivity({
@@ -464,7 +470,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     });
     viewedTimelineSyncRef.current = sync;
     setViewedTimelineSync(serverId, sync);
-    sync.setActive(getIsAppVisible(appStateRef.current));
+    // CUSTOM(background-chat): a hold active while hidden keeps the initial observation on.
+    sync.setActive(getIsAppVisible(appStateRef.current) || backgroundChatHeldRef.current);
     const stopObservingOpenChats = observeOpenWorkspaceAgentIds(serverId, (agentIds) =>
       sync.replaceOpenTabAgentIds(agentIds),
     );

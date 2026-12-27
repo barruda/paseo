@@ -6,7 +6,7 @@
 // Plugins page.
 
 import { useCallback, useState } from "react";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native"; // CUSTOM(background-chat): Android-only switch
 import {
   JEV_ROUTER_PLUGIN_ID,
   JEV_ROUTER_RPC,
@@ -183,6 +183,25 @@ export function BrunoChatPage() {
     (chatLinksEnabled: boolean) => void updateSettings({ chatLinksEnabled }),
     [updateSettings],
   );
+  // CUSTOM(background-chat): Android keeps the open chat updating while the app is in the background.
+  const changeBackgroundChatUpdates = useCallback(
+    (backgroundChatUpdates: boolean) => void updateSettings({ backgroundChatUpdates }),
+    [updateSettings],
+  );
+  if (Platform.OS === "android") {
+    return (
+      <SettingsSection title="In the background">
+        <SettingsCard>
+          <SettingsSwitch
+            label="Keep the open chat updating"
+            hint="Stops 10 minutes after the agent finishes, or after 2 hours. Shows a notification and uses some battery."
+            value={settings.backgroundChatUpdates}
+            onValueChange={changeBackgroundChatUpdates}
+          />
+        </SettingsCard>
+      </SettingsSection>
+    );
+  }
   if (isNative) return <EmptyPage text="Nothing to set on this device." />;
   return (
     <SettingsSection title="Beside the chat">

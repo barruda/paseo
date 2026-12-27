@@ -170,6 +170,8 @@ import { PluginStatusBar } from "@/plugins/status-bar"; // CUSTOM(status-bar)
 import { useMouseTabNavigation } from "@/hooks/use-mouse-tab-navigation";
 import { NotificationOpenRouter } from "@/notification-open/react";
 import { ensureOsNotificationPermission } from "@/utils/os-notifications";
+// CUSTOM(background-chat): mount the background chat keep-alive binder.
+import { bindBackgroundChatRuntime } from "@/background-chat/bind";
 
 polyfillCrypto();
 
@@ -303,6 +305,9 @@ function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
     const store = getHostRuntimeStore();
     return bindHostRuntimeAppState(store, AppState);
   }, []);
+
+  // CUSTOM(background-chat): keep the open chat updating while the Android app is in the background.
+  useEffect(() => bindBackgroundChatRuntime(), []);
 
   useEffect(() => {
     const store = getHostRuntimeStore();

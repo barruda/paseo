@@ -278,6 +278,8 @@ if $VERIFY; then
   (cd custom/plugins/power-workboard && npx vitest run tests/package-gate-cleanup.test.ts --bail=1)
   (cd packages/app && npx vitest run src/command-center/agent-control-contributions.test.ts src/composer/agent-controls/mode.test.ts --bail=1)
   (cd packages/app && npx vitest run src/hooks/use-settings/storage.test.ts --bail=1)
+  # CUSTOM(background-chat): the hold starts when hidden and ends on idle, max, chat gone or setting off.
+  (cd packages/app && npx vitest run src/background-chat/controller.test.ts --bail=1)
   (cd packages/app && npx vitest run src/command-center/tabs.test.ts --bail=1)
   (cd packages/app && npx vitest run src/components/ui/control-geometry.test.ts --bail=1)
   (cd packages/app && npx vitest run src/model-picker/project.test.ts src/model-picker/draft-project-handoff.test.ts src/composer/draft/create-flow.test.ts --bail=1)

@@ -4267,6 +4267,37 @@ waiting` tests in `agent-manager.test.ts`.
 - **Verify:** `store.test.ts`. On a phone with font scale 1.3, the sidebar lists tasks without
   headings, the three tabs are readable and the letters are whole. Needs a new APK.
 
+## background-chat: the open chat keeps updating while the phone app is in the background
+
+- **Added:** 2026-12-27 (upstream 0.17.0)
+- **Commit:** `custom: the open chat keeps updating while the phone app is in the background`
+- **Why:** On Android the open chat stopped watching its timeline as soon as the app went into the
+  background, so new messages did not appear until the app returned to the foreground.
+- **What:** While the Android app is hidden with an open chat and the setting on, a `specialUse`
+  foreground service runs a headless JS task that keeps the open chat's timeline observed. Its
+  low-importance ongoing notification names the chat. The hold ends when the app becomes visible,
+  the open chat disappears, the setting is turned off, 10 minutes pass with the agent not running
+  (a running turn or waking monitor resets the timer), or 2 hours pass after hiding; while still
+  hidden it does not restart until the next visible → hidden transition. Only the timeline
+  observation changes: heartbeats and unread/attention clearing still follow real visibility.
+  Settings > Bruno's Customizations > Chat has the Android-only "Keep the open chat updating"
+  switch (`backgroundChatUpdates`, on by default).
+- **Files:** `packages/app/modules/paseo-keep-alive/` (new Android module:
+  `AndroidManifest.xml`, `PaseoKeepAliveModule.kt`, `KeepAliveService.kt`),
+  `packages/app/src/background-chat/` (`keep-alive.ts`, `keep-alive.android.ts`, `controller.ts`,
+  `store.ts`, `bind.ts`, `controller.test.ts`), `custom/update-paseo-source-and-apply-customization.sh`.
+- **Core files touched:** `packages/app/src/app/_layout.tsx`,
+  `packages/app/src/contexts/session-context.tsx`,
+  `packages/app/src/hooks/use-settings/storage.ts` (`backgroundChatUpdates`),
+  `packages/app/src/hooks/use-settings/storage.test.ts`,
+  `packages/app/src/screens/settings/bruno-customizations/section.tsx`.
+- **Re-apply:** Keep the mount in `HostRuntimeBootstrapProvider` and the `isAppVisible ||
+held` timeline activation in `SessionProvider`, with the setting default and schema entry in
+  `storage.ts`. Recreate the new module and `src/background-chat` files if the tree moved.
+- **Verify:** `controller.test.ts` and `storage.test.ts`, both in the update script. Needs a new
+  APK; background the app on an Android phone with an open running chat and check the chat updates
+  before the app is reopened.
+
 ## task-filters-toggle: the arrow beside the tabs hides the filters
 
 - **Added:** 2026-10-30 (upstream 0.14.0)
