@@ -2593,6 +2593,8 @@ class ClaudeAgentSession implements AgentSession {
   private liveQueryThinkingOptionId: string | undefined;
   /** True from the moment a query's launch options are copied until the query exists. */
   private queryStarting = false;
+  // CUSTOM(claude-single-launch)
+  private queryLaunch: Promise<Query> | null = null;
   private pendingInterruptAbort = false;
   /**
    * Whether Claude's main session is inside one of its own turns: set by system/init and by a
@@ -4141,12 +4143,28 @@ class ClaudeAgentSession implements AgentSession {
 
   private async ensureQuery(launchMode: PermissionMode = this.currentMode): Promise<Query> {
     await this.ensureHistoryReady();
-    // Controls use the running turn's query. Pending launch settings take effect
-    // after that turn finishes, when its active query handle has been cleared.
-    if (this.query && (!this.queryRestartNeeded || this.activeForegroundQuery === this.query)) {
-      return this.query;
+    for (;;) {
+      // Controls use the running turn's query. Pending launch settings take effect
+      // after that turn finishes, when its active query handle has been cleared.
+      if (this.query && (!this.queryRestartNeeded || this.activeForegroundQuery === this.query)) {
+        return this.query;
+      }
+      if (!this.queryLaunch) break;
+      // CUSTOM(claude-single-launch): this.query stays empty while launch options are built, so
+      // a second caller that did not wait here would start another Claude process and drop the
+      // handle to the first, which then runs until the daemon stops.
+      await this.queryLaunch.catch(() => undefined);
     }
+    const launch = this.launchQuery(launchMode);
+    this.queryLaunch = launch;
+    try {
+      return await launch;
+    } finally {
+      if (this.queryLaunch === launch) this.queryLaunch = null;
+    }
+  }
 
+  private async launchQuery(launchMode: PermissionMode): Promise<Query> {
     if (this.queryRestartNeeded && this.query) {
       await this.retireQuery();
     }

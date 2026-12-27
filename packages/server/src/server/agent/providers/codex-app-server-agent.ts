@@ -5616,6 +5616,9 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.pendingSubAgentNotificationsByThreadId.size
     )
       return false;
+    // CUSTOM(codex-exited-collectable): the app-server exited, so there is nothing to ask and
+    // nothing left running. Probing it failed every sweep, which kept its parent agents too.
+    if (this.connectionState === "disconnected") return !this.connectionPromise;
     // Older app servers reject this request. A failed or malformed probe must retain
     // the process: command completion alone does not mean its terminal has exited.
     const loaded = z

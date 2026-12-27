@@ -11979,3 +11979,34 @@ tests/stage-agent.test.ts --bail=1`, then reload the plugin and open an orchestr
   `CUSTOM(reads-start-no-process)`.
 - **Verify:** `(cd packages/server && npx vitest run src/server/agent/agent-loading.test.ts --bail=1)`.
   Needs a daemon restart: a few minutes after it, `pgrep -xc codex` counts only the chats you opened.
+
+## claude-single-launch: requests that arrive together share one Claude process
+
+- **Added:** 2026-12-27
+- **Commit:** `custom: stop leaking Claude processes and retaining exited Codex agents`
+- **Why:** `ensureQuery` waits for the launch options before it stores the new query. When the app
+  and the Skills panel listed commands at the same moment, each call started a `claude` with its
+  MCP servers, and the handle to the first was overwritten. That process kept running until the
+  daemon stopped: 9 processes for 4 idle agents.
+- **What:** A caller that finds a launch in progress waits for it and uses its query. If the launch
+  fails, the caller tries its own.
+- **Core files touched:** `packages/server/src/server/agent/providers/claude/agent.ts`
+  (`ensureQuery`, new `launchQuery`), test in `agent.test.ts`.
+- **Re-apply:** Keep the reuse check in `ensureQuery`, loop on `this.queryLaunch` before starting,
+  and move the rest of the body to `launchQuery`. Grep `CUSTOM(claude-single-launch)`.
+- **Verify:** `(cd packages/server && npx vitest run src/server/agent/providers/claude/agent.test.ts -t "share one Claude process" --bail=1)`.
+
+## codex-exited-collectable: idle cleanup releases an agent whose Codex process exited
+
+- **Added:** 2026-12-27
+- **Commit:** `custom: stop leaking Claude processes and retaining exited Codex agents`
+- **Why:** After a `codex app-server` exits on its own, the cleanup's safety check asked the dead
+  process about its terminals and failed every minute ("Codex app-server client is closed"). The
+  agent was never released, and neither was its parent, whose process and MCP servers were alive.
+- **What:** `canStopRuntime` answers true when the app-server is gone and no reconnection is running.
+  Active turns and pending permissions still protect the agent. The next prompt resumes it.
+- **Core files touched:** `packages/server/src/server/agent/providers/codex-app-server-agent.ts`
+  (`canStopRuntime`) and its test.
+- **Re-apply:** Return `!this.connectionPromise` for the `disconnected` state after the pending work
+  checks. Grep `CUSTOM(codex-exited-collectable)`.
+- **Verify:** `(cd packages/server && npx vitest run src/server/agent/providers/codex-app-server-agent.test.ts -t "runtime safety" --bail=1)`.

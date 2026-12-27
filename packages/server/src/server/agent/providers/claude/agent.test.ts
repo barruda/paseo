@@ -3531,6 +3531,52 @@ describe("ClaudeAgentSession context window usage", () => {
     expect(persistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(true);
   });
 
+  // CUSTOM(claude-single-launch)
+  test("requests that arrive together share one Claude process, and a failed launch can be retried", async () => {
+    let failBinary = true;
+    const queryFactory = vi.fn(() => ({
+      next: async () => ({ done: true, value: undefined }),
+      interrupt: async () => undefined,
+      return: async () => undefined,
+      close: () => undefined,
+      setPermissionMode: async () => undefined,
+      setModel: async () => undefined,
+      supportedModels: async () => [],
+      supportedCommands: async () => [{ name: "taste", description: "Taste", argumentHint: "" }],
+      rewindFiles: async () => ({ canRewind: true }),
+      [Symbol.asyncIterator]() {
+        return this;
+      },
+    }));
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory: queryFactory as never,
+      resolveBinary: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        if (failBinary) throw new Error("claude is missing");
+        return "/test/claude/bin";
+      },
+    });
+    const session = await client.createSession({ provider: "claude", cwd: process.cwd() });
+    try {
+      await expect(session.listCommands!()).rejects.toThrow("claude is missing");
+      failBinary = false;
+      const lists = await Promise.all([
+        session.listCommands!(),
+        session.listCommands!(),
+        session.listCommands!(),
+      ]);
+      expect(lists[0]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ name: "taste" })]),
+      );
+      expect(lists[1]).toEqual(lists[0]);
+      expect(lists[2]).toEqual(lists[0]);
+      expect(queryFactory).toHaveBeenCalledTimes(1);
+    } finally {
+      await session.close();
+    }
+  });
+
   test("classifies Claude root-only commands separately from inline skills and hides internal ones", async () => {
     const queryFactory = vi.fn(({ prompt }: { prompt: AsyncIterable<unknown> }) => {
       void prompt;

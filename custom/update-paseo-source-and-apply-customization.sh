@@ -528,6 +528,9 @@ if $VERIFY; then
   (cd packages/server && npx vitest run src/server/agent/agent-manager.test.ts -t "do not bump updatedAt" --bail=1)
   # Reading an idle agent leaves no provider process running.
   (cd packages/server && npx vitest run src/server/agent/agent-loading.test.ts --bail=1)
+  # One Claude process per session, and an exited Codex app-server does not block idle cleanup.
+  (cd packages/server && npx vitest run src/server/agent/providers/claude/agent.test.ts -t "share one Claude process" --bail=1)
+  (cd packages/server && npx vitest run src/server/agent/providers/codex-app-server-agent.test.ts -t "runtime safety" --bail=1)
   # The bottom panel's ⌄⌄ button is checked in e2e/task-navigation.spec.ts.
   # Compact, Newspaper and Cards reading modes.
   (cd packages/app && npx vitest run src/agent-stream/reading-modes/model.test.ts src/agent-stream/reading-modes/column-flow.test.ts --bail=1)

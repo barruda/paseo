@@ -8845,6 +8845,9 @@ test("Codex runtime safety queries live terminals and retains unsupported app se
         .findLast((request) => request.method === "thread/backgroundTerminals/list"),
     ).toMatchObject({ params: { threadId: "thread-1" } });
     appServer.assertNoErrors();
+    // CUSTOM(codex-exited-collectable): an exited app-server runs nothing and cannot answer.
+    appServer.disconnect();
+    await expect.poll(() => session.canStopRuntime().catch(() => "failed")).toBe(true);
   } finally {
     await session.close();
   }
